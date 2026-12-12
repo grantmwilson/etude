@@ -21,6 +21,39 @@ services:
     # A runaway card script or build can't starve the checklist app.
     mem_limit: 768m
 
+  # Etude for AI apps such as Claude, at https://ETUDE_DOMAIN/mcp: runs
+  # `etude mcp` behind its own sign-in (mcp-gateway/server.mjs). Same image as
+  # Etude, so update.sh's rebuild and rollback cover it too.
+  etude-mcp:
+    image: etude-selfhost:latest
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      - etude
+    command: ["node", "/gateway/server.mjs"]
+    environment:
+      ETUDE_PUBLIC_URL: https://${ETUDE_DOMAIN:?run selfhost/setup.sh first}
+      ETUDE_LOGIN: ${ETUDE_USER:?run selfhost/setup.sh first}
+      # 0 takes write access away from every app, whatever was ticked.
+      ETUDE_MCP_WRITE: ${ETUDE_MCP_WRITE:-1}
+      GATEWAY_STATE: /state
+    volumes:
+      - ./data:/data
+      # API keys stay out of reach: an empty file in place of data/.env.
+      - /dev/null:/data/.env:ro
+      - ./mcp-gateway:/gateway:ro
+      # Connected apps (token hashes only). Not backed up: if it's lost, reconnect.
+      - ./mcp-state:/state
+    networks:
+      - edge
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4620/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
 networks:
   edge:
     external: true

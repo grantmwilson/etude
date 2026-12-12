@@ -2,4 +2,5 @@
 app/
 data/
 backups/
+mcp-state/
 .update.lock
