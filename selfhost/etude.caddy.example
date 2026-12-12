@@ -4,21 +4,42 @@ etude.grantmwilson.com {
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000"
 
-	# Every request needs the login, except:
+	# Etude for AI apps such as Claude (the etude-mcp gateway). These answer
+	# without the login, because the apps can't type it: /mcp checks the
+	# gateway's own tokens, and the rest is OAuth's public part.
+	@mcp path /mcp /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/* /oauth/register /oauth/token /oauth/revoke
+	handle @mcp {
+		reverse_proxy etude-mcp:4620
+	}
+
+	# The Allow page an app sends you to: behind the login, which Caddy passes
+	# on as X-Etude-Login (replacing any the browser sent).
+	handle /oauth/authorize {
+		basic_auth {
+			grant $2a$14$EXAMPLEHASHONLYxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+		}
+		reverse_proxy etude-mcp:4620 {
+			header_up X-Etude-Login {http.auth.user.id}
+		}
+	}
+
+	# Everything else is Etude. Every request needs the login, except:
 	# - Etude's own public code and media named by content hash, which card
 	#   frames fetch with an opaque origin and so without the login;
 	# - requests that carry Etude's token. The web app sends the token in the
 	#   Authorization header, which replaces the browser's login there, and in
 	#   ?token= for images and live updates. Etude checks the token as well.
-	@locked {
-		not path /runtime/* /type-assets/* /media/files/*
-		not header Authorization "Bearer ETUDE_TOKEN_GOES_HERE"
-		not query token=ETUDE_TOKEN_GOES_HERE
-	}
-	basic_auth @locked {
-		grant $2a$14$EXAMPLEHASHONLYxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-	}
+	handle {
+		@locked {
+			not path /runtime/* /type-assets/* /media/files/*
+			not header Authorization "Bearer ETUDE_TOKEN_GOES_HERE"
+			not query token=ETUDE_TOKEN_GOES_HERE
+		}
+		basic_auth @locked {
+			grant $2a$14$EXAMPLEHASHONLYxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+		}
 
-	# Caddy sends X-Forwarded-Proto and X-Forwarded-Host, which Etude needs.
-	reverse_proxy etude:4610
+		# Caddy sends X-Forwarded-Proto and X-Forwarded-Host, which Etude needs.
+		reverse_proxy etude:4610
+	}
 }

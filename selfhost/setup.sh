@@ -6,7 +6,7 @@
 #   2. asks for the address and a login name, makes the login password and
 #      Etude's token, and writes selfhost/.env (readable only by you);
 #   3. writes Etude's site file into the checklist app's docker/sites/ folder
-#      and reloads Caddy;
+#      (Etude, and its MCP address for AI apps) and reloads Caddy;
 #   4. builds and starts the newest Etude release and checks the login works;
 #   5. sets up nightly backups to the checklist app's S3 bucket, the weekly
 #      update, and healthchecks.io pings;
@@ -79,20 +79,41 @@ $ETUDE_DOMAIN {
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000"
 
-	# Every request needs the login, except Etude's public code and media named
-	# by content hash (card frames fetch them without the login), and requests
-	# that carry Etude's token (the web app's API calls, which replace the
-	# browser's login with the token). Etude checks the token as well.
-	@locked {
-		not path /runtime/* /type-assets/* /media/files/*
-		not header Authorization "Bearer $ETUDE_TOKEN"
-		not query token=$ETUDE_TOKEN
-	}
-	basic_auth @locked {
-		$ETUDE_USER $ETUDE_PASSWORD_HASH
+	# Etude for AI apps such as Claude (the etude-mcp gateway). These answer
+	# without the login, because the apps can't type it: /mcp checks the
+	# gateway's own tokens, and the rest is OAuth's public part.
+	@mcp path /mcp /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/* /oauth/register /oauth/token /oauth/revoke
+	handle @mcp {
+		reverse_proxy etude-mcp:4620
 	}
 
-	reverse_proxy etude:4610
+	# The Allow page an app sends you to: behind the login, which Caddy passes
+	# on as X-Etude-Login (replacing any the browser sent).
+	handle /oauth/authorize {
+		basic_auth {
+			$ETUDE_USER $ETUDE_PASSWORD_HASH
+		}
+		reverse_proxy etude-mcp:4620 {
+			header_up X-Etude-Login {http.auth.user.id}
+		}
+	}
+
+	# Everything else is Etude. Every request needs the login, except Etude's
+	# public code and media named by content hash (card frames fetch them
+	# without the login), and requests that carry Etude's token (the web app's
+	# API calls, which replace the browser's login with the token). Etude
+	# checks the token as well.
+	handle {
+		@locked {
+			not path /runtime/* /type-assets/* /media/files/*
+			not header Authorization "Bearer $ETUDE_TOKEN"
+			not query token=$ETUDE_TOKEN
+		}
+		basic_auth @locked {
+			$ETUDE_USER $ETUDE_PASSWORD_HASH
+		}
+		reverse_proxy etude:4610
+	}
 }
 SITE
 install -m 600 "$tmp" "$site"; rm -f "$tmp"
@@ -111,6 +132,9 @@ for _ in $(seq 1 24); do
 done
 [ "$code" = 401 ] || die "https://$ETUDE_DOMAIN/ answered $code, not 401 (password required). Check the DNS record and 'docker compose -f $checklist/docker-compose.yml logs caddy'."
 echo "The address asks for the password, as it should."
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://$ETUDE_DOMAIN/mcp" || true)
+[ "$code" = 401 ] || die "https://$ETUDE_DOMAIN/mcp answered $code, not 401 (sign-in required). Check 'docker compose logs etude-mcp'."
+echo "The MCP address for AI apps asks them to sign in, as it should."
 if [ -n "${password:-}" ]; then
   code=$(curl -s -o /dev/null -w '%{http_code}' --netrc-file <(printf 'machine %s login %s password %s\n' "$ETUDE_DOMAIN" "$ETUDE_USER" "$password") "https://$ETUDE_DOMAIN/" || true)
   [ "$code" = 200 ] || die "The new password didn't open https://$ETUDE_DOMAIN/ (answered $code). Delete the ETUDE_PASSWORD_HASH line in $here/.env and run setup.sh again."
@@ -163,4 +187,10 @@ removes it from the address bar):
   https://$ETUDE_DOMAIN/?token=<the Etude token from 1Password>
 
 The browser asks for the login name and password first.
+
+To use Etude from Claude, add a custom connector with the address
+
+  https://$ETUDE_DOMAIN/mcp
+
+and allow it on the page it opens (README.md, "AI apps (MCP)").
 MSG

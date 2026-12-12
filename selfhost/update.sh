@@ -48,6 +48,7 @@ main() {
   git -C app -c advice.detachedHead=false checkout --quiet --force "$want"
   echo "==> Building $want"
   docker compose build --pull
+  prepare_gateway
   echo "==> Restarting"
   docker compose up -d
 
@@ -58,7 +59,7 @@ main() {
   fi
 
   echo "error: Etude $want didn't come up healthy. Recent logs:" >&2
-  docker compose logs --tail 40 etude >&2 || true
+  docker compose logs --tail 40 etude etude-mcp >&2 || true
   if [ "$current" != none ] && docker image inspect etude-selfhost:previous >/dev/null 2>&1; then
     echo "==> Putting $current back" >&2
     git -C app -c advice.detachedHead=false checkout --quiet --force "$current"
@@ -69,15 +70,29 @@ main() {
   exit 1
 }
 
+# The MCP gateway's folder for connected apps, and data/.env, which it hides
+# with an empty file. Docker would otherwise make both itself, owned by root.
+prepare_gateway() {
+  mkdir -p mcp-state
+  if [ ! -e data/.env ]; then
+    if [ "$(id -u)" = 1000 ]; then install -m 600 /dev/null data/.env; else sudo install -m 600 -o 1000 -g 1000 /dev/null data/.env; fi
+  fi
+  [ "$(stat -c %u mcp-state)" = 1000 ] || sudo chown 1000:1000 mcp-state
+}
+
+# Etude, and the MCP gateway that runs from the same image.
 wait_healthy() {
-  local id state
-  for _ in $(seq 1 36); do
-    id=$(docker compose ps -q etude)
-    state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id" 2>/dev/null || true)
-    [ "$state" = healthy ] && return 0
-    sleep 5
+  local id state service
+  for service in etude etude-mcp; do
+    for _ in $(seq 1 36); do
+      id=$(docker compose ps -q "$service")
+      state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id" 2>/dev/null || true)
+      [ "$state" = healthy ] && continue 2
+      sleep 5
+    done
+    echo "error: $service isn't healthy" >&2
+    return 1
   done
-  return 1
 }
 
 main "$@"

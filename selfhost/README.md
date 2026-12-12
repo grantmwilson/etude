@@ -4,6 +4,7 @@ Etude runs on the same server as the checklist app, behind its Caddy, at `https:
 
 - **Login:** Caddy asks for a login name and password before anything loads. Two kinds of request pass without them: Etude's public code (`/runtime/`, `/type-assets/`) and media named by content hash (`/media/files/`), which card frames load without the login, and requests that carry Etude's token, which the web app sends with every API call in place of the login. Etude checks the token too.
 - **Code:** the app is built from upstream's newest release tag, checked out in `selfhost/app` (not committed). This folder holds only the Dockerfile, Compose file and scripts.
+- **AI apps:** Claude connects at `/mcp`, through its own sign-in (see "AI apps (MCP)" below).
 - **Data:** `selfhost/data` on the server (database, media, and API keys in `data/.env`). Backups go to `selfhost/backups` and, nightly, to the checklist app's S3 bucket under `etude/`.
 
 ## First setup
@@ -94,6 +95,32 @@ AI is optional: self-graded and script-graded cards, generated problems included
 - **OpenRouter** (Etude's default) or **OpenAI** keys work the same way.
 
 The key is saved in `data/.env` on the server, readable only by Etude, and left out of backups. Type it only into Etude's settings or on the server.
+
+## AI apps (MCP)
+
+Claude (and other apps that take a remote MCP server) can use Etude at `https://etude.grantmwilson.com/mcp`. The `etude-mcp` service runs `etude mcp`, which only speaks stdio, behind a small gateway (`mcp-gateway/server.mjs`, Node only, no packages) that answers MCP over HTTP and signs apps in with OAuth.
+
+**Connect Claude:** in Claude, open Settings → Connectors, choose **Add custom connector**, name it Etude and enter the address above. Claude opens Etude's **Allow** page: the browser asks for the Etude login, then the page shows which app is asking and where it returns to. Reading the collection is always included; tick **Change your collection too** only if you want Claude to make and edit notes, cards and decks. To switch from one to the other later, remove the connector and add it again.
+
+What a connected app can do:
+
+- **Read access** runs `etude mcp --read-only`: only tools that read, and `etude_run` refuses commands that write. **Write access** runs `etude mcp`. Etude's own MCP rules hold either way (no `serve`, `update`, `db restore`, keys, sign-ins or plugin installs).
+- It can't touch files on the server: the gateway refuses file paths in `etude_run` (`--out`, absolute or `..` paths, `etude db`), PDF notes from disk, and pictures that aren't web, `data:` or already in the collection. The container doesn't have the backups, and sees an empty file in place of `data/.env`, so API keys stay out of reach.
+- Only Claude's own callback (`claude.ai`, `claude.com`) and this computer (Claude Code) can register. To allow another app, add its callback host to `GATEWAY_REDIRECT_HOSTS` in `compose.yml`.
+
+**See and end access:**
+
+```bash
+cd ~/etude/selfhost
+docker compose exec etude-mcp node /gateway/server.mjs list            # connected apps, with their access and last use
+docker compose exec etude-mcp node /gateway/server.mjs revoke all      # or revoke ID for one
+```
+
+Removing the connector in Claude ends its access too. To take write access away from every app at once, add `ETUDE_MCP_WRITE=0` to `selfhost/.env` and run `docker compose up -d`.
+
+**Updates and backups:** the gateway runs from the same image as Etude, so the weekly update rebuilds it, waits for both to be healthy, and puts both back if either isn't. Connected apps are kept in `selfhost/mcp-state/` as token hashes only. That folder isn't backed up on purpose: if it's ever lost, add the connector again. The gateway's log (`docker compose logs etude-mcp`) names each app and tool call, never their contents.
+
+**Test it** (Node 24, from the repository root, after `npm ci`): `node --test selfhost/mcp-gateway/gateway.test.mjs` runs the sign-in and tools against a scratch collection.
 
 ## If upstream stops
 
