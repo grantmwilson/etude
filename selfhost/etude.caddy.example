@@ -26,12 +26,14 @@ etude.grantmwilson.com {
 	# Everything else is Etude. Every request needs the login, except:
 	# - Etude's own public code and media named by content hash, which card
 	#   frames fetch with an opaque origin and so without the login;
+	# - the install file (manifest) and the icons it names, which Chrome fetches
+	#   without the login before it offers to install the app;
 	# - requests that carry Etude's token. The web app sends the token in the
 	#   Authorization header, which replaces the browser's login there, and in
 	#   ?token= for images and live updates. Etude checks the token as well.
 	handle {
 		@locked {
-			not path /runtime/* /type-assets/* /media/files/*
+			not path /runtime/* /type-assets/* /media/files/* /manifest.webmanifest /apple-touch-icon.png /icon-512.png
 			not header Authorization "Bearer ETUDE_TOKEN_GOES_HERE"
 			not query token=ETUDE_TOKEN_GOES_HERE
 		}
