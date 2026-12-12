@@ -2,7 +2,7 @@
 # Weekly: update to the newest release and report to healthchecks.io.
 # Run by cron (setup.sh installs it).
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 set -a; . ./.env; set +a
 
 ping() { # ping SUFFIX [BODY]
