@@ -100,12 +100,13 @@ $ETUDE_DOMAIN {
 
 	# Everything else is Etude. Every request needs the login, except Etude's
 	# public code and media named by content hash (card frames fetch them
-	# without the login), and requests that carry Etude's token (the web app's
-	# API calls, which replace the browser's login with the token). Etude
-	# checks the token as well.
+	# without the login), the install file and its icons (Chrome fetches them
+	# without the login before it offers Install), and requests that carry
+	# Etude's token (the web app's API calls, which replace the browser's
+	# login with the token). Etude checks the token as well.
 	handle {
 		@locked {
-			not path /runtime/* /type-assets/* /media/files/*
+			not path /runtime/* /type-assets/* /media/files/* /manifest.webmanifest /apple-touch-icon.png /icon-512.png
 			not header Authorization "Bearer $ETUDE_TOKEN"
 			not query token=$ETUDE_TOKEN
 		}
