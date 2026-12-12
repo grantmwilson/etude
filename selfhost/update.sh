@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Update Etude to the newest upstream release, or to the release given.
+#   ./update.sh            # the newest release (a vX.Y.Z tag)
+#   ./update.sh v3.8.13    # a specific release
+# It backs up first, checks the release out in selfhost/app, rebuilds the image
+# with fresh base images (Node security fixes), restarts, and waits until Etude
+# is healthy. If it doesn't come up healthy, the previous image and release are
+# put back. weekly-update.sh runs this from cron; run it by hand the day a
+# security fix is released.
+set -euo pipefail
+
+# bash reads main() in full before running it, so a git pull that replaces
+# this file mid-run is safe.
+main() {
+  cd "$(dirname "$0")"
+  set -a; . ./.env; set +a
+  exec 9>.update.lock
+  flock 9
+
+  # Where releases come from. If upstream ever disappears, point this at your
+  # fork (or another copy) in .env and keep going.
+  local source=${ETUDE_SOURCE:-https://github.com/Zibhelina/etude.git}
+  if [ ! -d app/.git ]; then
+    echo "==> Cloning $source"
+    git clone --quiet --no-checkout "$source" app
+  fi
+  git -C app remote set-url origin "$source"
+  git -C app fetch --quiet --tags --force --prune origin
+
+  local want=${1:-}
+  if [ -z "$want" ]; then
+    want=$(git -C app tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+  fi
+  if ! [[ $want =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git -C app rev-parse --verify --quiet "refs/tags/$want" >/dev/null; then
+    echo "error: no release called '$want'" >&2
+    exit 2
+  fi
+  local current
+  current=$(git -C app describe --tags --exact-match 2>/dev/null || echo none)
+  echo "==> Running $current; updating to $want"
+
+  if [ -n "$(docker compose ps -q --status running etude 2>/dev/null)" ]; then
+    echo "==> Backing up"
+    ./backup.sh
+  fi
+  docker image tag etude-selfhost:latest etude-selfhost:previous 2>/dev/null || true
+
+  git -C app -c advice.detachedHead=false checkout --quiet --force "$want"
+  echo "==> Building $want"
+  docker compose build --pull
+  echo "==> Restarting"
+  docker compose up -d
+
+  if wait_healthy; then
+    docker image prune -f >/dev/null
+    echo "==> Etude $want is running"
+    return 0
+  fi
+
+  echo "error: Etude $want didn't come up healthy. Recent logs:" >&2
+  docker compose logs --tail 40 etude >&2 || true
+  if [ "$current" != none ] && docker image inspect etude-selfhost:previous >/dev/null 2>&1; then
+    echo "==> Putting $current back" >&2
+    git -C app -c advice.detachedHead=false checkout --quiet --force "$current"
+    docker image tag etude-selfhost:previous etude-selfhost:latest
+    docker compose up -d --no-build
+    wait_healthy && echo "$current is running again. If $want changed the database, restore the backup taken just before (see README.md)." >&2
+  fi
+  exit 1
+}
+
+wait_healthy() {
+  local id state
+  for _ in $(seq 1 36); do
+    id=$(docker compose ps -q etude)
+    state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id" 2>/dev/null || true)
+    [ "$state" = healthy ] && return 0
+    sleep 5
+  done
+  return 1
+}
+
+main "$@"

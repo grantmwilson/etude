@@ -1,0 +1,5 @@
+.env
+app/
+data/
+backups/
+.update.lock
