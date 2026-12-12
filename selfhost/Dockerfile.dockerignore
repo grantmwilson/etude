@@ -1,0 +1,11 @@
+.git
+node_modules
+web/dist
+desktop
+packaging
+site
+test
+*.db
+*.db-wal
+*.db-shm
+.env

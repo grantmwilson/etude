@@ -1,0 +1,24 @@
+# Example of the site file setup.sh writes to the checklist app's docker/sites/
+# folder (the real one holds the password hash and the token, and is never committed).
+etude.grantmwilson.com {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Every request needs the login, except:
+	# - Etude's own public code and media named by content hash, which card
+	#   frames fetch with an opaque origin and so without the login;
+	# - requests that carry Etude's token. The web app sends the token in the
+	#   Authorization header, which replaces the browser's login there, and in
+	#   ?token= for images and live updates. Etude checks the token as well.
+	@locked {
+		not path /runtime/* /type-assets/* /media/files/*
+		not header Authorization "Bearer ETUDE_TOKEN_GOES_HERE"
+		not query token=ETUDE_TOKEN_GOES_HERE
+	}
+	basic_auth @locked {
+		grant $2a$14$EXAMPLEHASHONLYxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+	}
+
+	# Caddy sends X-Forwarded-Proto and X-Forwarded-Host, which Etude needs.
+	reverse_proxy etude:4610
+}

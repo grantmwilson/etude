@@ -1,0 +1,27 @@
+# Etude behind the checklist app's Caddy, on the same server.
+# Run from the repository root: docker compose -f selfhost/compose.yml up -d
+# setup.sh writes selfhost/.env; update.sh checks the release out in selfhost/app.
+name: etude
+services:
+  etude:
+    image: etude-selfhost:latest
+    build:
+      context: ./app
+      dockerfile: ../Dockerfile
+    restart: unless-stopped
+    environment:
+      # Required on any address beyond localhost. Kept in selfhost/.env only.
+      ETUDE_TOKEN: ${ETUDE_TOKEN:?run selfhost/setup.sh first}
+    volumes:
+      - ./data:/data
+      - ./backups:/backups
+    # No published ports: only Caddy, on the shared "edge" network, can reach it.
+    networks:
+      - edge
+    # A runaway card script or build can't starve the checklist app.
+    mem_limit: 768m
+
+networks:
+  edge:
+    external: true
+    name: edge
