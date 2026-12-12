@@ -56,7 +56,61 @@ Paste each check's ping URL when `setup.sh` asks. To change one later, edit `sel
 - **Pin or go back:** `./selfhost/update.sh v3.8.13` runs that release. If a new release changed the database and you go back, restore the backup taken just before the update.
 - **The server itself:** Ubuntu's automatic security updates cover the system. `setup.sh` offers automatic reboots at 08:30 UTC when an update needs one. Docker comes from Docker's own package source, which those updates skip, so run `sudo apt update && sudo apt upgrade` about monthly.
 - **Don't** use the in-app Update button on the server; updates come from these scripts.
-- **These scripts:** `cd ~/etude && git pull` picks up changes to this folder.
+- **This folder:** changes to it on `main` reach the server by themselves (next section). The weekly update doesn't pull them, and a deploy never changes the Etude release.
+
+## Automatic deploys
+
+When a push to `main` changes this folder, the **Self-host** workflow (`.github/workflows/selfhost.yml`) checks the scripts, the Compose file and the MCP gateway's tests. If they pass, it connects to the server over SSH with a key that can only run `selfhost/deploy.sh`, so the key can't open a shell, forward ports or run anything else. It passes the commit it tested, and the script deploys only that commit, and only if it is on `main`.
+
+`deploy.sh` fast-forwards `~/etude` to that commit, checks Etude's new Caddy site inside the Caddy container, rebuilds and restarts the release that's already running (backing up first, as every update does), waits until Etude and the MCP gateway are healthy, then puts the new site live with a Caddy reload. If any step fails, it puts the previous commit back and deploys that again, and the workflow run fails, so GitHub emails you. Caddy also serves the checklist app, which is why a site file Caddy won't take never stays in place. A deploy and the weekly update never run at the same time; one waits for the other. Pushes that only change Etude's own code (outside this folder) don't deploy, because the server builds upstream's releases, not this fork's copy of the code.
+
+The forced command runs the copy of `deploy.sh` in the checkout, so a change to that script takes effect from the deploy after the one that brings it in. If the checkout on the server has local changes, deploys stop with an error until you undo them (`git -C ~/etude status`).
+
+### Set it up once
+
+1. On GitHub, open this fork's **Actions** tab and enable workflows. Then switch off the ones that came from upstream, which are for its website and desktop releases: open each of **AUR**, **CI**, **Desktop app**, **macOS app (Swift, retired)** and **Website**, open the **⋯** menu and choose **Disable workflow**. Leave **Self-host** on.
+
+2. On the server, bring in the deploy script and try it by hand. It rebuilds and restarts Etude, which takes a few minutes:
+
+   ```bash
+   cd ~/etude && git pull && ./selfhost/deploy.sh
+   ```
+
+3. Make a key for GitHub Actions and allow it to run only the deploy script. It's separate from the checklist app's deploy key, so neither can run the other's deploy:
+
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/etude_actions_deploy -N "" -C etude-actions-deploy
+   ```
+
+   ```bash
+   echo "command=\"$HOME/etude/selfhost/deploy.sh\",restrict $(cat ~/.ssh/etude_actions_deploy.pub)" >> ~/.ssh/authorized_keys
+   ```
+
+4. Print the server's host key line, which lets GitHub check that it is talking to this server:
+
+   ```bash
+   echo "etude.grantmwilson.com $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
+   ```
+
+5. In GitHub, open this fork's **Settings → Environments**, create an environment called `etude`, and under **Deployment branches and tags** allow only `main`. Add these environment secrets:
+
+   | Secret | Value |
+   | --- | --- |
+   | `ETUDE_SSH_HOST` | `etude.grantmwilson.com` |
+   | `ETUDE_SSH_KEY` | the whole output of `cat ~/.ssh/etude_actions_deploy`, including the `BEGIN` and `END` lines |
+   | `ETUDE_SSH_KNOWN_HOSTS` | the line printed in step 4 |
+
+   The SSH user defaults to `ubuntu`; set an environment *variable* `ETUDE_SSH_USER` to change it.
+
+6. Delete the private key from the server; GitHub now holds the only copy:
+
+   ```bash
+   rm ~/.ssh/etude_actions_deploy
+   ```
+
+7. Test it: in **Actions**, open **Self-host**, choose **Run workflow** on `main`, and check that the `deploy` job ends with "Deployed".
+
+The server's firewall must allow SSH (port 22) from GitHub's runners, as the checklist app's deploys already need. To stop automatic deploys, remove the `etude-actions-deploy` line from `~/.ssh/authorized_keys` on the server; to pause them, delete the `ETUDE_SSH_KEY` secret. Until the secrets exist, the deploy job is skipped with a notice. Since `main` deploys straight to the server, keep two-factor sign-in on your GitHub account.
 
 ## Backups
 
