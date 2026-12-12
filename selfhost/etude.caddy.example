@@ -1,4 +1,4 @@
-# Example of the site file setup.sh writes to the checklist app's docker/sites/
+# Example of the site file caddy-site.sh writes to the checklist app's docker/sites/
 # folder (the real one holds the password hash and the token, and is never committed).
 etude.grantmwilson.com {
 	encode zstd gzip

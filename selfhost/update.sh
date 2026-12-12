@@ -6,7 +6,8 @@
 # with fresh base images (Node security fixes), restarts, and waits until Etude
 # is healthy. If it doesn't come up healthy, the previous image and release are
 # put back. weekly-update.sh runs this from cron; run it by hand the day a
-# security fix is released.
+# security fix is released. deploy.sh runs it with the release already running,
+# to rebuild with this folder's newest files.
 set -euo pipefail
 
 # bash reads main() in full before running it, so a git pull that replaces
@@ -14,8 +15,15 @@ set -euo pipefail
 main() {
   cd "$(dirname "$0")"
   set -a; . ./.env; set +a
-  exec 9>.update.lock
-  flock 9
+  # One at a time. deploy.sh takes this lock itself before it runs this script.
+  if [ "${ETUDE_UPDATE_LOCKED:-}" != 1 ]; then
+    exec 9>.update.lock
+    flock 9
+  fi
+  # deploy.sh asks for fresh containers, so changed Compose settings and MCP
+  # gateway code take effect even when the image is the same.
+  local up=(up -d)
+  if [ "${ETUDE_RECREATE:-}" = 1 ]; then up+=(--force-recreate); fi
 
   # Where releases come from. If upstream ever disappears, point this at your
   # fork (or another copy) in .env and keep going.
@@ -50,7 +58,7 @@ main() {
   docker compose build --pull
   prepare_gateway
   echo "==> Restarting"
-  docker compose up -d
+  docker compose "${up[@]}"
 
   if wait_healthy; then
     docker image prune -f >/dev/null
@@ -64,7 +72,7 @@ main() {
     echo "==> Putting $current back" >&2
     git -C app -c advice.detachedHead=false checkout --quiet --force "$current"
     docker image tag etude-selfhost:previous etude-selfhost:latest
-    docker compose up -d --no-build
+    docker compose "${up[@]}" --no-build
     wait_healthy && echo "$current is running again. If $want changed the database, restore the backup taken just before (see README.md)." >&2
   fi
   exit 1

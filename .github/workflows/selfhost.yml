@@ -1,0 +1,77 @@
+# This fork's own workflow. It checks the self-hosting files (selfhost/), and
+# when they change on main, deploys them to the server over SSH with a key that
+# can only run selfhost/deploy.sh (selfhost/README.md, "Automatic deploys").
+# The Etude release itself changes only with the weekly update on the server.
+name: Self-host
+
+on:
+  push:
+    branches: [main]
+    paths: ["selfhost/**", ".github/workflows/selfhost.yml"]
+  pull_request:
+    paths: ["selfhost/**", ".github/workflows/selfhost.yml"]
+  # By hand from the Actions tab, to deploy main again.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Shell scripts
+        run: |
+          for f in selfhost/*.sh; do bash -n "$f"; done
+          shellcheck --severity=warning selfhost/*.sh
+      - name: Compose file
+        run: |
+          printf 'ETUDE_TOKEN=x\nETUDE_DOMAIN=example.com\nETUDE_USER=x\n' > selfhost/.env
+          docker compose -f selfhost/compose.yml config --quiet
+          rm selfhost/.env
+      - run: npm ci --no-audit --no-fund
+      - name: MCP gateway tests
+        run: node --test selfhost/mcp-gateway/gateway.test.mjs
+
+  # Skipped until the secrets below are set in the "etude" environment.
+  deploy:
+    needs: check
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # A rebuild on the 2 GB server can take a while when Node's base image changed.
+    timeout-minutes: 45
+    environment:
+      name: etude
+      url: https://etude.grantmwilson.com
+    # Deploys run one at a time, in order; a newer one never cancels an older.
+    concurrency:
+      group: deploy-etude
+      cancel-in-progress: false
+    env:
+      SSH_HOST: ${{ secrets.ETUDE_SSH_HOST }}
+      SSH_USER: ${{ vars.ETUDE_SSH_USER || 'ubuntu' }}
+    steps:
+      - name: Deploy
+        env:
+          SSH_KEY: ${{ secrets.ETUDE_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ETUDE_SSH_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_KEY" ] || [ -z "$SSH_KNOWN_HOSTS" ]; then
+            echo "::notice::The Etude deploy is not set up yet (ETUDE_SSH_HOST, ETUDE_SSH_KEY, ETUDE_SSH_KNOWN_HOSTS); skipping."
+            exit 0
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            "$SSH_USER@$SSH_HOST" "$GITHUB_SHA"
