@@ -112,6 +112,10 @@ The forced command runs the copy of `deploy.sh` in the checkout, so a change to 
 
 The server's firewall must allow SSH (port 22) from GitHub's runners, as the checklist app's deploys already need. To stop automatic deploys, remove the `etude-actions-deploy` line from `~/.ssh/authorized_keys` on the server; to pause them, delete the `ETUDE_SSH_KEY` secret. Until the secrets exist, the deploy job is skipped with a notice. Since `main` deploys straight to the server, keep two-factor sign-in on your GitHub account.
 
+## Phone icon
+
+Etude's own install file has no maskable icon, so Android shrinks the crane onto a white circle. `pwa/` holds two maskable icons (the crane inside the central 80%, on Etude's dark background) and a copy of the install file that names them. `compose.yml` mounts them over the release's files, so every rebuild keeps them. If a release changes Etude's own `web/public/manifest.webmanifest`, copy the change into `pwa/manifest.webmanifest`. Delete `pwa/` and its three lines in `compose.yml` once upstream ships maskable icons. A phone keeps the icon it installed with: remove the app from the home screen and install it again from Chrome to see a new one.
+
 ## Backups
 
 Nightly at 03:45 UTC, `nightly-backup.sh` takes a database backup with Etude's online backup (checked with `etude db check` before it is kept), archives the media folder, keeps 14 days on the server, and copies them to the S3 bucket, where the bucket's 30-day rule expires them. API keys are never included. Every update backs up first too.
