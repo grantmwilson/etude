@@ -169,6 +169,8 @@ const webEdition = {
         icons: [
           { src: `${webBase}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" },
           { src: `${webBase}/icon-512.png`, sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: `${webBase}/icon-maskable-192.png`, sizes: "192x192", type: "image/png", purpose: "maskable" },
+          { src: `${webBase}/icon-maskable-512.png`, sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       };
       (this as any).emitFile({ type: "asset", fileName: "app.webmanifest", source: JSON.stringify(manifest, null, 2) + "\n" });
