@@ -2,6 +2,8 @@
 # Update Etude to the newest upstream release, or to the release given.
 #   ./update.sh            # the newest release (a vX.Y.Z tag)
 #   ./update.sh v3.8.13    # a specific release
+# While pin.env names a branch, it builds that branch's newest commit instead,
+# and takes no release (README.md, "Running a branch").
 # It backs up first, checks the release out in selfhost/app, rebuilds the image
 # with fresh base images (Node security fixes), restarts, and waits until Etude
 # is healthy. If it doesn't come up healthy, the previous image and release are
@@ -15,6 +17,19 @@ set -euo pipefail
 main() {
   cd "$(dirname "$0")"
   set -a; . ./.env; set +a
+  local pin_source="" pin_branch=""
+  if [ -f pin.env ]; then
+    pin_source=$(sed -n 's/^ETUDE_PIN_SOURCE=//p' pin.env | tail -1)
+    pin_branch=$(sed -n 's/^ETUDE_PIN_BRANCH=//p' pin.env | tail -1)
+    if ! [[ $pin_source =~ ^https://[A-Za-z0-9./_-]+\.git$ ]] || ! [[ $pin_branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+      echo "error: pin.env needs ETUDE_PIN_SOURCE=https://...git and ETUDE_PIN_BRANCH=<branch>" >&2
+      exit 2
+    fi
+    if [ -n "${1:-}" ]; then
+      echo "error: pin.env runs branch $pin_branch; delete it to run a release" >&2
+      exit 2
+    fi
+  fi
   # One at a time. deploy.sh takes this lock itself before it runs this script.
   if [ "${ETUDE_UPDATE_LOCKED:-}" != 1 ]; then
     exec 9>.update.lock
@@ -28,6 +43,7 @@ main() {
   # Where releases come from. If upstream ever disappears, point this at your
   # fork (or another copy) in .env and keep going.
   local source=${ETUDE_SOURCE:-https://github.com/Zibhelina/etude.git}
+  if [ -n "$pin_branch" ]; then source=$pin_source; fi
   if [ ! -d app/.git ]; then
     echo "==> Cloning $source"
     git clone --quiet --no-checkout "$source" app
@@ -36,15 +52,25 @@ main() {
   git -C app fetch --quiet --tags --force --prune origin
 
   local want=${1:-}
-  if [ -z "$want" ]; then
-    want=$(git -C app tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+  if [ -n "$pin_branch" ]; then
+    git -C app fetch --quiet --force origin "+refs/heads/$pin_branch:refs/remotes/origin/$pin_branch"
+    if ! want=$(git -C app rev-parse --verify --quiet "refs/remotes/origin/$pin_branch^{commit}"); then
+      echo "error: no branch called '$pin_branch' at $source" >&2
+      exit 2
+    fi
+    echo "==> pin.env: branch $pin_branch of $source"
+  else
+    if [ -z "$want" ]; then
+      want=$(git -C app tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+    fi
+    if ! [[ $want =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git -C app rev-parse --verify --quiet "refs/tags/$want" >/dev/null; then
+      echo "error: no release called '$want'" >&2
+      exit 2
+    fi
   fi
-  if ! [[ $want =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git -C app rev-parse --verify --quiet "refs/tags/$want" >/dev/null; then
-    echo "error: no release called '$want'" >&2
-    exit 2
-  fi
+  # A release's tag, or the commit a pinned branch was at.
   local current
-  current=$(git -C app describe --tags --exact-match 2>/dev/null || echo none)
+  current=$(git -C app describe --tags --exact-match 2>/dev/null || git -C app rev-parse --verify --quiet HEAD 2>/dev/null || echo none)
   echo "==> Running $current; updating to $want"
 
   if [ -n "$(docker compose ps -q --status running etude 2>/dev/null)" ]; then
