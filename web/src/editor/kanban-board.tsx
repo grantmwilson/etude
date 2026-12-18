@@ -14,9 +14,9 @@ import { cn } from "@/lib/utils";
 import { fmtDate, t as tr, useI18n } from "@/lib/i18n";
 import { EXIT_MS, usePresence, useRetainedValue, type PresenceResult } from "@/lib/motion-presence";
 import type { NoteLinkOptions } from "./note-link";
-import { KANBAN_CHANGED, kanbanChanged, latestBoard } from "./kanban-events";
+import { KANBAN_CHANGED, clearLatestBoard, kanbanChanged, latestBoard, markBoardSaved, syncLatestBoard } from "./kanban-events";
 
-export { KANBAN_CHANGED, kanbanChanged, latestBoard };
+export { KANBAN_CHANGED, clearLatestBoard, kanbanChanged, latestBoard, markBoardSaved, syncLatestBoard };
 
 export type CardEditorProps = {
   doc: NoteDoc;
@@ -48,25 +48,46 @@ export function dueInfo(due: string | null, done: boolean): { text: string; tone
   const text = diff === 0 ? tr("notes.editor.kanban.due.today") : diff === 1 ? tr("notes.editor.kanban.due.tomorrow") : diff === -1 ? tr("notes.editor.kanban.due.yesterday") : fmtDate(day, { month: "short", day: "numeric", ...(day.getFullYear() !== today().getFullYear() ? { year: "numeric" } : {}) });
   return { text, tone: done ? "ok" : diff < 0 ? "late" : diff <= 1 ? "soon" : "" };
 }
-/** The to-dos on a card's page: how many, how many ticked. */
-export function todosOf(doc: NoteDoc | undefined): { all: number; done: number } {
+type DocMeta = { todos: { all: number; done: number }; hasBody: boolean; hasStudy: boolean; searchText: string };
+const docMetaCache = new WeakMap<object, DocMeta>();
+
+function docMeta(doc: NoteDoc | undefined): DocMeta {
+  if (!doc || typeof doc !== "object") {
+    return { todos: { all: 0, done: 0 }, hasBody: false, hasStudy: false, searchText: "" };
+  }
+  const hit = docMetaCache.get(doc);
+  if (hit) return hit;
   let all = 0;
   let done = 0;
+  let hasStudy = false;
+  const parts: string[] = [];
   const walk = (n: any) => {
-    if (n?.type === "taskItem") {
+    if (!n || typeof n !== "object") return;
+    if (n.type === "taskItem") {
       all++;
       if (n.attrs?.checked) done++;
+    } else if (n.type === "noteCards") {
+      hasStudy = true;
     }
-    n?.content?.forEach(walk);
+    if (typeof n.text === "string") parts.push(n.text);
+    if (Array.isArray(n.content)) {
+      for (let i = 0; i < n.content.length; i++) walk(n.content[i]);
+    }
   };
   walk(doc);
-  return { all, done };
-}
-const hasBody = (doc: NoteDoc | undefined) => {
   const c = (doc as any)?.content as any[] | undefined;
-  return !!c && c.some((b) => b.type !== "taskList" && (b.type !== "paragraph" || (b.content?.length ?? 0) > 0));
-};
-const hasStudy = (doc: NoteDoc | undefined) => JSON.stringify(doc ?? {}).includes('"noteCards"');
+  const hasBodyVal = !!c && c.some((b) => b.type !== "taskList" && (b.type !== "paragraph" || (b.content?.length ?? 0) > 0));
+  const meta: DocMeta = { todos: { all, done }, hasBody: hasBodyVal, hasStudy, searchText: parts.join(" ").toLowerCase() };
+  docMetaCache.set(doc, meta);
+  return meta;
+}
+
+/** The to-dos on a card's page: how many, how many ticked. */
+export function todosOf(doc: NoteDoc | undefined): { all: number; done: number } {
+  return docMeta(doc).todos;
+}
+const hasBody = (doc: NoteDoc | undefined) => docMeta(doc).hasBody;
+const hasStudy = (doc: NoteDoc | undefined) => docMeta(doc).hasStudy;
 const colOfCard = (b: KanbanBoard, id: string) => b.columns.find((c) => c.cards.includes(id)) ?? null;
 const clone = (b: KanbanBoard): KanbanBoard => ({ ...b, columns: b.columns.map((c) => ({ ...c, cards: [...c.cards] })), cards: { ...b.cards }, labels: [...b.labels], archived: [...b.archived] });
 
@@ -87,6 +108,22 @@ function placedCol(b: KanbanBoard, id: string, index: number): KanbanBoard {
   return n;
 }
 
+/** Undo only the archived items, leaving subsequent edits and manual restores alone. */
+export function restoreArchive(board: KanbanBoard, column: KanbanColumn, index: number, cardId?: string): KanbanBoard {
+  const target = board.columns.find((c) => c.id === column.id);
+  if (cardId ? !target || !board.archived.includes(cardId) : !!target) return board;
+  const next = clone(board);
+  if (cardId) {
+    const cards = next.columns.find((c) => c.id === column.id)!.cards;
+    cards.splice(column.cards.indexOf(cardId), 0, cardId);
+  } else {
+    const cards = column.cards.filter((id) => board.archived.includes(id));
+    next.columns.splice(index, 0, { ...column, cards });
+  }
+  next.archived = next.archived.filter((id) => cardId ? id !== cardId : !column.cards.includes(id));
+  return next;
+}
+
 export interface KanbanFilter {
   q: string;
   labels: Set<string>;
@@ -96,7 +133,7 @@ export const noFilter = (f?: KanbanFilter | null) => !f || (!f.q && !f.labels.si
 function matches(b: KanbanBoard, card: KanbanCard, f: KanbanFilter | null | undefined, done: boolean): boolean {
   if (noFilter(f)) return true;
   const q = f!.q.trim().toLowerCase();
-  if (q && !card.title.toLowerCase().includes(q) && !JSON.stringify(card.doc).toLowerCase().includes(q)) return false;
+  if (q && !card.title.toLowerCase().includes(q) && !docMeta(card.doc).searchText.includes(q)) return false;
   if (f!.labels.size && !card.labels.some((l) => f!.labels.has(l))) return false;
   if (f!.due) {
     const d = dueInfo(card.due, done);
@@ -338,14 +375,22 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
       if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(.2,.8,.2,1)" });
     });
   });
+  const geomCacheRef = useRef<{
+    rootRect: DOMRect;
+    cols: { el: HTMLElement; id: string; rect: DOMRect; cards: { id: string; midY: number }[] }[];
+  } | null>(null);
+  const invalidateGeom = useCallback(() => {
+    geomCacheRef.current = null;
+  }, []);
   const setDragGlide = (d: Drag | null) => {
+    invalidateGeom();
     snapshot();
     dragRef.current = d;
     setDrag(d);
   };
 
   // ---- dragging with the pointer (a long press on touch screens)
-  const live = useRef<{ x0: number; y0: number; x: number; y: number; el: HTMLElement; ghost: HTMLElement | null; offX: number; offY: number; timer: number; raf: number; started: boolean; kind: "card" | "col"; id: string; touch: boolean } | null>(null);
+  const live = useRef<{ x0: number; y0: number; x: number; y: number; el: HTMLElement; ghost: HTMLElement | null; offX: number; offY: number; timer: number; raf: number; moveRaf: number; started: boolean; kind: "card" | "col"; id: string; touch: boolean } | null>(null);
   const suppressClick = useRef(0);
 
   const hitTest = useCallback(() => {
@@ -353,24 +398,42 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
     const d = dragRef.current;
     const r = root.current;
     if (!L || !d || !r) return;
-    const br = r.getBoundingClientRect();
+    let cache = geomCacheRef.current;
+    if (!cache) {
+      const rootRect = r.getBoundingClientRect();
+      const colEls = [...r.querySelectorAll<HTMLElement>("[data-kcol]")];
+      const cols = colEls.map((c) => {
+        const rect = c.getBoundingClientRect();
+        const cardEls = [...c.querySelectorAll<HTMLElement>("[data-kc]")];
+        const cards: { id: string; midY: number }[] = [];
+        for (let i = 0; i < cardEls.length; i++) {
+          const k = cardEls[i];
+          if (k.dataset.kc === d.id || k.classList.contains("is-hidden")) continue;
+          const cr = k.getBoundingClientRect();
+          cards.push({ id: k.dataset.kc!, midY: cr.top + cr.height / 2 });
+        }
+        return { el: c, id: c.dataset.kcol!, rect, cards };
+      });
+      cache = { rootRect, cols };
+      geomCacheRef.current = cache;
+    }
+    const br = cache.rootRect;
     if (L.y < br.top - 90 || L.y > br.bottom + 90) return;
-    const cols = [...r.querySelectorAll<HTMLElement>("[data-kcol]")];
+    const cols = cache.cols;
     if (d.kind === "card") {
-      let best: HTMLElement | null = null;
+      let best: (typeof cols)[number] | null = null;
       let bd = Infinity;
-      for (const c of cols) {
-        const cr = c.getBoundingClientRect();
-        const dx = L.x < cr.left ? cr.left - L.x : L.x > cr.right ? L.x - cr.right : 0;
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i];
+        const dx = L.x < c.rect.left ? c.rect.left - L.x : L.x > c.rect.right ? L.x - c.rect.right : 0;
         if (dx < bd) (bd = dx), (best = c);
       }
       if (!best) return;
-      const colId = best.dataset.kcol!;
-      const cards = [...best.querySelectorAll<HTMLElement>("[data-kc]")].filter((k) => k.dataset.kc !== d.id && !k.classList.contains("is-hidden"));
+      const colId = best.id;
+      const cards = best.cards;
       let index = cards.length;
       for (let i = 0; i < cards.length; i++) {
-        const cr = cards[i].getBoundingClientRect();
-        if (L.y < cr.top + cr.height / 2) {
+        if (L.y < cards[i].midY) {
           index = i;
           break;
         }
@@ -379,14 +442,14 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
       const col = boardRef.current.columns.find((c) => c.id === colId);
       if (!col) return;
       const without = col.cards.filter((k) => k !== d.id);
-      const realIndex = index >= cards.length ? without.length : without.indexOf(cards[index].dataset.kc!);
+      const realIndex = index >= cards.length ? without.length : without.indexOf(cards[index].id);
       if (d.to === colId && d.index === realIndex) return;
       setDragGlide({ ...d, to: colId, index: realIndex, done: col.done });
     } else {
-      const others = cols.filter((c) => c.dataset.kcol !== d.id);
+      const others = cols.filter((c) => c.id !== d.id);
       let index = others.length;
       for (let i = 0; i < others.length; i++) {
-        const cr = others[i].getBoundingClientRect();
+        const cr = others[i].rect;
         if (L.x < cr.left + cr.width / 2) {
           index = i;
           break;
@@ -395,7 +458,7 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
       if (d.index === index && d.to !== null) return;
       setDragGlide({ ...d, to: "", index });
     }
-  }, []);
+  }, [invalidateGeom]);
 
   const scrollParent = (el: HTMLElement | null): HTMLElement | null => {
     for (let p = el?.parentElement; p; p = p.parentElement) {
@@ -428,13 +491,16 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
         else if (L.y > pr.bottom - 50) (page.scrollTop += 12), (moved = true);
       }
     }
-    if (moved) hitTest();
+    if (moved) {
+      invalidateGeom();
+      hitTest();
+    }
     L.raf = requestAnimationFrame(tick);
-  }, [hitTest]);
+  }, [hitTest, invalidateGeom]);
 
   const place = () => {
     const L = live.current!;
-    if (L.ghost) L.ghost.style.transform = `translate(${L.x - L.offX}px, ${L.y - L.offY}px)`;
+    if (L.ghost) L.ghost.style.transform = `translate3d(${L.x - L.offX}px, ${L.y - L.offY}px, 0)`;
   };
 
   const begin = () => {
@@ -471,24 +537,24 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
     L.raf = requestAnimationFrame(tick);
   };
 
-  const dropAnim = useRef<{ timer: number; host: HTMLElement } | null>(null);
+  const dropAnim = useRef<{ timer: number; host: HTMLElement; finish: () => void } | null>(null);
   const finish = (cancel = false, silent = false) => {
     const L = live.current;
     live.current = null;
     if (!L) return;
     clearTimeout(L.timer);
     cancelAnimationFrame(L.raf);
+    cancelAnimationFrame(L.moveRaf);
+    invalidateGeom();
     if (!L.started) return;
     suppressClick.current = Date.now();
     document.body.classList.remove("kb-dragging");
     const d = dragRef.current;
     const host = L.ghost;
-    const end = () => {
-      if (dropAnim.current?.host === host) dropAnim.current = null;
-      host?.remove();
-      dragRef.current = null;
-      if (silent) return;
-      if (!d || cancel || d.to === null) return setDrag(null);
+    dragRef.current = null;
+    if (!silent) setDrag(null);
+    // Persist the drop before animating. Closing the tab can cancel the animation.
+    if (d && !cancel && !silent && d.to !== null) {
       const was = d.kind === "card" ? colOfCard(boardRef.current, d.id) : null;
       const next = d.kind === "card" ? placed(boardRef.current, d.id, d.to, d.index) : placedCol(boardRef.current, d.id, d.index);
       if (d.kind === "card") {
@@ -500,9 +566,13 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
         }
         if (next.cards[d.id]) next.cards[d.id] = { ...next.cards[d.id], updated: nowIso() };
       }
-      setDrag(null);
+      boardRef.current = next;
       change.current(next);
       if (L.touch === false && document.activeElement?.closest?.("[data-kc]")) requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-kc="${d.id}"]`)?.focus({ preventScroll: true }));
+    }
+    const end = () => {
+      if (dropAnim.current?.host === host) dropAnim.current = null;
+      host?.remove();
     };
     const target = d && root.current?.querySelector<HTMLElement>(d.kind === "card" ? `[data-kc="${d.id}"]` : `[data-kcol="${d.id}"]`);
     if (!host || !target || reduced() || cancel || silent) return end();
@@ -514,7 +584,7 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
     g.style.transition = "transform 170ms cubic-bezier(.2,.8,.2,1)";
     g.style.transform = "none";
     const timer = window.setTimeout(end, 175);
-    dropAnim.current = { timer, host };
+    dropAnim.current = { timer, host, finish: end };
   };
   const finishRef = useRef(finish);
   finishRef.current = finish;
@@ -535,10 +605,26 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
         begin();
       }
       e.preventDefault();
-      place();
-      hitTest();
+      if (!L.moveRaf) {
+        L.moveRaf = requestAnimationFrame(() => {
+          const cur = live.current;
+          if (!cur) return;
+          cur.moveRaf = 0;
+          if (!cur.started) return;
+          place();
+          hitTest();
+        });
+      }
     };
-    const up = () => finishRef.current();
+    const up = (e: PointerEvent) => {
+      const L = live.current;
+      if (L?.started && (L.moveRaf || e.clientX !== L.x || e.clientY !== L.y)) {
+        L.x = e.clientX;
+        L.y = e.clientY;
+        hitTest();
+      }
+      finishRef.current();
+    };
     const cancel = () => finishRef.current(true);
     const touch = (e: TouchEvent) => live.current?.started && e.preventDefault();
     const key = (e: KeyboardEvent) => e.key === "Escape" && live.current?.started && (e.preventDefault(), finishRef.current(true));
@@ -565,6 +651,13 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || filtering || readOnly) return;
+    // Remove the previous ghost before a consecutive drag.
+    if (dropAnim.current) {
+      const anim = dropAnim.current;
+      dropAnim.current = null;
+      clearTimeout(anim.timer);
+      anim.finish();
+    }
     const t = e.target as HTMLElement;
     // Only controls inside the board count (the page around a portal is itself contenteditable).
     const ctl = t.closest("button, input, textarea, select, [contenteditable=true], .kb-addf, .kb-addcolf");
@@ -574,7 +667,7 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
     const el = card ?? (head ? head.closest<HTMLElement>("[data-kcol]") : null);
     if (!el) return;
     const touch = e.pointerType === "touch";
-    live.current = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, el, ghost: null, offX: 0, offY: 0, timer: 0, raf: 0, started: false, kind: card ? "card" : "col", id: card ? card.dataset.kc! : el.dataset.kcol!, touch };
+    live.current = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, el, ghost: null, offX: 0, offY: 0, timer: 0, raf: 0, moveRaf: 0, started: false, kind: card ? "card" : "col", id: card ? card.dataset.kc! : el.dataset.kcol!, touch };
     if (touch) live.current.timer = window.setTimeout(() => live.current && !live.current.started && begin(), 260);
   };
 
@@ -595,12 +688,16 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
     commit({ ...board, columns: [...board.columns, { id: kanbanId(), name, color: KANBAN_COLORS[(board.columns.length + 1) % KANBAN_COLORS.length], limit: null, done: false, cards: [] }] });
     requestAnimationFrame(() => root.current && (root.current.scrollLeft = root.current.scrollWidth));
   };
+  const undoArchive = (before: KanbanBoard, column: KanbanColumn, cardId?: string) => {
+    const current = latestBoard(boardId) ?? boardRef.current;
+    const next = restoreArchive(current, column, before.columns.indexOf(column), cardId);
+    if (next !== current) commit(next);
+  };
   const archiveColumn = (id: string) => {
     const col = board.columns.find((c) => c.id === id);
     if (!col) return;
-    const prev = board;
     commit({ ...board, columns: board.columns.filter((c) => c.id !== id), archived: [...col.cards, ...board.archived] });
-    toast(t("notes.editor.kanban.archivedColumnToast", { name: col.name || t("notes.editor.common.untitled"), count: col.cards.length, n: fmtNumber(col.cards.length) }), { action: { label: t("notes.editor.common.undo"), onClick: () => change.current(prev) } });
+    toast(t("notes.editor.kanban.archivedColumnToast", { name: col.name || t("notes.editor.common.untitled"), count: col.cards.length, n: fmtNumber(col.cards.length) }), { action: { label: t("notes.editor.common.undo"), onClick: () => undoArchive(board, col) } });
   };
   const sortColumn = (id: string) => {
     snapshot();
@@ -745,6 +842,7 @@ export function KanbanView({ boardId, boardTitle, board, onChange, links, compac
           readOnly={readOnly}
           renderEditor={renderEditor}
           onChange={commit}
+          undoArchive={undoArchive}
           onClose={() => {
             const id = open;
             setOpen(null);
@@ -844,6 +942,7 @@ function CardSheet({
   readOnly,
   renderEditor,
   onChange,
+  undoArchive,
   onClose,
 }: {
   open: boolean;
@@ -858,6 +957,7 @@ function CardSheet({
   readOnly?: boolean;
   renderEditor?(props: CardEditorProps): ReactNode;
   onChange(b: KanbanBoard): void;
+  undoArchive(before: KanbanBoard, column: KanbanColumn, cardId: string): void;
   onClose(): void;
 }) {
   const { t, fmtNumber } = useI18n();
@@ -886,7 +986,7 @@ function CardSheet({
     // Esc closes the card, unless a menu is open over it (the slash menu, a label or colour menu): that closes first.
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector(".note-slash-host:not([data-closing]), [data-radix-popper-content-wrapper]")) return;
+      if (document.body.classList.contains("note-image-lightbox-open") || document.querySelector(".note-slash-host:not([data-closing]), [data-radix-popper-content-wrapper]")) return;
       e.preventDefault();
       e.stopPropagation();
       closeRef.current();
@@ -897,6 +997,7 @@ function CardSheet({
   const saveTitle = () => {
     if (readOnly || !open) return;
     const t = title.replace(/\s+/g, " ").trim();
+    setTitle(t);
     if (t !== card.title) patch({ title: t });
   };
   const close = () => {
@@ -926,7 +1027,7 @@ function CardSheet({
     b.archived = [cardId, ...b.archived.filter((k) => k !== cardId)];
     change.current(b);
     onClose();
-    toast(t("notes.editor.kanban.cardArchivedToast"), { action: { label: t("notes.editor.common.undo"), onClick: () => change.current(prev) } });
+    toast(t("notes.editor.kanban.cardArchivedToast"), { action: { label: t("notes.editor.common.undo"), onClick: () => col && undoArchive(prev, col, cardId) } });
   };
   const page = useMemo(() => ({ id: boardId, title: boardTitle }), [boardId, boardTitle]);
   const onDoc = useCallback((doc: NoteDoc) => patch({ doc }), [patch]);
@@ -954,7 +1055,11 @@ function CardSheet({
             rows={1}
             placeholder={t("notes.editor.kanban.cardTitlePlaceholder")}
             spellCheck={false}
-            onChange={(e) => !readOnly && setTitle(e.target.value)}
+            onChange={(e) => {
+              if (readOnly || !open) return;
+              setTitle(e.target.value);
+              patch({ title: e.target.value });
+            }}
             onBlur={saveTitle}
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), saveTitle(), (e.currentTarget as HTMLTextAreaElement).blur())}
           />

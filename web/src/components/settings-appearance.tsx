@@ -1,7 +1,7 @@
 // Settings → Appearance: pick a theme (applies at once, saved for every device), and make custom
 // themes from CSS variables plus extra CSS, previewed live on the whole page while editing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, Download, Loader2, Minus, MoreHorizontal, Paintbrush, Pencil, Plus, RotateCcw, Save, Trash2, Upload, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Download, Gift, Loader2, Minus, MoreHorizontal, Paintbrush, Pencil, Plus, RotateCcw, Save, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,8 +25,9 @@ import { useMinimiFace } from "@/lib/minimi-face";
 import { setFunMode, useFunMode } from "@/lib/fun";
 import { playSound, setSounds, useSounds } from "@/lib/sounds";
 import { setReduceMotion, useReduceMotion, type ReduceMotionPref } from "@/lib/reduce-motion";
+import { openWinterGreeting, useComposerSnow } from "@/lib/winter";
 import { APP_ZOOM_MAX, APP_ZOOM_MIN, APP_ZOOM_PRESETS, stepAppZoom, useAppZoom } from "@/lib/app-zoom";
-import { AgendaIcon, AgentsIcon, ArchiveIcon, BrowseIcon, HomeIcon, LibraryIcon, MarketIcon, NotesIcon, StatsIcon, TypesIcon } from "@/components/nav-icons";
+import { AgendaIcon, AgentsIcon, HomeIcon, LibraryIcon, MarketIcon, NotesIcon } from "@/components/nav-icons";
 import {
   SIDEBAR_ITEMS,
   SIDEBAR_ITEM_BY_ROUTE,
@@ -34,9 +35,15 @@ import {
   WORKSPACE_PRESETS,
   WORKSPACE_PRESETS_BY_ID,
   applyWorkspacePreset,
+  isDefaultSidebarLayout,
   resetSidebarItems,
+  setCompactNavigation,
+  setShowAllTools,
   setSidebarItemVisible,
   setWorkspaceHome,
+  useCompactNavigation,
+  useShowAllTools,
+  useSidebarLayout,
   useSidebarPrefs,
   type SidebarRoute,
 } from "@/lib/sidebar-prefs";
@@ -171,7 +178,7 @@ const THEME_VAR_KEYS: Record<string, string> = {
 const themeGroupTitle = (title: string, t: TranslateFn) => (THEME_GROUP_KEYS[title] ? t(THEME_GROUP_KEYS[title]) : title);
 const themeVarLabel = (name: string, fallback: string, t: TranslateFn) => (THEME_VAR_KEYS[name] ? t(THEME_VAR_KEYS[name]) : fallback);
 
-export function AppearanceSection() {
+export function AppearanceSection({ deferred = false }: { deferred?: boolean }) {
   const { t } = useI18n();
   const phone = usePhone();
   const [themes, setThemes] = useState<ListedTheme[] | null>(null);
@@ -197,6 +204,9 @@ export function AppearanceSection() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Fetch the catalog up front so a search can land directly on a theme row.
+  if (deferred) return null;
 
   const custom = themes?.filter((item) => !item.builtin) ?? [];
   const takenIds = custom.map((item) => item.id);
@@ -335,9 +345,15 @@ export function AppearanceSection() {
         />
       )}
 
-      {!editing && !phone && <WorkspaceSidebarBlock />}
+      {!editing && !phone && (
+        <>
+          <NavigationBlock />
+          <WorkspaceSidebarBlock />
+        </>
+      )}
       {!editing && <SoundsBlock />}
       {!editing && <ReduceMotionBlock />}
+      {!editing && <WinterComposerSnowBlock />}
       {!editing && <LanguageBlock />}
       {!editing && <TypingSuggestionsBlock />}
       {!editing && <ZoomBlock />}
@@ -601,21 +617,39 @@ const SIDEBAR_ROUTE_ICON: Record<SidebarRoute, React.ComponentType<{ className?:
   "/": LibraryIcon,
   "/notes": NotesIcon,
   "/agents": AgentsIcon,
-  "/browse": BrowseIcon,
-  "/stats": StatsIcon,
   "/agenda": AgendaIcon,
-  "/archive": ArchiveIcon,
-  "/types": TypesIcon,
   "/market": MarketIcon,
 };
+
+function NavigationBlock() {
+  const { t } = useI18n();
+  const compact = useCompactNavigation();
+  const showAll = useShowAllTools();
+  return (
+    <>
+      <Block
+        title={<label id="navigation" className="scroll-mt-24" htmlFor="compact-navigation">{t("settings.appearance.navigation.compact")}</label>}
+        description={t("settings.appearance.navigation.compactHint")}
+        aside={<BigSwitch id="compact-navigation" checked={compact} onCheckedChange={setCompactNavigation} />}
+      />
+      <Block
+        title={<label htmlFor="show-all-tools">{t("settings.appearance.navigation.showAll")}</label>}
+        description={t("settings.appearance.navigation.showAllHint")}
+        aside={<BigSwitch id="show-all-tools" checked={showAll} onCheckedChange={setShowAllTools} />}
+      />
+    </>
+  );
+}
 
 /** Desktop sidebar presets, per-item visibility toggles, and default start screen. */
 function WorkspaceSidebarBlock() {
   const { t } = useI18n();
   const prefs = useSidebarPrefs();
+  const layout = useSidebarLayout();
   const hiddenSet = useMemo(() => new Set<SidebarRoute>(prefs.hidden), [prefs.hidden]);
   const visibleCount = SIDEBAR_ITEMS.length - hiddenSet.size;
-  const isDefault = prefs.hidden.length === 0 && prefs.mode === "study" && prefs.home === "/start";
+  const layoutCustomized = !isDefaultSidebarLayout(layout);
+  const isDefault = prefs.hidden.length === 0 && prefs.mode === "study" && prefs.home === "/start" && !layoutCustomized;
   const activePreset = prefs.mode === "custom" ? null : WORKSPACE_PRESETS_BY_ID[prefs.mode];
   const labelFor = (route: SidebarRoute) => {
     const meta = SIDEBAR_ITEM_BY_ROUTE[route];
@@ -629,26 +663,26 @@ function WorkspaceSidebarBlock() {
     <Block
       title={
         <span className="inline-flex items-center gap-2">
-          <span>Workspace &amp; sidebar</span>
+          <span>{t("settings.appearance.workspace.title")}</span>
           {prefs.mode === "custom" && (
             <span className="inline-flex h-5 items-center rounded-full border border-[var(--et-tile-border)] bg-[var(--et-tile-elevated)] px-2 text-[11px] font-medium text-muted-foreground">
-              Custom
+              {t("settings.appearance.workspace.custom")}
             </span>
           )}
         </span>
       }
-      description="Choose a workspace preset or pick which items appear in the desktop sidebar."
+      description={t("settings.appearance.workspace.intro")}
       stackAside
       aside={
         <Button variant="outline" size="sm" className="phone:h-10 gap-1.5 h-8" disabled={isDefault} onClick={resetSidebarItems}>
           <RotateCcw className="size-3.5" />
-          Reset to show all
+          {layoutCustomized ? t("settings.appearance.workspace.reset") : t("settings.appearance.workspace.resetAll")}
         </Button>
       }
     >
       <div className="flex flex-col gap-4" data-workspace-sidebar-settings>
         <div className="flex flex-col gap-2">
-          <div role="radiogroup" aria-label="Workspace preset" className="flex flex-wrap gap-1.5">
+          <div role="radiogroup" aria-label={t("settings.appearance.workspace.preset")} className="flex flex-wrap gap-1.5">
             {WORKSPACE_PRESETS.map((preset) => {
               const active = prefs.mode === preset.id;
               return (
@@ -665,17 +699,17 @@ function WorkspaceSidebarBlock() {
                       : "border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] text-foreground hover:bg-[var(--et-tile-elevated)]",
                   )}
                 >
-                  {preset.shortLabel}
+                  {t(`settings.appearance.workspace.${preset.id}.name`)}
                 </button>
               );
             })}
           </div>
           <p className="text-[12.5px] text-muted-foreground">
-            {activePreset ? activePreset.description : `Custom selection · ${fmtNumber(visibleCount)} of ${fmtNumber(SIDEBAR_ITEMS.length)} items visible.`}
+            {activePreset ? t(`settings.appearance.workspace.${activePreset.id}.description`) : t("settings.appearance.workspace.count", { visible: fmtNumber(visibleCount), total: fmtNumber(SIDEBAR_ITEMS.length) })}
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" role="group" aria-label="Sidebar items">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" role="group" aria-label={t("settings.appearance.workspace.items")}>
           {SIDEBAR_ITEMS.map((item) => {
             const Icon = SIDEBAR_ROUTE_ICON[item.route];
             const visible = !hiddenSet.has(item.route);
@@ -684,7 +718,7 @@ function WorkspaceSidebarBlock() {
             return (
               <label
                 key={item.route}
-                title={locked ? "Keep at least one sidebar item visible" : undefined}
+                title={locked ? t("settings.appearance.workspace.locked") : undefined}
                 className={cn(
                   "flex items-center justify-between gap-2.5 rounded-[14px] border border-[var(--et-tile-border)] px-3 py-2.5 text-[13.5px] transition-colors select-none",
                   visible ? "bg-[var(--et-tile-elevated)]/65 text-foreground" : "bg-[var(--et-tile-bg)] text-muted-foreground",
@@ -708,11 +742,11 @@ function WorkspaceSidebarBlock() {
 
         <div className="flex flex-col gap-2 border-t border-[var(--et-tile-border)]/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <div className="text-[13.5px] font-medium text-foreground">Default start screen</div>
-            <div className="text-[12.5px] text-muted-foreground">Where Etude opens when launched on the home address.</div>
+            <div className="text-[13.5px] font-medium text-foreground">{t("settings.appearance.workspace.home")}</div>
+            <div className="text-[12.5px] text-muted-foreground">{t("settings.appearance.workspace.homeHint")}</div>
           </div>
           <Select value={prefs.home} onValueChange={(v) => void setWorkspaceHome(v as SidebarRoute)}>
-            <SelectTrigger aria-label="Default start screen" className="w-[190px] max-w-full shrink-0">
+            <SelectTrigger aria-label={t("settings.appearance.workspace.home")} className="w-[190px] max-w-full shrink-0">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end">
@@ -721,7 +755,7 @@ function WorkspaceSidebarBlock() {
                 const label = labelFor(route);
                 return (
                   <SelectItem key={route} value={route} disabled={isHidden}>
-                    {isHidden ? `${label} (hidden)` : label}
+                    {isHidden ? t("settings.appearance.workspace.hidden", { label }) : label}
                   </SelectItem>
                 );
               })}
@@ -730,9 +764,26 @@ function WorkspaceSidebarBlock() {
         </div>
 
         <p className="text-[12.5px] text-muted-foreground">
-          Tip: Right-click the sidebar anytime to show or hide items.
+          {t("settings.appearance.workspace.tip")}
         </p>
       </div>
+    </Block>
+  );
+}
+
+function WinterComposerSnowBlock() {
+  const { t } = useI18n();
+  const [enabled, setEnabled] = useComposerSnow();
+  const title = t("settings.appearance.winter.composerSnowTitle");
+  return (
+    <Block
+      title={title}
+      description={t("settings.appearance.winter.composerSnowDescription")}
+      aside={<BigSwitch id="winter-composer-snow" checked={enabled} onCheckedChange={setEnabled} aria-label={title} />}
+    >
+      <Button id="winter-open-greeting" variant="outline" size="sm" className="self-start" onClick={openWinterGreeting}>
+        <Gift />{t("settings.appearance.winter.openGreeting")}
+      </Button>
     </Block>
   );
 }
@@ -1686,7 +1737,7 @@ function ThemeEditor({ editing, takenIds, restore, onCancel, onSaved }: {
           <RotateCcw className="size-4" />{t("settings.common.cancel")}
         </Button>
         <Button size="sm" className="phone:h-10 gap-1.5 h-8" onClick={save} disabled={!canSave || (!dirty && !isNew)}>
-          {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}{isNew ? t("settings.appearance.editor.saveAndUse") : t("settings.common.save")} <kbd className="hidden text-[10px] opacity-60 sm:inline">Ctrl S</kbd>
+          {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}{isNew ? t("settings.appearance.editor.saveAndUse") : t("settings.common.save")}
         </Button>
       </div>
     </div>

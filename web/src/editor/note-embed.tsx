@@ -3,21 +3,24 @@
 // text). The HTML runs in a sandboxed frame with an opaque origin: it can't read the app, its data or its API.
 import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { ChevronRight, Code2, Download, FileText, Film, Maximize2, Menu, Minimize2, Minus, Play, Plus, RotateCw } from "lucide-react";
 import { api } from "@/lib/api";
+import { withBase } from "@/lib/router";
 import { currentFrameNonce, stampScriptNonce } from "@/lib/frame-nonce";
 import { isLocal, withApiToken } from "@/lib/transport";
-import { useEtudeSrc } from "@/lib/local-url";
+import { etudeDownload, useEtudeSrc } from "@/lib/local-url";
 import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
 import { AnyCodeEditor } from "@/components/live-editor";
 import { RESIZE_ATTRS, useResizable } from "./note-resize";
+import { NoteAudio } from "./note-audio";
 import { cn } from "@/lib/utils";
 import { cssZoom, PaneIdCtx, useOwnZoom, zoomKey, type Anchor } from "@/lib/pane-zoom";
 import { startElementScrollRestore, tabScroll } from "@/lib/tab-scroll";
 import { connectMidi, subscribeMidi } from "@/lib/midi";
+import { isShellMoving, onShellMotion } from "@/lib/shell-motion";
 import { t as tr, useI18n } from "@/lib/i18n";
 
 declare module "@tiptap/core" {
@@ -69,13 +72,109 @@ function themeCss(snap = readThemeSnapshot()): string {
   return `:root{color-scheme:${snap.scheme};${decls}}`;
 }
 
+/**
+ * Injects `inject` at the start of the first real `<head>` in a full HTML document, skipping HTML
+ * comments (`<!-- ... -->`, `<!-->`, `<!--->`, `--!>`), declarations/DOCTYPEs, and quoted attribute
+ * values. If any non-`<html>` content/element (such as `<script>`, `<style>`, `<body>`, or text)
+ * appears before `<head>`, inserts `<head>${inject}</head>` right after `<html>` (or returns `null`
+ * so the caller wraps the document) so CSP is never placed inside a comment or after executable markup.
+ */
+export function injectHtmlHead(src: string, inject: string): string | null {
+  const len = src.length;
+  let i = 0;
+  let htmlOpenEnd = -1;
+  while (i < len) {
+    const lt = src.indexOf("<", i);
+    if (lt < 0) break;
+    // Non-whitespace text before <head> implicitly opens <body> in HTML5; stop looking for <head>.
+    if (src.slice(i, lt).trim().length > 0) break;
+    // HTML comments: <!-- ... -->, <!-- ... --!>, <!-->, <!--->
+    if (src.startsWith("<!--", lt)) {
+      if (src.charCodeAt(lt + 4) === 62 /* > */) {
+        i = lt + 5;
+        continue;
+      }
+      if (src.startsWith("--->", lt + 2)) {
+        i = lt + 6;
+        continue;
+      }
+      const endRe = /--!?>/g;
+      endRe.lastIndex = lt + 4;
+      const m = endRe.exec(src);
+      if (!m) break;
+      i = m.index + m[0].length;
+      continue;
+    }
+    const next = src.charCodeAt(lt + 1);
+    // DOCTYPE, CDATA, bogus comment, or processing instruction
+    if (next === 33 /* ! */ || next === 63 /* ? */) {
+      if (src.startsWith("<![CDATA[", lt)) {
+        const end = src.indexOf("]]>", lt + 9);
+        if (end < 0) break;
+        i = end + 3;
+        continue;
+      }
+      const end = src.indexOf(">", lt + 2);
+      if (end < 0) break;
+      i = end + 1;
+      continue;
+    }
+    let j = lt + 1;
+    const isClose = next === 47 /* / */;
+    if (isClose) j++;
+    const nameStart = j;
+    while (j < len) {
+      const c = src.charCodeAt(j);
+      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) j++;
+      else break;
+    }
+    if (j === nameStart) break;
+    const tagName = src.slice(nameStart, j).toLowerCase();
+    // Advance to the real closing `>` of the tag while respecting single/double quoted attribute values.
+    let quote = 0;
+    while (j < len) {
+      const c = src.charCodeAt(j);
+      if (quote) {
+        if (c === quote) quote = 0;
+      } else if (c === 34 /* " */ || c === 39 /* ' */) {
+        quote = c;
+      } else if (c === 62 /* > */) {
+        break;
+      }
+      j++;
+    }
+    if (j >= len) break;
+    const tagEnd = j + 1;
+    if (!isClose && tagName === "html") {
+      if (htmlOpenEnd < 0) htmlOpenEnd = tagEnd;
+      i = tagEnd;
+      continue;
+    }
+    if (!isClose && tagName === "head") {
+      return src.slice(0, tagEnd) + inject + src.slice(tagEnd);
+    }
+    // Any other tag (including <script>, <style>, <body>, <img>, etc.) before <head> implicitly starts
+    // document head/body in HTML5, so never skip past it to a later <head>.
+    break;
+  }
+  if (htmlOpenEnd >= 0) {
+    return src.slice(0, htmlOpenEnd) + `<head>${inject}</head>` + src.slice(htmlOpenEnd);
+  }
+  return null;
+}
+
 /** The document an HTML block runs as: the app's colours and fonts as CSS variables, live theme updates
  * over postMessage, and a little script that tells the page how tall it is. */
-function htmlDoc(src: string, head = ""): string {
-  const origin = location.origin;
+export function htmlDoc(src: string, head = ""): string {
+  const rawOrigin = typeof location !== "undefined" ? location.origin : "http://localhost";
+  const safeOrigin = /^https?:\/\/[^\s;,'"]+$/i.test(rawOrigin) ? rawOrigin : "";
+  const origin = safeOrigin || "http://localhost";
+  const widgetPath = withBase("/etude-widgets/");
+  const widgetRuntimeSrc = safeOrigin ? ` ${safeOrigin}${widgetPath}` : "";
+  const baseHref = `${origin}${withBase("/")}`;
   const csp = [
     "default-src 'none'",
-    "script-src 'unsafe-inline' 'unsafe-eval' https: blob: data:",
+    `script-src 'unsafe-inline' 'unsafe-eval' https: blob: data:${widgetRuntimeSrc}`,
     "style-src 'unsafe-inline' https:",
     `img-src data: blob: https: ${origin}`,
     `media-src data: blob: https: ${origin}`,
@@ -83,21 +182,26 @@ function htmlDoc(src: string, head = ""): string {
     "connect-src https:",
     "worker-src blob:",
   ].join("; ");
-  const snap = readThemeSnapshot();
-  const fullDoc = /^\s*<!doctype\b|^\s*<html\b/i.test(src);
+  const snap = typeof document !== "undefined" ? readThemeSnapshot() : { scheme: "light", vars: {} };
+  const normalizedSrc =
+    widgetPath !== "/etude-widgets/"
+      ? src.replace(/(<script\b[^>]*\bsrc\s*=\s*["'])\/etude-widgets\//gi, `$1${widgetPath}`)
+      : src;
+  const fullDoc = /^\s*<!doctype\b|^\s*<html\b/i.test(normalizedSrc);
   const baseBodyCss = fullDoc ? "" : "html,body{margin:0;background:transparent;color:var(--foreground);font-family:var(--font-sans);font-size:15px;line-height:1.5}";
   const themeBridge = `<script>(()=>{const set=(vars,scheme)=>{let el=document.getElementById("etude-host-theme");if(!el){el=document.createElement("style");el.id="etude-host-theme";(document.head||document.documentElement).prepend(el)}const d=Object.entries(vars||{}).filter(([k,v])=>typeof k==="string"&&k.startsWith("--")&&typeof v==="string").map(([k,v])=>k+":"+v).join(";");const sc=scheme==="light"?"light":"dark";el.textContent=":root{color-scheme:"+sc+";"+d+"}";document.documentElement.dataset.etudeHost="1";document.documentElement.dataset.etudeScheme=sc;window.dispatchEvent(new CustomEvent("etude:theme",{detail:{scheme:sc,vars:vars||{}}}))};document.documentElement.dataset.etudeHost="1";document.documentElement.dataset.etudeScheme=${JSON.stringify(snap.scheme)};addEventListener("message",(e)=>{if(e.data&&e.data.etudeTheme===1)set(e.data.vars,e.data.colorScheme)})})()</script>`;
   // Its height, and how wide its content is against the frame (`min` is a width the page asked for itself, with
   // <meta name="etude-min-width" content="640">; 0 never shrinks it), so a page too narrow for it can show it as a
   // picture instead.
   const size = `<script>(()=>{const m=()=>{const t=document.querySelector('meta[name="etude-min-width"]'),n=t?Number(t.content):NaN;return n>=0?n:null};const s=()=>{if(innerWidth===0)return;const d=document.documentElement,b=document.body;const h=Math.ceil(Math.max(d.getBoundingClientRect().height,b?b.getBoundingClientRect().height:0));if(h<=0)return;parent.postMessage({etudeEmbed:1,height:h,width:d.scrollWidth,view:innerWidth,min:m()},"*")};const ro=new ResizeObserver(s);ro.observe(document.documentElement);const ob=()=>{if(document.body)ro.observe(document.body);s()};if(document.readyState==="loading")addEventListener("DOMContentLoaded",ob);else ob();addEventListener("load",()=>{ob();setTimeout(s,400);setTimeout(s,1500)});s()})()</script>`;
-  const inject = `<meta http-equiv="Content-Security-Policy" content="${csp}"><base href="${origin}/"><style id="etude-host-theme">${themeCss(snap)}</style>${baseBodyCss ? `<style>${baseBodyCss}</style>` : ""}${themeBridge}${size}${head}`;
+  const inject = `<meta http-equiv="Content-Security-Policy" content="${csp}"><base href="${baseHref}"><style id="etude-host-theme">${themeCss(snap)}</style>${baseBodyCss ? `<style>${baseBodyCss}</style>` : ""}${themeBridge}${size}${head}`;
   if (fullDoc) {
-    const cleaned = src.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, "").replace(/<base\b[^>]*>/gi, "");
-    const hm = /<head\b[^>]*>/i.exec(cleaned);
-    if (hm) return cleaned.slice(0, hm.index + hm[0].length) + inject + cleaned.slice(hm.index + hm[0].length);
+    const cleaned = normalizedSrc.replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, "").replace(/<base\b[^>]*>/gi, "");
+    const injected = injectHtmlHead(cleaned, inject);
+    if (injected !== null) return injected;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${inject}</head><body>${cleaned}</body></html>`;
   }
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${inject}</head><body>${src}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${inject}</head><body>${normalizedSrc}</body></html>`;
 }
 
 /** Remember last measured height per widget HTML so remounting a note/chat starts at the real height without jumping. */
@@ -157,7 +261,7 @@ export function HtmlFrame({ html, run = 0, height, title, className, minHeight =
   const { t } = useI18n();
   const frameTitle = title ?? t("notes.editor.portal.defaultTitle");
   const scheme = useScheme();
-  const hKey = heightKeyOf(html, head);
+  const hKey = useMemo(() => heightKeyOf(html, head), [html, head]);
   const cachedHeight = frameHeightCache.get(hKey);
   const [h, setH] = useState(() => cachedHeight ?? 160);
   const hKeyRef = useRef(hKey);
@@ -357,25 +461,38 @@ function HtmlView({ node, updateAttributes, deleteNode, selected, editor }: Node
   const editable = editor.isEditable;
   const saved = String(node.attrs.html ?? "");
   const [editing, setEditing] = useState(() => editable && !saved.trim());
+  const savedRef = useRef(saved);
   const [draft, setDraft] = useState(saved || STARTER);
   const [shown, setShown] = useState(saved || STARTER);
   const [run, setRun] = useState(0);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const dirtyRef = useRef(false);
   const rs = useResizable(node.attrs, (a) => editable && updateAttributes(a));
   const room = useWidgetRoom(rs.box, `${shown}${run}`, editing);
+  const flushDraft = useCallback((preview: boolean) => {
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    if (preview) setShown(draftRef.current);
+  }, []);
   useEffect(() => {
     if (!editable) setEditing(false);
   }, [editable]);
-  // While editing, the preview follows the code after a short pause; the page keeps it once you stop typing.
+  // The document always has the latest edit. Only restarting the preview is debounced.
   useEffect(() => {
-    if (!editable || draft === shown) return;
-    const t = setTimeout(() => {
-      setShown(draft);
-      updateAttributes({ html: draft });
-    }, 450);
-    return () => clearTimeout(t);
-  }, [editable, draft, shown, updateAttributes]);
+    if (!editable || !dirtyRef.current) return;
+    const tm = setTimeout(() => flushDraft(true), 450);
+    return () => clearTimeout(tm);
+  }, [editable, draft, flushDraft]);
   useEffect(() => {
-    if (saved && saved !== shown && !editing) (setShown(saved), setDraft(saved));
+    if (saved === savedRef.current) return;
+    savedRef.current = saved;
+    if (saved !== draftRef.current) {
+      flushDraft(false);
+      draftRef.current = saved;
+      setShown(saved);
+      setDraft(saved);
+    }
   }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <NodeViewWrapper ref={rs.box} className={cn("note-embed note-html", selected && "is-on", rs.resizing && "is-resizing", room.overlay && "is-full")} style={{ width: rs.width ?? undefined, zoom: room.zoom }} data-drag-handle="">
@@ -389,13 +506,40 @@ function HtmlView({ node, updateAttributes, deleteNode, selected, editor }: Node
             <RotateCw className="size-3.5" />
           </button>
           <FullButton room={room} />
-          {editable && <button type="button" onClick={() => setEditing((x) => !x)} className="note-cards-btn">{editing ? t("notes.editor.common.done") : t("notes.editor.common.edit")}</button>}
+          {editable && (
+            <button
+              type="button"
+              onClick={() => {
+                if (editing) {
+                  flushDraft(true);
+                  setEditing(false);
+                } else {
+                  setEditing(true);
+                }
+              }}
+              className="note-cards-btn"
+            >
+              {editing ? t("notes.editor.common.done") : t("notes.editor.common.edit")}
+            </button>
+          )}
           {editable && <button type="button" onClick={() => deleteNode()} className="note-cards-btn" title={t("notes.editor.common.remove")}>✕</button>}
         </span>
       </div>
       {editing && editable && (
         <div className="note-embed-code" contentEditable={false} onKeyDown={(e) => e.stopPropagation()} onPaste={(e) => e.stopPropagation()}>
-          <AnyCodeEditor value={draft} onChange={setDraft} language="html" minLines={8} className="px-1 py-1" />
+          <AnyCodeEditor
+            value={draft}
+            onChange={(v) => {
+              if (!editor.isEditable || editor.isDestroyed) return;
+              draftRef.current = v;
+              dirtyRef.current = true;
+              setDraft(v);
+              updateAttributes({ html: v });
+            }}
+            language="html"
+            minLines={8}
+            className="px-1 py-1"
+          />
         </div>
       )}
       <WidgetFrame room={room} html={shown} run={run} height={rs.height} title={t("notes.editor.embed.htmlBlockTitle")} />
@@ -483,7 +627,7 @@ async function upload(f: File, want: "video" | "document"): Promise<{ url: strin
   }
 }
 
-function VideoView({ node, updateAttributes, deleteNode, selected, editor }: NodeViewProps) {
+function VideoView({ node, updateAttributes, deleteNode, selected, editor, getPos }: NodeViewProps) {
   const { t } = useI18n();
   const editable = editor.isEditable;
   const src = (node.attrs.src as string | null) ?? null;
@@ -523,6 +667,8 @@ function VideoView({ node, updateAttributes, deleteNode, selected, editor }: Nod
         <div className="note-yt" contentEditable={false}>
           <iframe src={player} title={t("notes.editor.embed.video")} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />
         </div>
+      ) : file && (node.attrs.audio === true || /\.(?:mp3|wav|ogg|flac|m4a|aac)$/i.test(file)) ? (
+        <NoteAudio key={file} src={local} file={file} editor={editor} getPos={getPos} />
       ) : (
         <video src={local} controls preload="metadata" className="note-video" contentEditable={false} />
       )}
@@ -573,11 +719,87 @@ export async function pdfFirstPage(url: string, width: number): Promise<HTMLCanv
   }
 }
 
-function PdfPage({ doc, n, scale, pdfjs, ratio, base = 612 }: { doc: any; n: number; scale: number; pdfjs: Pdfjs; ratio: number; base?: number }) {
+/**
+ * Tracks a PDF container's visual width (for smooth box sizing) separately from its settled
+ * rasterization width (frozen during shell motion or active resizes for 150ms) so sidebar
+ * animations never cancel and re-rasterize 3× DPR canvases mid-flight.
+ */
+function useSettledPdfWidth(ref: RefObject<HTMLDivElement | null>, fallback: number, dep?: unknown) {
+  const [visualWidth, setVisualWidth] = useState(fallback);
+  const [rasterWidth, setRasterWidth] = useState(fallback);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let latest = el.clientWidth > 0 ? Math.round(el.clientWidth) : fallback;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let raf = 0;
+    let initialized = el.clientWidth > 0;
+    if (initialized) {
+      setVisualWidth(latest);
+      if (!isShellMoving()) setRasterWidth(latest);
+    }
+
+    const commitRaster = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (!isShellMoving() && latest > 0) {
+        setRasterWidth((prev) => (prev === latest ? prev : latest));
+      }
+    };
+
+    const scheduleSettle = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(commitRaster, 150);
+    };
+
+    const onResize = (wRaw: number) => {
+      const w = Math.round(wRaw);
+      if (w <= 0) return;
+      latest = w;
+      if (!initialized) {
+        initialized = true;
+        setVisualWidth(w);
+        if (!isShellMoving()) setRasterWidth(w);
+        else scheduleSettle();
+        return;
+      }
+      if (!raf) {
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          setVisualWidth((prev) => (prev === latest ? prev : latest));
+        });
+      }
+      if (!isShellMoving()) scheduleSettle();
+    };
+
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentBoxSize?.[0]?.inlineSize ?? el.clientWidth;
+      onResize(w);
+    });
+    ro.observe(el);
+    const offMotion = onShellMotion((moving) => {
+      if (!moving) commitRaster();
+    });
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      if (timer !== null) clearTimeout(timer);
+      ro.disconnect();
+      offMotion();
+    };
+  }, [ref, fallback, dep]);
+
+  return { visualWidth, rasterWidth };
+}
+
+function PdfPage({ doc, n, scale, rasterScale, pdfjs, ratio, base = 612 }: { doc: any; n: number; scale: number; rasterScale?: number; pdfjs: Pdfjs; ratio: number; base?: number }) {
+  const targetRasterScale = rasterScale ?? scale;
   const box = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const rendered = useRef<{ doc: any; n: number; scale: number } | null>(null);
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [size, setSize] = useState<{ w: number; h: number; atScale: number } | null>(null);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -586,8 +808,16 @@ function PdfPage({ doc, n, scale, pdfjs, ratio, base = 612 }: { doc: any; n: num
     return () => io.disconnect();
   }, []);
   useEffect(() => {
-    if (!visible || !box.current) return;
-    if (rendered.current && rendered.current.doc === doc && rendered.current.n === n && rendered.current.scale === scale) return;
+    if (!box.current) return;
+    if (!visible) {
+      // Keep text searchable, but release the full-resolution bitmap outside the overscan area.
+      const canvas = box.current.querySelector("canvas");
+      if (canvas) {
+        canvas.width = canvas.height = 0;
+        canvas.remove();
+      }
+      return;
+    }
     let live = true;
     let task: any = null;
     let text: any = null;
@@ -599,14 +829,14 @@ function PdfPage({ doc, n, scale, pdfjs, ratio, base = 612 }: { doc: any; n: num
         return;
       }
       if (!live) return;
-      const vp = page.getViewport({ scale });
-      setSize({ w: vp.width, h: vp.height });
+      const vp = page.getViewport({ scale: targetRasterScale });
+      setSize({ w: vp.width, h: vp.height, atScale: targetRasterScale });
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       const canvas = document.createElement("canvas");
       canvas.width = Math.floor(vp.width * dpr);
       canvas.height = Math.floor(vp.height * dpr);
-      canvas.style.width = `${vp.width}px`;
-      canvas.style.height = `${vp.height}px`;
+      canvas.style.width = "100%";
+      canvas.style.height = "100%";
       task = page.render({ canvas, viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined });
       try {
         await task.promise;
@@ -616,9 +846,8 @@ function PdfPage({ doc, n, scale, pdfjs, ratio, base = 612 }: { doc: any; n: num
       if (!live || !box.current) return;
       const layer = document.createElement("div");
       layer.className = "textLayer";
-      layer.style.setProperty("--total-scale-factor", String(scale));
+      layer.style.setProperty("--total-scale-factor", String(targetRasterScale));
       box.current.replaceChildren(canvas, layer);
-      rendered.current = { doc, n, scale };
       text = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport: vp });
       await text.render().catch(() => {});
     })();
@@ -627,9 +856,9 @@ function PdfPage({ doc, n, scale, pdfjs, ratio, base = 612 }: { doc: any; n: num
       task?.cancel?.();
       text?.cancel?.();
     };
-  }, [visible, doc, n, scale, pdfjs]);
-  const w = size?.w ?? Math.round(scale * base);
-  const h = size?.h ?? Math.round(w * ratio);
+  }, [visible, doc, n, targetRasterScale, pdfjs]);
+  const w = size ? (size.w * scale) / size.atScale : Math.round(scale * base);
+  const h = size ? (size.h * scale) / size.atScale : Math.round(w * ratio);
   return <div ref={box} className="note-pdf-page" style={{ width: w, height: h }} data-page={n} />;
 }
 
@@ -655,15 +884,8 @@ function PdfView({ node, updateAttributes, deleteNode, selected, editor }: NodeV
   const [pdf, setPdf] = useState<{ doc: any; pdfjs: Pdfjs; base: number; ratio: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [width, setWidth] = useState(680);
   const [at, setAt] = useState(1);
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [pdf]);
+  const { visualWidth: width, rasterWidth } = useSettledPdfWidth(scroller, 680, pdf);
   useEffect(() => {
     if (!url) return;
     let live = true;
@@ -698,6 +920,7 @@ function PdfView({ node, updateAttributes, deleteNode, selected, editor }: NodeV
   const cachedMeta = src ? pdfMetaCache.get(src) : undefined;
   const effMeta = pdf ?? cachedMeta;
   const scale = effMeta ? Math.max(0.3, ((width - 24) / effMeta.base) * zoom) : 1;
+  const rasterScale = effMeta ? Math.max(0.3, ((rasterWidth - 24) / effMeta.base) * zoom) : 1;
   const pages = pdf ? Array.from({ length: pdf.doc.numPages }, (_, i) => i + 1) : [];
   return (
     <NodeViewWrapper ref={rs.box} className={cn("note-embed note-pdf-box", selected && "is-on", rs.resizing && "is-resizing")} style={{ width: rs.width ?? undefined }} data-drag-handle="">
@@ -713,7 +936,7 @@ function PdfView({ node, updateAttributes, deleteNode, selected, editor }: NodeV
               <button type="button" className="note-cards-btn" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))} title={t("notes.editor.pdf.zoomOut")}><Minus className="size-3.5" /></button>
               <button type="button" className="note-cards-btn tabular-nums" onClick={() => setZoom(1)} title={t("notes.editor.pdf.fitWidth")}>{fmtPercent(zoom, { maximumFractionDigits: 0 })}</button>
               <button type="button" className="note-cards-btn" onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))} title={t("notes.editor.pdf.zoomIn")}><Plus className="size-3.5" /></button>
-              {url && <a href={url} download={name} className="note-cards-btn flex items-center" title={t("notes.editor.pdf.download")}><Download className="size-3.5" /></a>}
+              {url && <a href={url.startsWith("blob:") && src ? src : url} download={name} onClick={etudeDownload} className="note-cards-btn flex items-center" title={t("notes.editor.pdf.download")}><Download className="size-3.5" /></a>}
             </>
           )}
           {editable && <button type="button" onClick={() => deleteNode()} className="note-cards-btn" title={t("notes.editor.common.remove")}>✕</button>}
@@ -748,7 +971,7 @@ function PdfView({ node, updateAttributes, deleteNode, selected, editor }: NodeV
             for (const k of kids) if (k.offsetTop + k.offsetHeight > mid) return setAt(Number(k.dataset.page));
           }}
         >
-          {pdf ? pages.map((n) => <PdfPage key={n} doc={pdf.doc} n={n} scale={scale} pdfjs={pdf.pdfjs} ratio={pdf.ratio} base={pdf.base} />) : <div className="px-4 py-3 text-[13px] text-muted-foreground">{t("notes.editor.pdf.opening")}</div>}
+          {pdf ? pages.map((n) => <PdfPage key={n} doc={pdf.doc} n={n} scale={scale} rasterScale={rasterScale} pdfjs={pdf.pdfjs} ratio={pdf.ratio} base={pdf.base} />) : <div className="px-4 py-3 text-[13px] text-muted-foreground">{t("notes.editor.pdf.opening")}</div>}
         </div>
       )}
       {editable && src && rs.handles}
@@ -846,7 +1069,6 @@ export function PdfDocument({ url, name, className, controls, stateKey }: { url:
   const [pdf, setPdf] = useState<{ doc: any; pdfjs: Pdfjs; base: number; ratio: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [zoom, setZoom] = useState(() => savedInit?.zoom ?? 1);
-  const [width, setWidth] = useState(900);
   const [at, setAt] = useState(() => savedInit?.at ?? 1);
   const [toc, setToc] = useState<Section[]>([]);
   const [panel, setPanel] = useState(() => localStorage.getItem(PANEL_KEY) === "1");
@@ -856,16 +1078,7 @@ export function PdfDocument({ url, name, className, controls, stateKey }: { url:
   const restoringPdf = useRef(false);
   const restoredKeyRef = useRef<string | null>(null);
   useEffect(() => localStorage.setItem(PANEL_KEY, panel ? "1" : "0"), [panel]);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    if (el.clientWidth > 0) setWidth(el.clientWidth);
-    const ro = new ResizeObserver(() => {
-      if (el.clientWidth > 0) setWidth(el.clientWidth);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  const { visualWidth: width, rasterWidth } = useSettledPdfWidth(scroller, 900);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!pdf || !el || !stateKey) return;
@@ -979,6 +1192,8 @@ export function PdfDocument({ url, name, className, controls, stateKey }: { url:
   }, [at, panel, view]);
   const fit = pdf ? Math.min(width - 48, 920) / pdf.base : 1;
   const scale = pdf ? Math.max(0.3, fit * zoom) : 1;
+  const rasterFit = pdf ? Math.min(rasterWidth - 48, 920) / pdf.base : 1;
+  const rasterScale = pdf ? Math.max(0.3, rasterFit * zoom) : 1;
   // After a pinch, the pages drawn at their new size: the spot that was under the fingers goes back under them.
   useLayoutEffect(() => {
     if (!pin.current) return;
@@ -1075,7 +1290,7 @@ export function PdfDocument({ url, name, className, controls, stateKey }: { url:
         {err ? (
           <div className="px-6 py-5 text-[14px] text-[var(--danger)]">{t("notes.editor.pdf.openError", { error: err })}</div>
         ) : pdf ? (
-          pages.map((n) => <PdfPage key={n} doc={pdf.doc} n={n} scale={scale} pdfjs={pdf.pdfjs} ratio={pdf.ratio} base={pdf.base} />)
+          pages.map((n) => <PdfPage key={n} doc={pdf.doc} n={n} scale={scale} rasterScale={rasterScale} pdfjs={pdf.pdfjs} ratio={pdf.ratio} base={pdf.base} />)
         ) : (
           <div className="px-6 py-5 text-[14px] text-muted-foreground">{t("notes.editor.pdf.opening")}</div>
         )}
@@ -1114,7 +1329,13 @@ export const VideoBlock = Node.create({
   name: "noteVideo",
   ...atom,
   addAttributes() {
-    return { src: { default: null, parseHTML: (el: HTMLElement) => el.dataset.src || null }, width: RESIZE_ATTRS.width };
+    return {
+      src: { default: null, parseHTML: (el: HTMLElement) => el.dataset.src || null },
+      // A WebM recording can contain only audio. Leave normal video embeds alone.
+      audio: { default: null, parseHTML: (el: HTMLElement) => el.hasAttribute("data-audio") || null,
+        renderHTML: (attrs) => attrs.audio === true ? { "data-audio": "" } : {} },
+      width: RESIZE_ATTRS.width,
+    };
   },
   parseHTML: () => [{ tag: "div[data-etude-video]" }],
   renderHTML: ({ node, HTMLAttributes }) => ["div", mergeAttributes(HTMLAttributes, { "data-etude-video": "", "data-src": node.attrs.src ?? "" })],

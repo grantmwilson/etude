@@ -19,12 +19,12 @@ import { SmoothFold } from "@/components/ui/smooth-fold";
 import { Block, Card, Field, GroupLabel, REVEAL_EVENT, rich } from "@/components/settings-ui";
 import { t as translate, useI18n } from "@/lib/i18n";
 import { AgentAvatar } from "@/components/agent-avatar";
-import { ModelPicker } from "@/components/agent-panel";
+import { ModelPicker } from "@/components/agent/message-list";
 import { PhotoPanel, readPhoto, savePhoto, type PhotoDraft } from "@/components/avatar";
 import { useChatGptSignIn } from "@/components/settings-chatgpt";
 import { useAiConsent } from "@/components/ai-consent";
 import { DIRECT_PROVIDERS, isLocalUrl, isOpenAiChat, LOCAL_SERVER_PRESETS, normalizeChatCompletionsUrl, type SettingsResponse } from "@/components/settings-model";
-import { AI_KEYS_EVENT } from "@/components/settings-ai";
+import { AI_KEYS_EVENT } from "@/lib/ai-settings-events";
 import { agentApi, type ModelGroup, type ModelProvider } from "@/lib/agent";
 import { api } from "@/lib/api";
 import { chatGptSignInHere, saveApiKey, serverless } from "@/lib/native";
@@ -34,7 +34,7 @@ import { HARNESS_PRESETS, mediaUrl, MINIMI_PROFILE_ID, profilesApi, useAgentProf
 import { cn } from "@/lib/utils";
 import minimiLook from "@/assets/minimi/look.webp";
 import { holidayArt } from "@/lib/holiday";
-import { ACP_PRESETS } from "../../../src/core/acp-agents.ts";
+import { ACP_PRESETS, type LocalAgentDiscovery } from "../../../src/core/acp-agents.ts";
 import {
   CLIP_FILE_NAMES,
   CLIP_NAMES,
@@ -53,7 +53,7 @@ type Models = {
   default: string | null;
   groups: ModelGroup[];
 };
-type Hermes = { installed: boolean; available: boolean; profiles: string[]; presets?: Partial<Record<HarnessPresetId, boolean>> };
+type Hermes = LocalAgentDiscovery;
 type BrainGroupSeg = "chatgpt" | "api" | "local";
 type Seg = "harness" | BrainGroupSeg;
 
@@ -162,20 +162,19 @@ function brainWords(pick: BrainPick, models: Models | null): string {
 }
 
 /** The Ask part of Settings → AI: the agents, then the providers their models run on. */
-export function AskSettings({ saved }: { saved: SettingsResponse }) {
+export function AskSettings({ saved, hermes }: { saved: SettingsResponse; hermes: Hermes | null }) {
   const { t } = useI18n();
   const { profiles, default: def } = useAgentProfiles();
   const [models, setModels] = useState<Models | null>(null);
-  const [hermes, setHermes] = useState<Hermes | null>(null);
   const [adding, setAdding] = useState(false);
   const loadModels = (force = false) => agentApi.models(force).then(setModels, () => setModels({ configured: false, default: null, groups: [] }));
   useEffect(() => {
+    if (saved.ai.assistantEnabled === false) return;
     void loadModels();
-    if (!isNativeApp()) void profilesApi.hermes().then(setHermes);
     const onKeys = () => void loadModels(true);
     window.addEventListener(AI_KEYS_EVENT, onKeys);
     return () => window.removeEventListener(AI_KEYS_EVENT, onKeys);
-  }, []);
+  }, [saved.ai.assistantEnabled]);
   return (
     <>
       <div id="ai-agents" className="scroll-mt-24" data-agents-section data-settings-title aria-label={t("settings.agents.title")}>
@@ -235,6 +234,7 @@ function AgentCard({ p, isDefault, models, hermes }: { p: ProfileView; isDefault
         <div className="flex flex-col gap-5 border-t border-border/70 px-4 py-4 sm:px-5">
           <BrainEditor profile={p} name={p.name} pick={pick} onPick={setBrain} onSeg={setShown} models={models} hermes={hermes} unavailable={external && !p.available ? { setupHere } : undefined} />
           <PersonalityField p={p} seg={shown ?? segOf(pick, models)} pick={pick} />
+          <TutorField p={p} />
         </div>
         <div className="border-t border-border/70">
           <button
@@ -633,7 +633,7 @@ function HarnessBrain({
         })}
       </div>
 
-      {hermes && !hermes.available ? (
+      {serverless() || (hermes && !hermes.available) ? (
         <p className="text-[12.5px] text-muted-foreground">{t("settings.agents.harness.desktopNote")}</p>
       ) : (
         <p className="text-[12.5px] leading-relaxed text-muted-foreground">
@@ -816,11 +816,41 @@ function PersonalityField({ p, seg, pick }: { p: ProfileView; seg: Seg; pick: Br
   );
 }
 
+/** Optional toggle enabling Etude's built-in tutoring skill and visual-first Etudim guidance on this profile. */
+function TutorField({ p }: { p: ProfileView }) {
+  const { t } = useI18n();
+  const checked = !!p.tutor;
+  return (
+    <div className="flex items-start justify-between gap-4 pt-1" data-agent-tutor={p.id}>
+      <div className="min-w-0 flex-1">
+        <label htmlFor={`agent-tutor-${p.id}`} className="block cursor-pointer text-[13.5px] font-medium text-foreground">
+          {t("settings.agents.tutor.label")}
+        </label>
+        <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">{t("settings.agents.tutor.description")}</p>
+      </div>
+      <Switch
+        id={`agent-tutor-${p.id}`}
+        checked={checked}
+        onCheckedChange={(next) =>
+          void run(
+            () => profilesApi.edit(p.id, { tutor: next }),
+            next ? t("settings.agents.tutor.enabledToast") : t("settings.agents.tutor.disabledToast"),
+          )
+        }
+        aria-label={t("settings.agents.tutor.label")}
+        className="mt-0.5 shrink-0"
+        data-agent-tutor-switch
+      />
+    </div>
+  );
+}
+
 /** A new agent, before it exists: name, brain, personality; Create makes it. */
 function NewAgentCard({ models, hermes, onDone }: { models: Models | null; hermes: Hermes | null; onDone(): void }) {
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [personality, setPersonality] = useState("");
+  const [tutor, setTutor] = useState(false);
   const [busy, setBusy] = useState(false);
   const firstModel = (seg: BrainGroupSeg) => {
     const groups = groupsForSeg(seg, models);
@@ -858,6 +888,7 @@ function NewAgentCard({ models, hermes, onDone }: { models: Models | null; herme
       const r = await profilesApi.add({
         name: n,
         personality: personality.trim(),
+        ...(tutor ? { tutor: true } : {}),
         avatar: null,
         body: null,
         banner: null,
@@ -922,6 +953,22 @@ function NewAgentCard({ models, hermes, onDone }: { models: Models | null; herme
               className="min-h-20 text-[14px] md:text-[14px]"
             />
           </Field>
+          <div className="flex items-start justify-between gap-4 pt-1" data-agent-tutor="new">
+            <div className="min-w-0 flex-1">
+              <label htmlFor="agent-tutor-new" className="block cursor-pointer text-[13.5px] font-medium text-foreground">
+                {t("settings.agents.tutor.label")}
+              </label>
+              <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">{t("settings.agents.tutor.description")}</p>
+            </div>
+            <Switch
+              id="agent-tutor-new"
+              checked={tutor}
+              onCheckedChange={setTutor}
+              aria-label={t("settings.agents.tutor.label")}
+              className="mt-0.5 shrink-0"
+              data-agent-tutor-switch
+            />
+          </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-border/70 px-4 py-3 sm:px-5">
           <Button variant="ghost" disabled={busy} onClick={onDone}>

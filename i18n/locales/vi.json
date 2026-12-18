@@ -1,4 +1,338 @@
 {
+  "notes.notion.ambiguous": "Đã giữ hàng không rõ dưới dạng trang",
+  "notes.notion.unresolved": "Đã giữ quan hệ chưa xác định dưới dạng văn bản",
+  "notes.notion.units": "Đã giữ các đơn vị khác nhau dưới dạng văn bản",
+  "notes.notion.missingFiles": "Thiếu tệp đính kèm",
+  "notes.notion.emptyFile": "Đã bỏ qua tệp trống",
+  "notes.notion.missingLink": "Thiếu liên kết",
+  "notes.notion.import": "Nhập từ Notion (.zip)",
+  "notes.notion.hint": "Trong Notion: ··· → Xuất → Markdown và CSV → Bao gồm trang con",
+  "notes.notion.choose": "Thả tệp .zip vào đây hoặc chọn tệp",
+  "notes.notion.reading": "Đang đọc bản xuất…",
+  "notes.notion.change": "Đổi tệp",
+  "notes.notion.databases": "Cơ sở dữ liệu",
+  "notes.notion.rows": "Hàng",
+  "notes.notion.rowBodies": "Hàng có nội dung",
+  "notes.notion.relations": "Quan hệ",
+  "notes.notion.media": "Tệp đa phương tiện",
+  "notes.notion.destination": "Nhập vào",
+  "notes.notion.warnings": "Cảnh báo",
+  "notes.notion.invalid": "Chọn tệp .zip tối đa 128 MiB.",
+  "notes.database.initial.tags": "Thẻ",
+  "notes.database.initial.priority": "Ưu tiên",
+  "notes.database.initial.low": "Thấp",
+  "notes.database.initial.medium": "Trung bình",
+  "notes.database.initial.high": "Cao",
+  "notes.database.initial.due": "Hạn chót",
+  "notes.database.initial.progress": "Tiến độ",
+  "notes.database.initial.estimate": "Ước tính",
+  "notes.database.initial.done": "Hoàn thành",
+  "notes.database.initial.notes": "Ghi chú",
+  "notes.database.initial.course": "Khóa học",
+  "notes.database.initial.exam": "Ngày thi",
+  "notes.database.initial.mastery": "Mức độ nắm vững",
+  "notes.database.initial.difficulty": "Độ khó",
+  "notes.database.initial.easy": "Dễ",
+  "notes.database.initial.moderate": "Vừa",
+  "notes.database.initial.hard": "Khó",
+  "notes.database.initial.resources": "Tài liệu",
+  "notes.database.initial.author": "Tác giả",
+  "notes.database.initial.book": "Sách",
+  "notes.database.initial.article": "Bài viết",
+  "notes.database.initial.video": "Video",
+  "notes.database.initial.podcast": "Podcast",
+  "notes.database.initial.rating": "Đánh giá",
+  "notes.database.initial.finished": "Ngày hoàn thành",
+  "notes.database.initial.category": "Danh mục",
+  "notes.database.initial.trial": "Thử nghiệm",
+  "notes.database.initial.control": "Đối chứng",
+  "notes.database.initial.score": "Điểm",
+  "notes.database.initial.baseline": "Mức tham chiếu",
+  "notes.database.initial.delta": "Chênh lệch",
+  "notes.database.initial.findings": "Kết quả",
+  "notes.database.target": "Mục tiêu",
+  "notes.database.fill": "Lấp đầy",
+  "notes.kind.database": "Cơ sở dữ liệu",
+  "notes.kindTag.database": "CSDL",
+  "notes.untitled.database": "Cơ sở dữ liệu chưa đặt tên",
+  "notes.menu.newDatabase": "Cơ sở dữ liệu mới",
+  "notes.editor.slash.databaseHint": "Tạo cơ sở dữ liệu hoặc liên kết một chế độ xem",
+  "notes.database.inlineDatabase": "Cơ sở dữ liệu - Nhúng trong trang",
+  "notes.database.fullDatabase": "Cơ sở dữ liệu - Toàn trang",
+  "notes.database.tableView": "Dạng bảng",
+  "notes.database.boardView": "Dạng bảng Kanban",
+  "notes.database.galleryView": "Dạng thư viện",
+  "notes.database.listView": "Dạng danh sách",
+  "notes.database.calendarView": "Dạng lịch",
+  "notes.database.timelineView": "Dạng dòng thời gian",
+  "notes.database.openSide": "Mở trong khung xem trước bên cạnh",
+  "notes.database.insertBelow": "Chèn hàng bên dưới",
+  "notes.database.newPage": "Trang mới",
+  "notes.database.count": "Số lượng",
+  "notes.database.propertyName": "Nhập tên thuộc tính…",
+  "notes.database.selectType": "Chọn loại",
+  "notes.database.advancedFilter": "Bộ lọc nâng cao",
+  "notes.database.reset": "Đặt lại",
+  "notes.database.clearSelection": "Bỏ chọn",
+  "notes.database.templatesFor": "Mẫu cho {name}",
+  "notes.database.defaultBadge": "Mặc định",
+  "notes.database.setDefault": "Đặt làm mặc định",
+  "notes.database.editTemplate": "Chỉnh sửa mẫu",
+  "notes.database.newEmpty": "Cơ sở dữ liệu trống mới",
+  "notes.database.suggested": "Đề xuất",
+  "notes.database.linkExisting": "Liên kết với cơ sở dữ liệu hiện có",
+  "notes.database.openAgenda": "Mở Lịch trình",
+  "notes.database.filesMedia": "Tệp và nội dung đa phương tiện",
+  "notes.database.id": "ID",
+  "notes.database.addOption": "Thêm lựa chọn",
+  "notes.database.addProperty": "Thêm thuộc tính",
+  "notes.database.addSort": "Thêm tiêu chí sắp xếp",
+  "notes.database.addView": "Thêm chế độ xem",
+  "notes.database.apply": "Áp dụng",
+  "notes.database.archive": "Lưu trữ",
+  "notes.database.archived": "Đã lưu trữ",
+  "notes.database.calculate": "Tính toán",
+  "notes.database.cancel": "Hủy",
+  "notes.database.choose": "Chọn",
+  "notes.database.clear": "Xóa",
+  "notes.database.close": "Đóng",
+  "notes.database.color": "Màu",
+  "notes.database.copy": "Bản sao",
+  "notes.database.copyLink": "Sao chép liên kết",
+  "notes.database.cover": "Bìa",
+  "notes.database.create": "Tạo",
+  "notes.database.currency": "Tiền tệ",
+  "notes.database.database": "Cơ sở dữ liệu",
+  "notes.database.date": "Ngày",
+  "notes.database.delete": "Xóa",
+  "notes.database.deleteView": "Xóa chế độ xem",
+  "notes.database.description": "Mô tả",
+  "notes.database.direction": "Thứ tự",
+  "notes.database.display": "Hiển thị",
+  "notes.database.duplicate": "Nhân bản",
+  "notes.database.edit": "Sửa",
+  "notes.database.editProperty": "Sửa thuộc tính",
+  "notes.database.empty": "Trống",
+  "notes.database.end": "Kết thúc",
+  "notes.database.filter": "Bộ lọc",
+  "notes.database.format": "Định dạng",
+  "notes.database.formula": "Công thức",
+  "notes.database.gradient": "Chuyển sắc",
+  "notes.database.group": "Nhóm",
+  "notes.database.hide": "Ẩn",
+  "notes.database.icon": "Biểu tượng",
+  "notes.database.includeTime": "Bao gồm giờ",
+  "notes.database.interval": "Khoảng thời gian",
+  "notes.database.layout": "Bố cục",
+  "notes.database.next": "Tiếp theo",
+  "notes.database.none": "Không có",
+  "notes.database.notebook": "Sổ tay",
+  "notes.database.open": "Mở",
+  "notes.database.options": "Lựa chọn",
+  "notes.database.order": "Thứ tự",
+  "notes.database.prefix": "Tiền tố",
+  "notes.database.preview": "Xem trước",
+  "notes.database.previous": "Trước",
+  "notes.database.properties": "Thuộc tính",
+  "notes.database.property": "Thuộc tính",
+  "notes.database.redo": "Làm lại",
+  "notes.database.related": "Trang liên quan",
+  "notes.database.relation": "Quan hệ",
+  "notes.database.reload": "Tải lại",
+  "notes.database.remove": "Gỡ",
+  "notes.database.removeCover": "Gỡ ảnh bìa",
+  "notes.database.rename": "Đổi tên",
+  "notes.database.retry": "Thử lại",
+  "notes.database.rule": "Quy tắc",
+  "notes.database.save": "Lưu",
+  "notes.database.saveIn": "Lưu trong",
+  "notes.database.scale": "Tỷ lệ",
+  "notes.database.search": "Tìm kiếm",
+  "notes.database.selectAll": "Chọn tất cả",
+  "notes.database.selectRow": "Chọn hàng",
+  "notes.database.size": "Kích thước",
+  "notes.database.sort": "Sắp xếp",
+  "notes.database.templateName": "Tên mẫu",
+  "notes.database.templates": "Mẫu",
+  "notes.database.today": "Hôm nay",
+  "notes.database.tomorrow": "Ngày mai",
+  "notes.database.undo": "Hoàn tác",
+  "notes.database.untitled": "Chưa đặt tên",
+  "notes.database.upload": "Tải lên",
+  "notes.database.value": "Giá trị",
+  "notes.database.viewSettings": "Cài đặt chế độ xem",
+  "notes.database.restore": "Khôi phục",
+  "notes.database.show": "Hiển thị",
+  "notes.database.primary": "Màu chính",
+  "notes.database.grey": "Xám",
+  "notes.database.blue": "Xanh dương",
+  "notes.database.green": "Xanh lá",
+  "notes.database.teal": "Xanh ngọc",
+  "notes.database.gold": "Vàng đồng",
+  "notes.database.orange": "Cam",
+  "notes.database.red": "Đỏ",
+  "notes.database.pink": "Hồng",
+  "notes.database.purple": "Tím",
+  "notes.database.integer": "Số nguyên",
+  "notes.database.percent": "Phần trăm",
+  "notes.database.bar": "Thanh",
+  "notes.database.ring": "Vòng tròn",
+  "notes.database.small": "Nhỏ",
+  "notes.database.medium": "Vừa",
+  "notes.database.large": "Lớn",
+  "notes.database.contain": "Vừa khung",
+  "notes.database.content": "Nội dung",
+  "notes.database.manual": "Thủ công",
+  "notes.database.day": "Ngày",
+  "notes.database.week": "Tuần",
+  "notes.database.month": "Tháng",
+  "notes.database.quarter": "Quý",
+  "notes.database.year": "Năm",
+  "notes.database.relative": "Tương đối",
+  "notes.database.starter.blank": "Cơ sở dữ liệu trống",
+  "notes.database.starter.tasks": "Công việc và dự án",
+  "notes.database.starter.study": "Theo dõi khóa học và tiến độ học tập",
+  "notes.database.starter.reading": "Thư viện sách và đa phương tiện",
+  "notes.database.starter.habit": "Nhật ký nghiên cứu",
+  "notes.database.hint.blank": "Tiêu đề, trạng thái, thẻ và ngày",
+  "notes.database.hint.tasks": "Mức ưu tiên, thời hạn và tiến độ",
+  "notes.database.hint.study": "Khóa học, kỳ thi và mức độ nắm vững kiến thức",
+  "notes.database.hint.reading": "Tác giả, đánh giá và ghi chú khi đọc",
+  "notes.database.hint.habit": "So sánh điểm số với mức tham chiếu",
+  "notes.database.emptyTable": "Thêm hàng đầu tiên hoặc nhập tệp CSV.",
+  "notes.database.reloadWarning": "Bỏ các thay đổi chưa lưu và tải lại cơ sở dữ liệu này?",
+  "notes.database.typeWarning": "Khi đổi loại, các giá trị không tương thích sẽ bị xóa. Tiếp tục?",
+  "notes.database.deleteProperty": "Xóa thuộc tính này và tất cả giá trị của thuộc tính?",
+  "notes.database.deleteTemplate": "Xóa mẫu này?",
+  "notes.database.deleteRows": "Xóa các trang đã chọn?",
+  "notes.database.replaceBody": "Thay nội dung trang bằng nội dung của mẫu này?",
+  "notes.database.unknownProperty": "Thuộc tính không xác định",
+  "notes.database.thisDatabase": "Cơ sở dữ liệu này",
+  "notes.database.new": "Tạo mới",
+  "notes.database.linked": "Liên kết cơ sở dữ liệu",
+  "notes.database.here": "Thư mục hiện tại",
+  "notes.database.unavailable": "Không khả dụng",
+  "notes.database.noResults": "Không có kết quả",
+  "notes.database.loading": "Đang tải…",
+  "notes.database.searchDatabases": "Tìm cơ sở dữ liệu",
+  "notes.database.findOrCreate": "Tìm hoặc tạo lựa chọn",
+  "notes.database.addDate": "Thêm thuộc tính ngày",
+  "notes.database.setProperty": "Đặt giá trị thuộc tính",
+  "notes.database.twoWay": "Quan hệ hai chiều",
+  "notes.database.inverse": "Thuộc tính ngược",
+  "notes.database.noDate": "Chưa có ngày",
+  "notes.database.up": "Chuyển lên",
+  "notes.database.down": "Chuyển xuống",
+  "notes.database.side": "Xem trước bên cạnh",
+  "notes.database.center": "Xem trước ở giữa",
+  "notes.database.full": "Toàn trang",
+  "notes.database.more": "Thao tác khác",
+  "notes.database.rowActions": "Thao tác trên trang",
+  "notes.database.copied": "Đã sao chép liên kết",
+  "notes.database.default": "Dùng làm mặc định",
+  "notes.database.rail": "Hiển thị bảng",
+  "notes.database.export": "Xuất CSV",
+  "notes.database.exportJson": "Xuất JSON",
+  "notes.database.import": "Nhập CSV",
+  "notes.database.showNumber": "Hiển thị số",
+  "notes.database.max": "Lớn nhất",
+  "notes.database.bucket": "Độ rộng khoảng",
+  "notes.database.hideEmpty": "Ẩn nhóm trống",
+  "notes.database.newTemplate": "Mẫu mới",
+  "notes.database.saveTemplate": "Lưu thành mẫu",
+  "notes.database.blankRow": "Trang trống",
+  "notes.database.addGroup": "Thêm nhóm",
+  "notes.database.applyTemplate": "Áp dụng mẫu",
+  "notes.database.wrap": "Xuống dòng trong ô",
+  "notes.database.openDatabase": "Mở cơ sở dữ liệu",
+  "notes.database.lock": "Khóa cơ sở dữ liệu",
+  "notes.database.unlock": "Mở khóa cơ sở dữ liệu",
+  "notes.database.fit": "Cách hiển thị ảnh",
+  "notes.database.type": "Loại",
+  "notes.database.condition": "Điều kiện",
+  "notes.database.name": "Tên",
+  "notes.database.functions": "Tra cứu hàm",
+  "notes.database.asc": "Tăng dần",
+  "notes.database.desc": "Giảm dần",
+  "notes.database.and": "Tất cả điều kiện",
+  "notes.database.or": "Ít nhất một điều kiện",
+  "notes.database.match": "Thỏa mãn",
+  "notes.database.url": "URL",
+  "notes.database.unique_id": "ID duy nhất",
+  "notes.database.subgroup": "Nhóm con",
+  "notes.database.multi_select": "Chọn nhiều",
+  "notes.database.todo": "Cần làm",
+  "notes.database.in_progress": "Đang thực hiện",
+  "notes.database.complete": "Hoàn thành",
+  "notes.database.count_not_empty": "Đếm ô có dữ liệu",
+  "notes.database.percent_not_empty": "% ô có dữ liệu",
+  "notes.database.show_original": "Hiển thị giá trị gốc",
+  "notes.database.count_all": "Đếm tất cả",
+  "notes.database.count_values": "Đếm giá trị",
+  "notes.database.count_unique": "Đếm giá trị khác nhau",
+  "notes.database.count_empty": "Đếm ô trống",
+  "notes.database.percent_empty": "% ô trống",
+  "notes.database.sum": "Tổng",
+  "notes.database.average": "Trung bình",
+  "notes.database.median": "Trung vị",
+  "notes.database.min": "Nhỏ nhất",
+  "notes.database.range": "Khoảng biến thiên",
+  "notes.database.checked": "Đã đánh dấu",
+  "notes.database.unchecked": "Chưa đánh dấu",
+  "notes.database.percent_checked": "% đã đánh dấu",
+  "notes.database.earliest_date": "Ngày sớm nhất",
+  "notes.database.latest_date": "Ngày muộn nhất",
+  "notes.database.date_range": "Khoảng ngày",
+  "notes.database.title": "Tiêu đề",
+  "notes.database.text": "Văn bản",
+  "notes.database.number": "Số",
+  "notes.database.select": "Chọn một",
+  "notes.database.status": "Trạng thái",
+  "notes.database.checkbox": "Hộp kiểm",
+  "notes.database.email": "Email",
+  "notes.database.phone": "Điện thoại",
+  "notes.database.files": "Tệp",
+  "notes.database.rollup": "Tổng hợp",
+  "notes.database.created_time": "Thời gian tạo",
+  "notes.database.last_edited_time": "Lần sửa gần nhất",
+  "notes.database.table": "Bảng",
+  "notes.database.board": "Bảng Kanban",
+  "notes.database.gallery": "Thư viện",
+  "notes.database.list": "Danh sách",
+  "notes.database.calendar": "Lịch",
+  "notes.database.timeline": "Dòng thời gian",
+  "notes.database.yesterday": "Hôm qua",
+  "notes.database.past_week": "7 ngày qua",
+  "notes.database.next_week": "7 ngày tới",
+  "notes.database.past_month": "Một tháng qua",
+  "notes.database.next_month": "Một tháng tới",
+  "notes.database.is": "Là",
+  "notes.database.is_not": "Không phải là",
+  "notes.database.contains": "Chứa",
+  "notes.database.does_not_contain": "Không chứa",
+  "notes.database.starts_with": "Bắt đầu bằng",
+  "notes.database.ends_with": "Kết thúc bằng",
+  "notes.database.is_empty": "Trống",
+  "notes.database.is_not_empty": "Không trống",
+  "notes.database.=": "=",
+  "notes.database.!=": "!=",
+  "notes.database.>": ">",
+  "notes.database.>=": ">=",
+  "notes.database.<": "<",
+  "notes.database.<=": "<=",
+  "notes.database.before": "Trước ngày",
+  "notes.database.after": "Sau ngày",
+  "notes.database.on_or_before": "Vào hoặc trước ngày",
+  "notes.database.on_or_after": "Vào hoặc sau ngày",
+  "notes.database.is_within": "Nằm trong",
+  "notes.database.is_checked": "Đã đánh dấu",
+  "notes.database.is_unchecked": "Chưa đánh dấu",
+  "agent.sidebar.group.active": "Đang mở",
+  "agent.sidebar.group.older": "Cũ hơn",
+  "notes.sidebar.search": "Tìm trang",
+  "notes.sidebar.recent": "Gần đây",
+  "notes.sidebar.workspace": "Không gian làm việc",
+  "notes.sidebar.local": "Thư mục cục bộ",
   "settings.language.title": "Ngôn ngữ",
   "settings.language.description": "Ngôn ngữ giao diện trên thiết bị này. Tự động sẽ theo ngôn ngữ hệ thống của bạn.",
   "settings.language.auto": "Tự động ({language})",
@@ -74,14 +408,17 @@
   "card.code.yourCode": "Mã của bạn",
   "card.code.reference": "Tham khảo",
   "card.code.allTestsPass": {
+    "one": "Tất cả {count} bài kiểm tra đều đạt.",
     "other": "Tất cả {count} bài kiểm tra đều đạt."
   },
   "card.code.someTestsPass": {
+    "one": "{passed} trên {count} bài kiểm tra đạt.",
     "other": "{passed} trên {count} bài kiểm tra đạt."
   },
   "card.code.expected": "mong đợi {value}",
   "card.code.got": "nhận được {value}",
   "card.code.moreFailures": {
+    "one": "và {count} lỗi tương tự nữa",
     "other": "và {count} lỗi tương tự nữa"
   },
   "card.draw.pen": "Bút",
@@ -135,9 +472,11 @@
   "card.occlusion.zoomIn": "Phóng to",
   "card.occlusion.boxRemoved": "Ô che của thẻ này đã bị xóa khỏi ảnh. Lịch sử học vẫn được giữ; hãy tạm ngưng hoặc xóa thẻ nếu bạn không còn cần nữa.",
   "card.occlusion.selfGradedPrompt": {
+    "one": "Tự nhẩm tên phần được tô sáng, rồi hiện đáp án.",
     "other": "Tự nhẩm tên phần được tô sáng, rồi hiện đáp án."
   },
   "card.occlusion.inputPlaceholder": {
+    "one": "Gọi tên {count} ô được tô sáng (một đáp án)",
     "other": "Gọi tên {count} ô được tô sáng (một đáp án)"
   },
   "card.occlusion.imageLoadError": "Không thể tải hình ảnh.",
@@ -145,6 +484,7 @@
   "card.occlusion.hintTouch": "Chụm hoặc chạm đúp để thu phóng",
   "card.occlusion.hintDesktop": "Ctrl + cuộn hoặc nhấp đúp để thu phóng",
   "card.occlusion.noLabel": {
+    "one": "Ô che chưa có nhãn. Hãy tự đánh giá mức độ nhớ của bạn.",
     "other": "Ô che chưa có nhãn. Hãy tự đánh giá mức độ nhớ của bạn."
   },
   "card.order.blocksAria": "Các khối cần sắp xếp",
@@ -176,8 +516,8 @@
   "desktop.web.copyImageAddress": "Sao chép địa chỉ ảnh",
   "desktop.web.openPageInBrowser": "Mở trang trong trình duyệt",
   "desktop.web.inspect": "Kiểm tra phần tử",
-  "study.backToLibrary": "Quay lại thư viện",
-  "study.backAria": "Quay lại: {title}",
+  "study.backToLibrary": "Quay lại Bộ thẻ",
+  "study.backAria": "Từ {title} quay lại Bộ thẻ",
   "study.showAnswer": "Hiện đáp án",
   "study.check": "Kiểm tra",
   "study.checking": "Đang kiểm tra…",
@@ -282,12 +622,14 @@
   "study.done.title": "Tạm xong rồi",
   "study.done.aheadTitle": "Không còn gì để học",
   "study.done.reviewsToday": {
+    "one": "Hôm nay đã ôn {n} lượt.",
     "other": "Hôm nay đã ôn {n} lượt."
   },
   "study.done.noCardsInDeck": "Bộ thẻ này chưa có thẻ nào.",
   "study.done.nextCardBack": "Thẻ tiếp theo sẽ quay lại {when}.",
   "study.done.nothingScheduled": "Không có thẻ nào khác được lập lịch.",
   "study.done.unlockLocked": {
+    "one": "Thành thạo {concepts} để mở khóa {n} thẻ mới.",
     "other": "Thành thạo {concepts} để mở khóa {n} thẻ mới."
   },
   "study.done.practiceAhead": "Luyện tập trước",
@@ -303,6 +645,7 @@
   "study.watch.emptyDescription": "Bộ thẻ này chưa có thẻ nào.",
   "study.watch.doneTitle": "Hết lượt xem thử",
   "study.watch.doneDescription": {
+    "one": "{n} thẻ, mỗi loại một thẻ. Chế độ xem thử không lập lịch gì cả; hãy tự tạo một bộ thẻ hoặc nhập vào để học thật.",
     "other": "{n} thẻ, mỗi loại một thẻ. Chế độ xem thử không lập lịch gì cả; hãy tự tạo một bộ thẻ hoặc nhập vào để học thật."
   },
   "study.watch.watchAgain": "Xem lại",
@@ -323,6 +666,7 @@
   "study.embed.genericError": "Đã xảy ra lỗi.",
   "study.embed.tryAgain": "Thử lại",
   "study.embed.doneCount": {
+    "one": "Xong: {n} thẻ",
     "other": "Xong: {n} thẻ"
   },
   "study.embed.nothingDue": "Hiện không có thẻ đến hạn",
@@ -332,6 +676,7 @@
   "study.embed.moreCards": "Thêm {n} thẻ",
   "study.embed.grading": "Đang chấm…",
   "study.embed.summaryFinished": {
+    "one": "[Etude] Đã hoàn thành {n} thẻ trong {title}: {tally}.",
     "other": "[Etude] Đã hoàn thành {n} thẻ trong {title}: {tally}."
   },
   "study.embed.summaryStruggled": "Còn vướng ở: {items}.",
@@ -362,65 +707,80 @@
   "stats.duration.underOneMin": "<1 phút",
   "stats.duration.zeroMin": "0 phút",
   "stats.duration.minutes": {
+    "one": "{n} phút",
     "other": "{n} phút"
   },
   "stats.duration.hoursMinutes": "{hours} giờ {minutes} phút",
   "stats.span.today": "hôm nay",
   "stats.span.tomorrow": "ngày mai",
   "stats.span.days": {
+    "one": "{n} ngày",
     "other": "{n} ngày"
   },
   "stats.span.weeks": {
+    "one": "{n} tuần",
     "other": "{n} tuần"
   },
   "stats.span.months": {
+    "one": "{n} tháng",
     "other": "{n} tháng"
   },
   "stats.count.answers": {
+    "one": "{n} câu trả lời",
     "other": "{n} câu trả lời"
   },
   "stats.count.cards": {
+    "one": "{n} thẻ",
     "other": "{n} thẻ"
   },
   "stats.count.days": {
+    "one": "{n} ngày",
     "other": "{n} ngày"
   },
   "stats.count.decks": {
+    "one": "{n} bộ thẻ",
     "other": "{n} bộ thẻ"
   },
   "stats.count.dueCards": {
+    "one": "{n} thẻ đến hạn",
     "other": "{n} thẻ đến hạn"
   },
   "stats.count.runs": {
+    "one": "{n} lượt",
     "other": "{n} lượt"
   },
   "stats.count.words": {
+    "one": "{n} từ",
     "other": "{n} từ"
   },
   "stats.chart.target": "mục tiêu",
   "stats.chart.gaugeAria": "Khả năng nhớ hiện tại {recall}%, mục tiêu {target}%",
   "stats.chart.targetBarAria": "Đang nhớ {recall}%, mục tiêu {target}%",
   "stats.heatmap.aria": {
+    "one": "Số câu trả lời mỗi ngày trong {weeks} tuần qua: {total} trong {days} ngày",
     "other": "Số câu trả lời mỗi ngày trong {weeks} tuần qua: {total} trong {days} ngày"
   },
   "stats.heatmap.noStudy": "không học",
   "stats.heatmap.less": "ít",
   "stats.heatmap.more": "nhiều",
-  "stats.empty.heading": "Chưa có gì để đo lường.",
-  "stats.empty.body": "Hãy học vài ngày và trang này sẽ bắt đầu giải đáp ba điều: hiện tại bạn nhớ được bao nhiêu, sắp tới có gì và bạn đang yếu ở đâu.",
+  "stats.empty.heading": "Bạn bắt đầu tiến bộ từ lần ôn tập đầu tiên.",
+  "stats.empty.body": "Học một thẻ để xem hoạt động của bạn tại đây.",
   "stats.empty.stepAddDeck": "Thêm một bộ thẻ từ Market hoặc nhập từ Anki",
   "stats.empty.stepStudyDaily": "Học một chút mỗi ngày",
   "stats.empty.stepComeBack": "Quay lại sau một tuần",
   "stats.empty.browseMarket": "Duyệt Market",
-  "stats.empty.goToDecks": "Đi tới bộ thẻ",
+  "stats.empty.goToDecks": "Đến mục Bộ thẻ",
   "stats.unstudied.question": "Chưa học thẻ nào",
   "stats.unstudied.answerDeck": {
+    "one": "<b>{n}</b> thẻ mới trong {deck}. Thống kê sẽ hiện sau những lượt ôn tập đầu tiên của bạn.",
     "other": "<b>{n}</b> thẻ mới trong {deck}. Thống kê sẽ hiện sau những lượt ôn tập đầu tiên của bạn."
   },
   "stats.unstudied.answerAll": {
+    "one": "<b>{n}</b> thẻ mới trong các bộ thẻ của bạn. Thống kê sẽ hiện sau những lượt ôn tập đầu tiên của bạn.",
     "other": "<b>{n}</b> thẻ mới trong các bộ thẻ của bạn. Thống kê sẽ hiện sau những lượt ôn tập đầu tiên của bạn."
   },
   "stats.unstudied.learnFirst": {
+    "one": "Học {n} thẻ đầu tiên",
     "other": "Học {n} thẻ đầu tiên"
   },
   "stats.memory.question": "Trí nhớ của bạn thế nào?",
@@ -429,6 +789,7 @@
   "stats.memory.rememberEarly": "Hiện tại bạn có thể nhớ được khoảng <b>{pct}</b> số thẻ của mình.",
   "stats.memory.aboveTarget": "Mức này cao hơn mục tiêu {target}% của bạn.",
   "stats.memory.belowTarget": {
+    "one": "Mục tiêu của bạn là {target}%, nên bạn đang <warn>thấp hơn {n} điểm</warn>.",
     "other": "Mục tiêu của bạn là {target}%, nên bạn đang <warn>thấp hơn {n} điểm</warn>."
   },
   "stats.memory.footEarly": "Dựa trên {cards} trong {days}. Số liệu sẽ ổn định sau khoảng một tuần.",
@@ -436,6 +797,7 @@
   "stats.memory.footNoReviews": "Đó là dự đoán của Etude từ các câu trả lời của bạn. Kết quả ôn tập thực tế sẽ hiện ở đây sau vài lượt ôn tập.",
   "stats.memory.minimiDragging": "Ừm. <b>{deck}</b> đang là bộ thẻ kéo bạn xuống.",
   "stats.memory.minimiDue": {
+    "one": "Dành {n} phút ôn {dueCards} của bộ thẻ này sẽ cải thiện phần lớn.",
     "other": "Dành {n} phút ôn {dueCards} của bộ thẻ này sẽ cải thiện phần lớn."
   },
   "stats.memory.minimiNoDue": "Hãy làm thêm vài thẻ ở bộ đó.",
@@ -447,22 +809,26 @@
   "stats.today.studied": "đã học",
   "stats.today.progressAria": "Đã hoàn thành {done} trên {total} hôm nay",
   "stats.today.overdue": {
+    "one": "{n} thẻ quá hạn.",
     "other": "{n} thẻ quá hạn."
   },
   "stats.today.halfway": "Đã đi được nửa chặng đường.",
   "stats.today.leftMinutes": {
+    "one": "Còn khoảng {n} phút theo nhịp độ hôm nay.",
     "other": "Còn khoảng {n} phút theo nhịp độ hôm nay."
   },
   "stats.today.leftDuration": "Còn khoảng {duration} theo nhịp độ hôm nay.",
   "stats.today.allDone": "Đã xong hết cho hôm nay.",
   "stats.today.nothingWaiting": "Không có gì đang chờ.",
   "stats.today.drillsReady": {
+    "one": "Có thêm {n} bài luyện sẵn sàng.",
     "other": "Có thêm {n} bài luyện sẵn sàng."
   },
   "stats.today.learnNewCards": "Học thẻ mới",
   "stats.today.nothingDue": "Không có thẻ đến hạn",
   "stats.today.tomorrow": "Ngày mai",
   "stats.today.tomorrowCards": {
+    "one": "<b>{n}</b> thẻ · khoảng {duration}",
     "other": "<b>{n}</b> thẻ · khoảng {duration}"
   },
   "stats.today.tomorrowNothingDue": "không có thẻ đến hạn",
@@ -478,18 +844,22 @@
   "stats.habits.question": "Bạn đang học như thế nào?",
   "stats.habits.busiestHour": "Bạn học nhiều nhất vào khoảng <b>{hour}</b>.",
   "stats.habits.streak": {
+    "one": "<b>{n} ngày</b> liên tiếp.",
     "other": "<b>{n} ngày</b> liên tiếp."
   },
   "stats.habits.noStreakWithBest": {
+    "one": "Hiện chưa có chuỗi ngày học. Kỷ lục của bạn là <b>{n} ngày</b>.",
     "other": "Hiện chưa có chuỗi ngày học. Kỷ lục của bạn là <b>{n} ngày</b>."
   },
   "stats.habits.noStreakYet": "Chưa có chuỗi ngày học nào. Hãy học hôm nay để bắt đầu.",
   "stats.habits.dayStreak": {
+    "one": "ngày liên tiếp",
     "other": "ngày liên tiếp"
   },
   "stats.habits.bestStreak": "kỷ lục {n}",
   "stats.habits.thisWeekAria": "Tuần này",
   "stats.habits.heatmapEmpty": {
+    "one": "Không có lượt ôn tập nào trong {n} tuần qua. Mỗi ngày học sẽ tô một ô tại đây.",
     "other": "Không có lượt ôn tập nào trong {n} tuần qua. Mỗi ngày học sẽ tô một ô tại đây."
   },
   "stats.forecast.question": "Sắp tới có gì?",
@@ -502,16 +872,20 @@
   "stats.forecast.busiestDay": "{date} là ngày bận rộn nhất.",
   "stats.forecast.emptyAnswer": "Không có gì được lên lịch trong 30 ngày tới.",
   "stats.forecast.chartAria": {
+    "one": "Số thẻ đến hạn mỗi ngày trong {n} ngày tới",
     "other": "Số thẻ đến hạn mỗi ngày trong {n} ngày tới"
   },
   "stats.forecast.tipDue": {
+    "one": "{n} thẻ đến hạn",
     "other": "{n} thẻ đến hạn"
   },
   "stats.forecast.tipDueWithOverdue": {
+    "one": "{n} thẻ đến hạn ({overdue} quá hạn)",
     "other": "{n} thẻ đến hạn ({overdue} quá hạn)"
   },
   "stats.forecast.empty": "Thẻ mới sẽ xuất hiện trong dự báo sau khi bạn học chúng.",
   "stats.forecast.footOverdue": {
+    "one": "Hôm nay bao gồm {n} thẻ quá hạn.",
     "other": "Hôm nay bao gồm {n} thẻ quá hạn."
   },
   "stats.forecast.footDeadline": "Kỳ thi {date}, lượt ôn tập cuối ít nhất {hours} giờ trước đó.",
@@ -524,10 +898,12 @@
   "stats.curve.stayAbove": "Ngay cả khi không ôn tập trong {span}, bạn vẫn duy trì trên {target}%.",
   "stats.curve.dropUnder": "Nếu dừng ngay bây giờ, bạn sẽ giảm xuống dưới {target}% trong <b>{span}</b>, và còn <b>{pct}</b> sau một tháng.",
   "stats.curve.aria": {
+    "one": "Đường cong quên: khả năng nhớ trung bình giảm từ {from}% hôm nay xuống {to}% sau {days} ngày không ôn tập",
     "other": "Đường cong quên: khả năng nhớ trung bình giảm từ {from}% hôm nay xuống {to}% sau {days} ngày không ôn tập"
   },
   "stats.curve.now": "Bây giờ",
   "stats.curve.inDays": {
+    "one": "Sau {n} ngày",
     "other": "Sau {n} ngày"
   },
   "stats.curve.avgRecall": "Khả năng nhớ trung bình {pct}",
@@ -547,10 +923,12 @@
   "stats.weak.tagGroupAria": "Nhóm nhãn",
   "stats.weak.everyTag": "Mọi nhãn",
   "stats.weak.tagCardsStudied": {
+    "one": "Đã học {seen}/{total} thẻ",
     "other": "Đã học {seen}/{total} thẻ"
   },
   "stats.weak.tagsEmpty": "Chưa có nhãn nào trong số này có thẻ được học. Khả năng nhớ theo từng nhãn sẽ hiện sau những lượt ôn tập đầu tiên của bạn.",
   "stats.weak.tagsUnseen": {
+    "one": "{n} nhãn chưa được học",
     "other": "{n} nhãn chưa được học"
   },
   "stats.weak.tagsFoot": "Các thanh chạy từ 50% đến 100%. Mũi tên nhỏ đánh dấu mục tiêu {target}% của bạn.",
@@ -562,12 +940,14 @@
   "stats.hours.tipShare": "{share}% câu trả lời của bạn",
   "stats.hours.tipNothing": "không có gì",
   "stats.hours.foot": {
+    "one": "Tỉ lệ câu trả lời của bạn theo giờ, trong {n} tuần qua. Màu xanh lá là khung giờ quen thuộc của bạn.",
     "other": "Tỉ lệ câu trả lời của bạn theo giờ, trong {n} tuần qua. Màu xanh lá là khung giờ quen thuộc của bạn."
   },
   "stats.hours.sharpest": "Bạn tỉnh táo nhất vào khoảng <b>{hour}</b> ({pct}% không chọn Lại).",
   "stats.time.question": "Bạn dành bao nhiêu thời gian?",
   "stats.time.answerWeekOnly": "Đến nay là <b>{week}</b>, toàn bộ trong tuần này.",
   "stats.time.answer": {
+    "one": "<b>{week}</b> trong tuần này, {total} trong {n} tuần qua.",
     "other": "<b>{week}</b> trong tuần này, {total} trong {n} tuần qua."
   },
   "stats.time.foot": "Số phút mỗi ngày, 30 ngày qua.",
@@ -580,13 +960,15 @@
   "stats.state.youngHint": "giữ được dưới 3 tuần",
   "stats.state.mature": "Nhớ lâu",
   "stats.state.matureHint": "giữ được từ 3 tuần trở lên",
-  "stats.library.question": "Trong bộ sưu tập của bạn có gì?",
+  "stats.library.question": "Các bộ thẻ của bạn có gì?",
   "stats.library.answer": {
+    "one": "<b>{newCount}</b> trên {total} thẻ vẫn còn mới.",
     "other": "<b>{newCount}</b> trên {total} thẻ vẫn còn mới."
   },
   "stats.library.chartAria": "Thẻ theo trạng thái",
   "stats.library.foot": "Chọn một màu để duyệt các thẻ đó.",
   "stats.library.footScripted": {
+    "one": "{n} thẻ khác dùng các bộ lập lịch khác.",
     "other": "{n} thẻ khác dùng các bộ lập lịch khác."
   },
   "stats.rating.again": "Lại",
@@ -602,6 +984,7 @@
   "stats.answers.none": "Chưa có đánh giá nào.",
   "stats.answers.ratingsAria": "Đánh giá",
   "stats.answers.foot": {
+    "one": "Các nút bạn chọn sau mỗi câu trả lời trong {n} tuần qua. Khó được tính là đã nhớ.",
     "other": "Các nút bạn chọn sau mỗi câu trả lời trong {n} tuần qua. Khó được tính là đã nhớ."
   },
   "stats.answers.empty": "Đánh giá sẽ hiện sau những lượt ôn tập đầu tiên của bạn.",
@@ -609,10 +992,12 @@
   "stats.answers.verdictsAria": "Kết quả chấm điểm",
   "stats.strength.question": "Chúng sẽ lưu giữ được bao lâu?",
   "stats.strength.answer": {
+    "one": "<b>{n}</b> thẻ duy trì trên {target}% từ ba tuần trở lên.",
     "other": "<b>{n}</b> thẻ duy trì trên {target}% từ ba tuần trở lên."
   },
   "stats.strength.chartAria": "Thẻ đã học theo độ ổn định",
   "stats.strength.barTip": {
+    "one": "{n} thẻ · duy trì trên mục tiêu trong {span}",
     "other": "{n} thẻ · duy trì trên mục tiêu trong {span}"
   },
   "stats.strength.bin.under1d": "<1 ngày",
@@ -634,6 +1019,7 @@
   "stats.decks.foot": "Các thanh biểu thị thẻ theo trạng thái, con số là mức nhớ hiện tại. Chọn một bộ thẻ để xem thống kê riêng.",
   "stats.schedulers.question": "Điều gì lập lịch cho thẻ của bạn?",
   "stats.schedulers.answer": {
+    "one": "{n} bộ lập lịch. Khả năng nhớ, đường cong quên và điểm yếu chỉ tính các thẻ FSRS.",
     "other": "{n} bộ lập lịch. Khả năng nhớ, đường cong quên và điểm yếu chỉ tính các thẻ FSRS."
   },
   "stats.schedulers.kind.fsrs": "Mô hình trí nhớ",
@@ -644,10 +1030,12 @@
   "stats.schedulers.dueCount": "{n} đến hạn",
   "stats.schedulers.passRate": "{pct} đạt",
   "stats.schedulers.cardCount": {
+    "one": "<n>{n}</n> thẻ",
     "other": "<n>{n}</n> thẻ"
   },
   "stats.skills.question": "Bộ thẻ nghĩ bạn biết những gì?",
   "stats.skills.paceAnswer": {
+    "one": "<b>{n}</b> thẻ mới hôm nay. {reason}",
     "other": "<b>{n}</b> thẻ mới hôm nay. {reason}"
   },
   "stats.skills.targetAnswer": "Mục tiêu là đạt {pct} câu trả lời đúng.",
@@ -663,15 +1051,18 @@
   "stats.skills.levelNextOpen": "đã mở cấp tiếp theo",
   "stats.skills.levelDone": "hoàn thành hết",
   "stats.skills.placementChecksTip": {
+    "one": "Đúng {passed}/{total} bài kiểm tra nhanh",
     "other": "Đúng {passed}/{total} bài kiểm tra nhanh"
   },
   "stats.skills.placementRevised": "{frontier} (đã hạ sau kiểm tra nhanh)",
   "stats.skills.placementInProgress": "{frontier} (đang tiến hành)",
   "stats.skills.placementRevisedInProgress": "{frontier} (đã hạ sau kiểm tra nhanh) (đang tiến hành)",
   "stats.practice.average": {
+    "one": "Mức trung bình của bạn chuyển từ <b>{from}</b> sang <b>{to}</b> qua {n} lượt.",
     "other": "Mức trung bình của bạn chuyển từ <b>{from}</b> sang <b>{to}</b> qua {n} lượt."
   },
   "stats.practice.averageWithTitle": {
+    "one": "<b>{title}.</b> Mức trung bình của bạn chuyển từ <b>{from}</b> sang <b>{to}</b> qua {n} lượt.",
     "other": "<b>{title}.</b> Mức trung bình của bạn chuyển từ <b>{from}</b> sang <b>{to}</b> qua {n} lượt."
   },
   "stats.practice.oneRun": "Mới có một lượt: <b>{value}</b>.",
@@ -679,12 +1070,14 @@
   "stats.practice.lastRun": "Lượt gần nhất",
   "stats.practice.best": "Tốt nhất",
   "stats.practice.lastVsFirst": {
+    "one": "{n} cuối so với {n} đầu",
     "other": "{n} cuối so với {n} đầu"
   },
   "stats.practice.foot": "Mỗi chấm là một lượt, đường thẳng là trung bình 5 lượt gần nhất.",
   "stats.practice.footDrill": "Mỗi chấm là một lượt, đường thẳng là trung bình 5 lượt gần nhất. Thẻ luyện tập luôn sẵn sàng và không dự đoán trí nhớ, nên không có đường cong quên ở đây.",
   "stats.practice.heatmapEmpty": "Mỗi ngày luyện tập sẽ tô một ô tại đây.",
   "stats.progress.aria": {
+    "one": "{n} lượt, tốt nhất {best}",
     "other": "{n} lượt, tốt nhất {best}"
   },
   "stats.progress.runTip": "Lượt {n} · {date} · {value}",
@@ -701,11 +1094,13 @@
   "stats.drill.perRun": "mỗi lượt",
   "stats.drill.inTotal": "tổng cộng",
   "stats.drill.foot": {
+    "one": "Tính trong {n} tuần qua.",
     "other": "Tính trong {n} tuần qua."
   },
   "stats.drill.whichDaysQuestion": "Những ngày nào?",
   "stats.rated.question": "Mọi thứ thế nào?",
   "stats.rated.answer": {
+    "one": "Bạn đã đạt <b>{pct}</b> câu trả lời trong {n} tuần qua.",
     "other": "Bạn đã đạt <b>{pct}</b> câu trả lời trong {n} tuần qua."
   },
   "stats.rated.noAnswers": "Chưa có câu trả lời nào.",
@@ -714,13 +1109,16 @@
   "stats.rated.notSeenYet": "chưa xem",
   "stats.rated.groupsQuestion": "Thẻ theo {group}",
   "stats.rated.groupsAnswer": {
+    "one": "Đã xem <b>{n}</b> thẻ cho đến nay.",
     "other": "Đã xem <b>{n}</b> thẻ cho đến nay."
   },
   "stats.rated.groupsChartAria": "Thẻ đã xem theo {group}",
   "stats.rated.groupsBarTip": {
+    "one": "{group} {bin}: {n} thẻ",
     "other": "{group} {bin}: {n} thẻ"
   },
   "stats.rated.groupsOther": {
+    "one": "{n} thẻ chưa thuộc {group} nào.",
     "other": "{n} thẻ chưa thuộc {group} nào."
   },
   "stats.rated.groupsEmpty": "Hãy trả lời vài thẻ để chúng được phân bố vào các {group}.",
@@ -752,6 +1150,7 @@
   "stats.activity.timeEmptyOff": "Hoạt động đang tắt. Đây là dữ liệu còn lưu lại.",
   "stats.activity.timeAnswerWeek": "<b>{duration}</b> trong Etude tuần qua, phần lớn ở <b>{place}</b>.",
   "stats.activity.timeAnswerDays": {
+    "one": "<b>{duration}</b> trong Etude {n} ngày qua, phần lớn ở <b>{place}</b>.",
     "other": "<b>{duration}</b> trong Etude {n} ngày qua, phần lớn ở <b>{place}</b>."
   },
   "stats.activity.wordsWritten": "từ đã viết",
@@ -759,10 +1158,12 @@
   "stats.activity.pagesFilesUsed": "trang và tệp đã dùng",
   "stats.activity.stackAria": "Thời gian theo nơi sử dụng",
   "stats.activity.timeChartAria": {
+    "one": "Số phút trong Etude mỗi ngày, {n} ngày qua",
     "other": "Số phút trong Etude mỗi ngày, {n} ngày qua"
   },
   "stats.activity.notInEtude": "không dùng Etude",
   "stats.activity.wordsWrittenCount": {
+    "one": "Đã viết {n} từ",
     "other": "Đã viết {n} từ"
   },
   "stats.activity.workQuestion": "Bạn đã làm việc gì?",
@@ -773,28 +1174,36 @@
   "stats.activity.writeQuestion": "Bạn viết bao nhiêu?",
   "stats.activity.noWritingYet": "Chưa có nội dung viết nào.",
   "stats.activity.writeWeek": {
+    "one": "<b>{n}</b> từ trong tuần qua.",
     "other": "<b>{n}</b> từ trong tuần qua."
   },
   "stats.activity.writeWeekToday": {
+    "one": "<b>{n}</b> từ trong tuần qua, trong đó {today} từ hôm nay.",
     "other": "<b>{n}</b> từ trong tuần qua, trong đó {today} từ hôm nay."
   },
   "stats.activity.writeDays": {
+    "one": "<b>{n}</b> từ trong {days} ngày qua.",
     "other": "<b>{n}</b> từ trong {days} ngày qua."
   },
   "stats.activity.writeDaysToday": {
+    "one": "<b>{n}</b> từ trong {days} ngày qua, trong đó {today} từ hôm nay.",
     "other": "<b>{n}</b> từ trong {days} ngày qua, trong đó {today} từ hôm nay."
   },
   "stats.activity.writeChartAria": {
+    "one": "Số từ viết mỗi ngày, {n} ngày qua",
     "other": "Số từ viết mỗi ngày, {n} ngày qua"
   },
   "stats.activity.noWriting": "không viết",
   "stats.activity.charsTypedCount": {
+    "one": "Đã gõ {n} ký tự",
     "other": "Đã gõ {n} ký tự"
   },
   "stats.activity.typingSummary": {
+    "one": "Đã gõ <b>{typed}</b> ký tự, dán <b>{pasted}</b>, xóa <b>{deleted}</b>.",
     "other": "Đã gõ <b>{typed}</b> ký tự, dán <b>{pasted}</b>, xóa <b>{deleted}</b>."
   },
   "stats.activity.typingSummaryWithDays": {
+    "one": "Đã gõ <b>{typed}</b> ký tự, dán <b>{pasted}</b>, xóa <b>{deleted}</b>, trong {days} ngày.",
     "other": "Đã gõ <b>{typed}</b> ký tự, dán <b>{pasted}</b>, xóa <b>{deleted}</b>, trong {days} ngày."
   },
   "stats.activity.typingEmpty": "Số từ sẽ được đếm khi bạn bắt đầu viết trong trang, tệp, bảng vẽ và Ask.",
@@ -838,7 +1247,7 @@
   "market.action.use": "Dùng",
   "market.action.updateAndUse": "Cập nhật và dùng",
   "market.action.installAndUse": "Cài đặt và dùng",
-  "market.action.openInLibrary": "Mở trong Thư viện",
+  "market.action.openInLibrary": "Mở trong mục Bộ thẻ",
   "market.action.openCourse": "Mở khóa học",
   "market.action.updateToVersion": "Cập nhật lên v{version}",
   "market.action.undo": "Hoàn tác",
@@ -853,12 +1262,15 @@
   "market.form.description": "Mô tả",
   "market.form.tags": "Nhãn",
   "market.count.cards": {
+    "one": "{n} thẻ",
     "other": "{n} thẻ"
   },
   "market.count.parts": {
+    "one": "{n} phần",
     "other": "{n} phần"
   },
   "market.count.cardTypes": {
+    "one": "{n} loại thẻ",
     "other": "{n} loại thẻ"
   },
   "market.error.requestFailed": "Yêu cầu thất bại.",
@@ -869,7 +1281,7 @@
   "market.toast.installFailed": "Cài đặt thất bại",
   "market.toast.installedEntry": "Đã cài đặt {name}",
   "market.toast.updatedEntry": "Đã cập nhật {name}",
-  "market.toast.inLibrary": "Đã có trong Thư viện của bạn.",
+  "market.toast.inLibrary": "Bạn sẽ thấy bộ thẻ này trong mục Bộ thẻ.",
   "market.toast.themeOn": "Đã bật {name}",
   "market.toast.themeOnDesc": "Đổi bất cứ lúc nào trong Cài đặt → Giao diện.",
   "market.toast.keepThemeFailed": "Không thể giữ giao diện",
@@ -884,22 +1296,26 @@
   "market.toast.alreadyLatest.type": "Bạn đã có loại thẻ mới nhất",
   "market.toast.themeOnNow": "Đã áp dụng ngay.",
   "market.toast.themePickSettings": "Chọn giao diện này trong Cài đặt → Giao diện.",
-  "market.toast.courseInLibrary": "Đã có trong Thư viện, mục Khóa học.",
+  "market.toast.courseInLibrary": "Bạn sẽ thấy khóa học này trong Bộ thẻ → Khóa học.",
   "market.toast.pluginPaused": "Đã tạm dừng trong Cài đặt → Plugin để bạn xem lại các quyền mới.",
   "market.toast.pluginManage": "Quản lý quyền bất cứ lúc nào trong Cài đặt → Plugin.",
   "market.toast.itemsReport": {
+    "one": "{created} mục mới, {updated} mục đã cập nhật.",
     "other": "{created} mục mới, {updated} mục đã cập nhật."
   },
   "market.toast.itemsAndTypesReport": {
+    "one": "{created} mục mới, {updated} mục đã cập nhật, {types}.",
     "other": "{created} mục mới, {updated} mục đã cập nhật, {types}."
   },
   "market.meta.lightTheme": "Giao diện sáng",
   "market.meta.darkTheme": "Giao diện tối",
   "market.meta.cardType": "Loại thẻ · {graders}",
   "market.meta.plugin": {
+    "one": "Plugin · {n} quyền",
     "other": "Plugin · {n} quyền"
   },
   "market.meta.courseWithLessons": {
+    "one": "Khóa học · {n} bài học",
     "other": "Khóa học · {n} bài học"
   },
   "market.meta.interactiveCourse": "Khóa học tương tác",
@@ -924,9 +1340,11 @@
   "market.search.emptyBody": "Thử từ ngắn hơn, hoặc tự tạo: mọi thứ bạn xây dựng trong Etude đều có thể xuất bản tại đây.",
   "market.search.publishOne": "Xuất bản ngay",
   "market.search.results": {
+    "one": "{n} kết quả",
     "other": "{n} kết quả"
   },
   "market.search.resultsForQuery": {
+    "one": "{n} kết quả cho \"{query}\"",
     "other": "{n} kết quả cho \"{query}\""
   },
   "market.search.showEverything": "Hiện tất cả",
@@ -935,8 +1353,8 @@
   "market.sort.liked": "Được thích nhiều nhất",
   "market.sort.new": "Mới nhất",
   "market.sort.name": "Tên (A–Z)",
-  "market.shelf.decksSub": "Cài đặt một bộ thẻ và nó sẽ hiện trong Thư viện của bạn.",
-  "market.shelf.coursesSub": "Các khóa học tương tác từng bước nằm trong Thư viện của bạn và tuân theo giao diện bạn chọn.",
+  "market.shelf.decksSub": "Bộ thẻ bạn cài sẽ xuất hiện trong mục Bộ thẻ.",
+  "market.shelf.coursesSub": "Các khóa học tương tác hướng dẫn từng bước, hiển thị trong mục Bộ thẻ và dùng giao diện bạn đã chọn.",
   "market.shelf.paidDecksTitle": "Bộ thẻ trả phí",
   "market.shelf.paidDecksSub": "Từ các tác giả, bán trên etude.study. Tác giả tự đặt giá.",
   "market.shelf.yourDecksTitle": "Bộ thẻ của bạn",
@@ -958,6 +1376,7 @@
   "market.hero.featured.course": "Nổi bật · khóa học",
   "market.footer.ageRating": "Mọi nội dung trên Market đều phù hợp với độ tuổi 13+. Nếu thấy mục nào không phù hợp, bạn có thể báo cáo ngay trên trang chi tiết của mục đó.",
   "market.footer.hiddenAuthors": {
+    "one": "Bạn đã ẩn {n} tác giả; {link} trong Cài đặt.",
     "other": "Bạn đã ẩn {n} tác giả; {link} trong Cài đặt."
   },
   "market.footer.showAgainLink": "hiện lại",
@@ -965,10 +1384,12 @@
   "market.notFound.body": "Có thể nội dung đã được đổi tên hoặc gỡ xuống.",
   "market.notFound.back": "Quay lại Market",
   "market.yours.updatedMultiple": {
+    "one": "Đã cập nhật {n}",
     "other": "Đã cập nhật {n}"
   },
   "market.yours.reviewsPreserved": "Lịch sử ôn tập và lập lịch của bạn vẫn được giữ nguyên.",
   "market.yours.updatesCount": {
+    "one": "{n} bản cập nhật",
     "other": "{n} bản cập nhật"
   },
   "market.yours.updatesSummary": "{names}. Lịch sử ôn tập và lập lịch của bạn vẫn được giữ nguyên.",
@@ -982,9 +1403,11 @@
   "market.detail.age": "Độ tuổi",
   "market.detail.by": "bởi {author}",
   "market.detail.cardsLabel": {
+    "one": "Thẻ",
     "other": "Thẻ"
   },
   "market.detail.lessonsLabel": {
+    "one": "Bài học",
     "other": "Bài học"
   },
   "market.detail.checks": "Kiểm tra",
@@ -1007,6 +1430,7 @@
   "market.detail.noDescription": "Chưa có mô tả.",
   "market.detail.whatsInside": "Bên trong có gì",
   "market.detail.comesWithTypes": {
+    "one": "Kèm {n} loại thẻ",
     "other": "Kèm {n} loại thẻ"
   },
   "market.detail.permissions": "Quyền truy cập",
@@ -1052,7 +1476,7 @@
   "market.publish.title": "Xuất bản lên Market",
   "market.publish.desc": "Thao tác này sẽ mở một pull request trên {repo}. Bộ thẻ được gửi đi không kèm lịch sử ôn tập của bạn.",
   "market.publish.emptyTheme": "Tạo giao diện tùy chỉnh trong Cài đặt → Giao diện trước.",
-  "market.publish.emptyCourse": "Nhập khóa học HTML hoặc Course Kit vào Thư viện trước.",
+  "market.publish.emptyCourse": "Trước tiên, hãy nhập một khóa học HTML hoặc Course Kit vào mục Bộ thẻ.",
   "market.publish.emptyType": "Chỉ có thể xuất bản loại thẻ do chính bạn tạo.",
   "market.publish.emptyDeck": "Chưa có bộ thẻ nào chứa thẻ.",
   "market.publish.chooseOne": "Chọn một mục",
@@ -1071,12 +1495,15 @@
   "market.publish.openPr": "Mở pull request",
   "market.time.justNow": "vừa xong",
   "market.time.minutesAgo": {
+    "one": "{n} phút trước",
     "other": "{n} phút trước"
   },
   "market.time.hoursAgo": {
+    "one": "{n} giờ trước",
     "other": "{n} giờ trước"
   },
   "market.time.daysAgo": {
+    "one": "{n} ngày trước",
     "other": "{n} ngày trước"
   },
   "market.social.signInToVote": "Đăng nhập để bình chọn",
@@ -1086,6 +1513,7 @@
   "market.social.likeAria": "Thích ({n})",
   "market.social.dislikeAria": "Không thích ({n})",
   "market.social.votes": {
+    "one": "{n} lượt bình chọn",
     "other": "{n} lượt bình chọn"
   },
   "market.social.noVotesYet": "Chưa có bình chọn",
@@ -1102,6 +1530,7 @@
   "market.social.displayNamePlaceholder": "Tên của bạn",
   "market.social.displayNameHint": "Email của bạn được giữ riêng tư. Bạn có thể đổi tên trong Cài đặt → Tài khoản.",
   "market.social.charsLeft": {
+    "one": "Còn {n} ký tự",
     "other": "Còn {n} ký tự"
   },
   "market.social.shortcutToPost": "⌘ Enter để đăng",
@@ -1130,13 +1559,13 @@
   "market.social.reportDesc": "Của {author}. Đội ngũ Etude đọc mọi báo cáo.",
   "market.social.reportReasonAria": "Lý do",
   "market.paid.purchasedToast": "Bạn đã sở hữu {name}",
-  "market.paid.purchasedToastDesc": "Cài đặt từ đây hoặc từ Thư viện của bạn.",
+  "market.paid.purchasedToastDesc": "Cài đặt tại đây hoặc từ thẻ Của bạn trên Market.",
   "market.paid.pendingToast": "Giao dịch đang chờ phê duyệt",
   "market.paid.pendingToastDesc": "Bộ thẻ sẽ hiện ở đây ngay khi App Store xác nhận.",
   "market.paid.purchaseFailed": "Không thể hoàn tất giao dịch",
   "market.paid.checkoutOpened": "Hoàn tất thanh toán trên trình duyệt",
   "market.paid.checkoutOpenPrompt": "Mở trang thanh toán để hoàn tất giao dịch",
-  "market.paid.checkoutDesc": "Bộ thẻ sẽ hiện trong Thư viện sau khi thanh toán xong.",
+  "market.paid.checkoutDesc": "Sau khi bạn thanh toán, bộ thẻ sẽ xuất hiện trong thẻ Của bạn trên Market.",
   "market.paid.openCheckout": "Mở thanh toán",
   "market.paid.startPurchaseFailed": "Không thể bắt đầu thanh toán",
   "market.paid.alreadyLatest": "Bạn đã có phiên bản mới nhất",
@@ -1291,7 +1720,7 @@
   "decks.common.done": "Xong",
   "decks.common.edit": "Chỉnh sửa",
   "decks.common.remove": "Gỡ bỏ",
-  "decks.common.library": "Thư viện",
+  "decks.common.library": "Bộ thẻ",
   "decks.common.decks": "Bộ thẻ",
   "decks.common.archive": "Lưu trữ",
   "decks.common.restore": "Khôi phục",
@@ -1315,18 +1744,23 @@
   "decks.common.deleteEllipsis": "Xóa…",
   "decks.common.deleteForGoodEllipsis": "Xóa vĩnh viễn…",
   "decks.common.cardsCount": {
+    "one": "{n} thẻ",
     "other": "{n} thẻ"
   },
   "decks.common.decksCount": {
+    "one": "{n} bộ thẻ",
     "other": "{n} bộ thẻ"
   },
   "decks.common.subdecksCount": {
+    "one": "{n} bộ thẻ con",
     "other": "{n} bộ thẻ con"
   },
   "decks.common.coursesCount": {
+    "one": "{n} khóa học",
     "other": "{n} khóa học"
   },
   "decks.common.lessonsCount": {
+    "one": "{n} bài học",
     "other": "{n} bài học"
   },
   "decks.common.countNew": "{n} mới",
@@ -1338,6 +1772,7 @@
   "decks.common.stateLearning": "Đang học",
   "decks.common.stateDue": "Đến hạn",
   "decks.common.stateNewLower": {
+    "one": "mới",
     "other": "mới"
   },
   "decks.common.stateLearningLower": "đang học",
@@ -1354,6 +1789,7 @@
   "decks.actions.deleteTitle": "Xóa {name}?",
   "decks.actions.deleteTitleFallback": "Xóa bộ thẻ?",
   "decks.actions.deleteBody": {
+    "one": "Bộ thẻ này và các bộ thẻ con chứa {n} thẻ sẽ bị xóa vĩnh viễn cùng với lịch sử ôn tập. Hành động này không thể hoàn tác.",
     "other": "Bộ thẻ này và các bộ thẻ con chứa {n} thẻ sẽ bị xóa vĩnh viễn cùng với lịch sử ôn tập. Hành động này không thể hoàn tác."
   },
   "decks.actions.moreFor": "Tùy chọn khác cho {name}",
@@ -1372,6 +1808,33 @@
   "decks.move.clashAtTopLevel": "Cấp cao nhất đã có bộ thẻ tên là {name}. Hãy đổi tên một trong hai trước.",
   "decks.move.moveIntoNew": "Chuyển vào bộ thẻ mới \"{name}\"",
   "decks.move.moveInto": "Chuyển vào {name}",
+  "decks.skin.add": "Thêm ảnh bìa",
+  "decks.skin.change": "Đổi ảnh bìa",
+  "decks.skin.remove": "Xóa ảnh bìa",
+  "decks.skin.upload": "Tải ảnh lên",
+  "decks.skin.subjects": "Môn học",
+  "decks.skin.collectibles": "Bộ sưu tập",
+  "decks.skin.invalid": "Chọn ảnh hợp lệ tối đa 8 MB (PNG, JPEG, WebP, GIF, AVIF).",
+  "decks.skin.art.physics": "Vật lý",
+  "decks.skin.art.mathematics": "Toán học",
+  "decks.skin.art.computer-science": "Khoa học máy tính",
+  "decks.skin.art.engineering": "Kỹ thuật",
+  "decks.skin.art.chemistry": "Hóa học",
+  "decks.skin.art.medicine": "Y học",
+  "decks.skin.art.languages": "Ngôn ngữ",
+  "decks.skin.art.japanese": "Tiếng Nhật",
+  "decks.skin.art.music": "Âm nhạc",
+  "decks.skin.art.history": "Lịch sử",
+  "decks.skin.art.philosophy-law": "Triết học và luật",
+  "decks.skin.art.chess": "Cờ vua",
+  "decks.skin.art.crane-moon": "Hạc dưới trăng",
+  "decks.skin.art.cathedral-owl": "Cú nhà thờ",
+  "decks.skin.art.night-herbarium": "Thảo mộc đêm",
+  "decks.skin.art.kintsugi-dragon": "Rồng kintsugi",
+  "decks.skin.art.arcane-relic": "Thánh tích huyền bí",
+  "decks.skin.art.astral-lighthouse": "Hải đăng tinh tú",
+  "decks.skin.art.vector-core": "Lõi vectơ",
+  "decks.skin.art.obsidian-prism": "Lăng kính hắc diện thạch",
   "decks.icon.tabDefault": "Mặc định",
   "decks.icon.tabEmoji": "Emoji",
   "decks.icon.tabImage": "Hình ảnh",
@@ -1379,8 +1842,8 @@
   "decks.icon.errorNotImage": "Chọn một hình ảnh: PNG, JPEG, WebP, GIF, AVIF, SVG hoặc BMP.",
   "decks.icon.errorTooLarge": "Hình ảnh đó lớn hơn 8 MB. Ảnh nhỏ hơn sẽ phù hợp làm biểu tượng hơn.",
   "decks.icon.errorUploadNotImage": "Tệp đó không phải là hình ảnh.",
-  "decks.icon.descriptionForDeck": "Dùng cho {name}. Hiển thị bên cạnh bộ thẻ trong Thư viện.",
-  "decks.icon.descriptionGeneric": "Hiển thị bên cạnh bộ thẻ trong Thư viện.",
+  "decks.icon.descriptionForDeck": "Dành cho {name}. Biểu tượng sẽ hiện cạnh bộ thẻ trên trang Bộ thẻ.",
+  "decks.icon.descriptionGeneric": "Biểu tượng sẽ hiện cạnh bộ thẻ trên trang Bộ thẻ.",
   "decks.icon.previewAria": "Xem trước",
   "decks.icon.defaultDeckName": "Bộ thẻ",
   "decks.icon.previewNoCards": "Chưa có thẻ nào",
@@ -1482,6 +1945,7 @@
   "decks.icon.art.review": "Ôn tập hằng ngày",
   "decks.icon.art.memory": "Trí nhớ",
   "decks.counts.tourCards": {
+    "one": "xem thử · {n} thẻ",
     "other": "xem thử · {n} thẻ"
   },
   "decks.newDialog.description": "Dùng :: để tạo bộ thẻ con, ví dụ Khóa học::Tuần 1. Sau đó bạn có thể chọn biểu tượng cho bộ thẻ từ menu của nó.",
@@ -1490,11 +1954,13 @@
   "decks.import.failedTitle": "Không thể nhập {file}",
   "decks.import.itemsSummary": "{created} mục mới, {updated} mục đã cập nhật, {unchanged} mục không đổi",
   "decks.import.reviewsCount": {
+    "one": "{n} lượt ôn tập",
     "other": "{n} lượt ôn tập"
   },
   "decks.import.mediaPart": "{n} tệp đa phương tiện",
   "decks.import.skippedPart": "{n} mục bị bỏ qua",
   "decks.import.assetFilesCount": {
+    "one": "{n} tệp tài nguyên",
     "other": "{n} tệp tài nguyên"
   },
   "decks.import.updatedCourse": "Đã cập nhật khóa học {name}",
@@ -1531,12 +1997,15 @@
   "decks.phone.outOneLevel": "Ra ngoài một cấp",
   "decks.phone.gripAria": "Di chuyển {name}: kéo lên hoặc xuống",
   "decks.phone.summaryTour": {
+    "one": "{n} thẻ · xem thử",
     "other": "{n} thẻ · xem thử"
   },
   "decks.phone.summaryToPractice": {
+    "one": "{n} thẻ · {due} cần luyện tập",
     "other": "{n} thẻ · {due} cần luyện tập"
   },
   "decks.phone.summaryNextDue": {
+    "one": "{n} thẻ · tiếp theo {when}",
     "other": "{n} thẻ · tiếp theo {when}"
   },
   "decks.phone.rowAria": "{name}: {summary}",
@@ -1553,13 +2022,16 @@
   "decks.session.continue": "Tiếp tục",
   "decks.session.start": "Bắt đầu",
   "decks.session.cardsWithTime": {
+    "one": "thẻ · {time}",
     "other": "thẻ · {time}"
   },
   "decks.session.cardsDoneToday": {
+    "one": "{n} thẻ đã xong hôm nay",
     "other": "{n} thẻ đã xong hôm nay"
   },
   "decks.session.sourcesAria": "Nguồn thẻ của hôm nay",
   "decks.session.andMoreDecks": {
+    "one": "và {n} bộ thẻ khác",
     "other": "và {n} bộ thẻ khác"
   },
   "decks.session.weekdayMon": "T2",
@@ -1577,6 +2049,7 @@
   "decks.session.percentRemembered": "nhớ {pct}",
   "decks.session.nothingDueNow": "Hiện chưa có thẻ đến hạn.",
   "decks.session.dayStreakAria": {
+    "one": "Chuỗi {n} ngày",
     "other": "Chuỗi {n} ngày"
   },
   "decks.session.doneHeadline": "Xong cho hôm nay.",
@@ -1589,12 +2062,15 @@
   "decks.session.minimiCheeringAlt": "Minimi đang cổ vũ",
   "decks.session.dayStreakLabel": "ngày liên tiếp",
   "decks.session.streakBody": {
+    "one": "Bạn đã học {n} ngày liên tiếp. Quay lại vào ngày mai để giữ chuỗi nhé.",
     "other": "Bạn đã học {n} ngày liên tiếp. Quay lại vào ngày mai để giữ chuỗi nhé."
   },
   "decks.courses.completedLessons": {
+    "one": "Đã hoàn thành · {n} bài học",
     "other": "Đã hoàn thành · {n} bài học"
   },
   "decks.courses.doneOfTotal": {
+    "one": "{done} trên {total} bài học",
     "other": "{done} trên {total} bài học"
   },
   "decks.courses.progressWithTime": "{progress} · còn {mins} phút",
@@ -1613,18 +2089,18 @@
   "decks.courses.exportJson": "Xuất .json",
   "decks.courses.openAria": "Mở {name}",
   "decks.courses.removeTitle": "Gỡ bỏ \"{name}\"?",
-  "decks.courses.removeBody": "Thao tác này sẽ gỡ bỏ khóa học và tiến độ đã lưu khỏi Thư viện của bạn.",
-  "decks.courses.removeBodyMarket": "Thao tác này sẽ gỡ bỏ khóa học và tiến độ đã lưu khỏi Thư viện của bạn. Bạn có thể cài đặt lại từ Market bất cứ lúc nào.",
+  "decks.courses.removeBody": "Khóa học và tiến độ đã lưu sẽ bị xóa khỏi mục Bộ thẻ.",
+  "decks.courses.removeBodyMarket": "Khóa học và tiến độ đã lưu sẽ bị xóa khỏi mục Bộ thẻ. Bạn có thể cài lại từ Market bất cứ lúc nào.",
   "decks.course.noneSelected": "Chưa chọn khóa học nào.",
   "decks.course.loadError": "Không thể tải khóa học.",
   "decks.course.progressReset": "Đã đặt lại tiến độ",
   "decks.course.notAvailable": "Khóa học không khả dụng",
-  "decks.course.backToLibrary": "Quay lại Thư viện",
+  "decks.course.backToLibrary": "Quay lại Bộ thẻ",
   "decks.course.optionsAria": "Tùy chọn khóa học",
   "decks.course.removeCourse": "Gỡ bỏ khóa học",
   "decks.course.loading": "Đang tải khóa học…",
   "decks.detail.openErrorTitle": "Không thể mở bộ thẻ này",
-  "decks.detail.backToDecks": "Quay lại bộ thẻ",
+  "decks.detail.backToDecks": "Quay lại Bộ thẻ",
   "decks.detail.descriptionTitle": "Mô tả",
   "decks.detail.descriptionEmpty": "Chưa có mô tả. Thêm ghi chú về nội dung bộ thẻ, nguồn tài liệu hoặc cách học.",
   "decks.detail.instructionsTitle": "Hướng dẫn chấm điểm bằng AI",
@@ -1641,6 +2117,7 @@
   "decks.detail.addShort": "Thêm",
   "decks.detail.selectAll": "Chọn tất cả",
   "decks.detail.cardsCountShowing": {
+    "one": "{n} thẻ, đang hiện {shown}",
     "other": "{n} thẻ, đang hiện {shown}"
   },
   "decks.detail.noMatchesTitle": "Không có kết quả",
@@ -1667,6 +2144,7 @@
   "decks.detail.nothingDueNext": "Hiện chưa có thẻ đến hạn. Thẻ tiếp theo {when}. Bạn có thể học tùy chọn bất cứ lúc nào.",
   "decks.detail.nothingDueCustom": "Hiện chưa có thẻ đến hạn. Bạn có thể học tùy chọn bất cứ lúc nào.",
   "decks.detail.tourSummary": {
+    "one": "Chế độ xem thử gồm {n} thẻ. Không có lịch ôn.",
     "other": "Chế độ xem thử gồm {n} thẻ. Không có lịch ôn."
   },
   "decks.detail.nextShort": "tiếp theo {when}",
@@ -1692,6 +2170,7 @@
   "decks.detail.anySearch": "Tìm kiếm bất kỳ…",
   "decks.detail.customDialogDescription": "Tìm kiếm bất kỳ, giới hạn trong bộ thẻ này.",
   "decks.detail.matchingCards": {
+    "one": "{n} thẻ khớp",
     "other": "{n} thẻ khớp"
   },
   "decks.detail.sectionSaved": "Đã lưu {title}",
@@ -1724,6 +2203,7 @@
   "decks.detail.placementOfferTitle": "Bạn đã biết một phần kiến thức này?",
   "decks.detail.placementOfferBody": "Xác định trình độ của bạn trong khoảng mười phút. Câu trả lời được tính như lượt ôn tập thật, và các thẻ trước đó sẽ hiện ra để kiểm tra nhanh. Hoặc bạn có thể bắt đầu từ đầu.",
   "decks.detail.skillTooltip": {
+    "one": "{n} câu trả lời, {pct} đúng gần đây",
     "other": "{n} câu trả lời, {pct} đúng gần đây"
   },
   "decks.detail.skillLevelStable": "{level} · {pct} ổn định",
@@ -1748,15 +2228,19 @@
   "decks.archive.sortSize": "Nhiều thẻ nhất",
   "decks.archive.sortWeak": "Nhớ ít nhất",
   "decks.archive.restoredManyToast": {
+    "one": "Đã khôi phục {n} bộ thẻ",
     "other": "Đã khôi phục {n} bộ thẻ"
   },
   "decks.archive.cardsDueNow": {
+    "one": "{n} thẻ đến hạn ngay bây giờ.",
     "other": "{n} thẻ đến hạn ngay bây giờ."
   },
   "decks.archive.deletedManyToast": {
+    "one": "Đã xóa {n} bộ thẻ",
     "other": "Đã xóa {n} bộ thẻ"
   },
   "decks.archive.subtitle": {
+    "one": "Đã cất {n} bộ thẻ, tổng cộng {cards}. Không có thẻ nào ở đây xuất hiện khi học, và mọi thẻ đều giữ nguyên lịch sử.",
     "other": "Đã cất {n} bộ thẻ, tổng cộng {cards}. Không có thẻ nào ở đây xuất hiện khi học, và mọi thẻ đều giữ nguyên lịch sử."
   },
   "decks.archive.sortAria": "Sắp xếp",
@@ -1774,26 +2258,31 @@
   "decks.archive.closeTitle": "Đóng · Esc",
   "decks.archive.deleteOneTitle": "Xóa vĩnh viễn {name}?",
   "decks.archive.deleteManyTitle": {
+    "one": "Xóa vĩnh viễn {n} bộ thẻ?",
     "other": "Xóa vĩnh viễn {n} bộ thẻ?"
   },
   "decks.archive.deleteBody": "{cards} cùng lịch sử ôn tập và mọi bộ thẻ con sẽ bị xóa. Hành động này không thể hoàn tác. Thay vào đó, khôi phục sẽ giữ lại mọi thứ.",
   "decks.archive.deleteConfirm": "Xóa {cards}",
-  "decks.archive.emptyTitle": "Chưa có gì được lưu trữ.",
-  "decks.archive.emptyBody": "Tạm thời học xong một bộ thẻ? Hãy lưu trữ nó từ menu trong Thư viện. Nó sẽ nằm chờ ở đây với toàn bộ lịch sử.",
+  "decks.archive.emptyTitle": "Các bộ thẻ bạn lưu trữ sẽ hiện ở đây.",
+  "decks.archive.emptyBody": "Muốn tạm ngừng học một bộ thẻ? Vào mục Bộ thẻ, mở menu của bộ thẻ đó rồi chọn lưu trữ. Bộ thẻ sẽ ở đây cùng toàn bộ lịch sử học.",
   "decks.archive.selectDeckAria": "Chọn {name}",
   "decks.archive.studiedToday": "đã học hôm nay",
   "decks.archive.studiedYesterday": "đã học hôm qua",
   "decks.archive.studiedDaysAgo": {
+    "one": "đã học {n} ngày trước",
     "other": "đã học {n} ngày trước"
   },
   "decks.archive.studiedWeeksAgo": {
+    "one": "đã học {n} tuần trước",
     "other": "đã học {n} tuần trước"
   },
   "decks.archive.studiedMonthsAgo": {
+    "one": "đã học {n} tháng trước",
     "other": "đã học {n} tháng trước"
   },
   "decks.archive.studiedYearAgo": "đã học 1 năm trước",
   "decks.archive.studiedYearsAgo": {
+    "one": "đã học {n} năm trước",
     "other": "đã học {n} năm trước"
   },
   "decks.archive.recallTooltip": "Khả năng nhớ lại dự đoán nếu bạn kiểm tra mọi thẻ hôm nay",
@@ -1802,6 +2291,7 @@
   "decks.archive.openDeck": "Mở bộ thẻ",
   "decks.archive.curveSummary": "Bạn đã học bộ thẻ này đến ngày {date}. Kể từ đó trí nhớ phai dần theo thời gian: hôm nay bạn có thể trả lời đúng khoảng {pct}.",
   "decks.archive.curveSummaryWithDue": {
+    "one": "Bạn đã học bộ thẻ này đến ngày {date}. Kể từ đó trí nhớ phai dần theo thời gian: hôm nay bạn có thể trả lời đúng khoảng {pct}. {n} thẻ giảm xuống dưới mức mục tiêu sẽ đến hạn.",
     "other": "Bạn đã học bộ thẻ này đến ngày {date}. Kể từ đó trí nhớ phai dần theo thời gian: hôm nay bạn có thể trả lời đúng khoảng {pct}. {n} thẻ giảm xuống dưới mức mục tiêu sẽ đến hạn."
   },
   "decks.archive.factLastStudied": "Lần học gần nhất",
@@ -1809,15 +2299,19 @@
   "decks.archive.factDueIfRestored": "Đến hạn khi khôi phục",
   "decks.archive.seeCards": "Xem các thẻ",
   "decks.archive.waitDays": {
+    "one": "{n} ngày",
     "other": "{n} ngày"
   },
   "decks.archive.waitWeeks": {
+    "one": "{n} tuần",
     "other": "{n} tuần"
   },
   "decks.archive.waitMonths": {
+    "one": "{n} tháng",
     "other": "{n} tháng"
   },
   "decks.archive.waitYears": {
+    "one": "{n} năm",
     "other": "{n} năm"
   },
   "decks.archive.recallIn": "{pct} sau {duration}",
@@ -1852,8 +2346,8 @@
   "decks.finder.cmdOpenAskPanel": "Mở khung Hỏi",
   "decks.finder.cmdCollapseSidebar": "Thu gọn thanh bên",
   "decks.finder.cmdOpenSidebar": "Mở thanh bên",
-  "decks.finder.cmdGoLibrary": "Đi tới Thư viện",
-  "decks.finder.cmdGoNotebook": "Đi tới Sổ tay",
+  "decks.finder.cmdGoLibrary": "Đến mục Bộ thẻ",
+  "decks.finder.cmdGoNotebook": "Đến mục Ghi chú",
   "decks.finder.cmdGoBrowse": "Đi tới Duyệt thẻ",
   "decks.finder.cmdGoStats": "Đi tới Thống kê",
   "decks.finder.cmdGoAgenda": "Đi tới Lịch trình",
@@ -1864,7 +2358,7 @@
   "decks.finder.sectionYourDecks": "Bộ thẻ của bạn",
   "decks.finder.tabChat": "Trò chuyện",
   "decks.finder.dueToday": "{n} hôm nay",
-  "decks.finder.sectionNotebook": "Sổ tay",
+  "decks.finder.sectionNotebook": "Ghi chú",
   "decks.finder.sectionJumpBackIn": "Tiếp tục xem",
   "decks.finder.kindFile": "Tệp",
   "decks.finder.kindCanvas": "Bảng vẽ",
@@ -1939,19 +2433,23 @@
   "decks.options.sourcePreset": "cài đặt sẵn: {label}",
   "decks.options.sourceTooltip": "Giá trị hiện tại lấy từ {source}",
   "decks.options.savedToDeckToast": {
+    "one": "Đã lưu {n} cài đặt vào bộ thẻ này",
     "other": "Đã lưu {n} cài đặt vào bộ thẻ này"
   },
   "decks.options.savedToPresetToast": "Đã lưu vào cài đặt sẵn {name}",
   "decks.options.affectsDecks": {
+    "one": "Áp dụng cho {n} bộ thẻ",
     "other": "Áp dụng cho {n} bộ thẻ"
   },
   "decks.options.resetOneToast": "Đã đặt lại {label} về giá trị kế thừa",
   "decks.options.resetManyToast": {
+    "one": "Đã đặt lại {n} cài đặt về giá trị kế thừa",
     "other": "Đã đặt lại {n} cài đặt về giá trị kế thừa"
   },
   "decks.options.usingPresetToast": "Đang dùng cài đặt sẵn {name}",
   "decks.options.noPresetToast": "Không dùng cài đặt sẵn",
   "decks.options.rescheduledToast": {
+    "one": "Đã lập lại lịch cho {n} thẻ",
     "other": "Đã lập lại lịch cho {n} thẻ"
   },
   "decks.options.createdPresetToast": "Đã tạo cài đặt sẵn {name}",
@@ -1964,6 +2462,7 @@
   "decks.options.viewLink": "xem",
   "decks.options.presetLabel": "Cài đặt sẵn",
   "decks.options.presetSharedBy": {
+    "one": "Dùng chung bởi {n} bộ thẻ. Lưu vào cài đặt sẵn sẽ thay đổi tất cả các bộ thẻ đó.",
     "other": "Dùng chung bởi {n} bộ thẻ. Lưu vào cài đặt sẵn sẽ thay đổi tất cả các bộ thẻ đó."
   },
   "decks.options.noPresetDescription": "Không có cài đặt sẵn: bộ thẻ này lấy cài đặt từ bộ thẻ cha cộng với các ghi đè riêng.",
@@ -1976,10 +2475,12 @@
   "decks.options.rescheduleTitle": "Lập lại lịch cho các thẻ hiện có?",
   "decks.options.rescheduleBody": "Cài đặt mới áp dụng cho lượt ôn tập tiếp theo của mỗi thẻ. Lập lại lịch sẽ tính lại ngày đến hạn hiện tại từ lịch sử ôn tập.",
   "decks.options.rescheduleBodyCards": {
+    "one": "Cài đặt mới áp dụng cho lượt ôn tập tiếp theo của mỗi thẻ. Lập lại lịch sẽ tính lại ngày đến hạn hiện tại từ lịch sử ôn tập ({cards} thẻ đã ôn tập).",
     "other": "Cài đặt mới áp dụng cho lượt ôn tập tiếp theo của mỗi thẻ. Lập lại lịch sẽ tính lại ngày đến hạn hiện tại từ lịch sử ôn tập ({cards} thẻ đã ôn tập)."
   },
   "decks.options.rescheduleBodyDecks": "Cài đặt mới áp dụng cho lượt ôn tập tiếp theo của mỗi thẻ. Lập lại lịch sẽ tính lại ngày đến hạn hiện tại từ lịch sử ôn tập trong {decks} bộ thẻ.",
   "decks.options.rescheduleBodyDecksCards": {
+    "one": "Cài đặt mới áp dụng cho lượt ôn tập tiếp theo của mỗi thẻ. Lập lại lịch sẽ tính lại ngày đến hạn hiện tại từ lịch sử ôn tập trong {decks} bộ thẻ ({cards} thẻ đã ôn tập).",
     "other": "Cài đặt mới áp dụng cho lượt ôn tập tiếp theo của mỗi thẻ. Lập lại lịch sẽ tính lại ngày đến hạn hiện tại từ lịch sử ôn tập trong {decks} bộ thẻ ({cards} thẻ đã ôn tập)."
   },
   "decks.options.notNow": "Để sau",
@@ -1991,6 +2492,7 @@
   "decks.options.groupMemoryDesc": "Mức độ FSRS nỗ lực giữ thẻ trong trí nhớ.",
   "decks.options.desiredRetentionHelp": "Khi một thẻ đến lúc ôn tập, bạn sẽ nhớ được khoảng {pct} số lần. Mức cao hơn nghĩa là khoảng cách ôn ngắn hơn và nhiều lượt ôn hơn; trên 95% khối lượng học sẽ tăng vọt.",
   "decks.options.suffixDays": {
+    "one": "ngày",
     "other": "ngày"
   },
   "decks.options.maxIntervalAria": "Khoảng cách ôn tối đa theo ngày",
@@ -2004,6 +2506,7 @@
   "decks.options.groupLimitsTitle": "Giới hạn hằng ngày",
   "decks.options.groupLimitsDesc": "Được tính trên bộ thẻ này và các bộ thẻ con, bao gồm cả học tùy chỉnh.",
   "decks.options.suffixCards": {
+    "one": "thẻ",
     "other": "thẻ"
   },
   "decks.options.newPerDayAdaptiveHelp": "Nhịp độ thích ứng tự đặt mức này mỗi ngày; trước khi có đủ một tuần trả lời, hệ thống bắt đầu từ đây.",
@@ -2051,12 +2554,14 @@
   "decks.options.groupPrereqDesc": "Các mục gắn nhãn needs::<concept> sẽ chờ cho đến khi các mục gắn nhãn concept::<concept> được thành thạo.",
   "decks.options.prereqHelp": "Thẻ mới xuất hiện theo thứ tự tiên quyết: phần bạn đã bắt đầu trước, rồi đến phần vừa mở khóa, đơn giản nhất trước.",
   "decks.options.suffixRightInRow": {
+    "one": "lần đúng liên tiếp",
     "other": "lần đúng liên tiếp"
   },
   "decks.options.masteryStreakHelp": "Thẻ được tính là thành thạo khi đã qua giai đoạn học ban đầu và bạn trả lời đúng liên tiếp số lần này.",
   "decks.options.suffixPercentCards": "% số thẻ",
   "decks.options.masteryShareHelp": "Tỉ lệ thẻ của một khái niệm cần thành thạo trước khi phần phụ thuộc vào nó được mở.",
   "decks.options.suffixConcepts": {
+    "one": "khái niệm",
     "other": "khái niệm"
   },
   "decks.options.conceptsInProgressHelp": "Thẻ mới chỉ lấy trong phạm vi số khái niệm đang học này cho đến khi một khái niệm được thành thạo (0 = không giới hạn).",
@@ -2067,6 +2572,7 @@
   "decks.options.deadlinePassed": "{date} (đã qua: không còn giới hạn khoảng cách)",
   "decks.options.noDeadlineHelp": "Không có hạn chót: khoảng cách ôn tăng tự do.",
   "decks.options.suffixHours": {
+    "one": "giờ",
     "other": "giờ"
   },
   "decks.options.deadlineMarginAria": "Khoảng đệm hạn chót tính bằng giờ",
@@ -2081,6 +2587,7 @@
   "decks.options.autoRateHelp": "Điểm do script chấm thấp hơn mức Khó sẽ gợi ý Lại. Đánh giá của AI ánh xạ trực tiếp: đúng, đúng một phần, sai.",
   "decks.options.autoApplyHelp": "Tự động đánh giá sau khi chấm thay vì chờ bạn xác nhận.",
   "decks.options.unsavedChanges": {
+    "one": "{n} thay đổi chưa lưu",
     "other": "{n} thay đổi chưa lưu"
   },
   "decks.options.discard": "Hủy bỏ",
@@ -2088,6 +2595,7 @@
   "decks.options.saveToDeck": "Lưu vào bộ thẻ này",
   "decks.options.deletePresetTitle": "Xóa cài đặt sẵn {name}?",
   "decks.options.deletePresetInUse": {
+    "one": "Đang được dùng bởi {n} bộ thẻ ({decks}). Hãy chuyển sang cài đặt sẵn khác hoặc Không chọn trước.",
     "other": "Đang được dùng bởi {n} bộ thẻ ({decks}). Hãy chuyển sang cài đặt sẵn khác hoặc Không chọn trước."
   },
   "decks.options.deletePresetUnused": "Không có bộ thẻ nào đang dùng. Hành động này không thể hoàn tác.",
@@ -2097,6 +2605,7 @@
   "decks.options.saveToPresetMany": "Thao tác này thay đổi {n} bộ thẻ: {decks}.",
   "decks.options.saveToPresetManyOverride": "Thao tác này thay đổi {n} bộ thẻ: {decks}. Ghi đè riêng của bộ thẻ này cho {fields} sẽ bị xóa để áp dụng giá trị từ cài đặt sẵn.",
   "decks.options.typeSchedulerEntry": {
+    "one": "{name}, {n} thẻ dùng {scheduler}",
     "other": "{name}, {n} thẻ dùng {scheduler}"
   },
   "decks.options.typeSchedulersUnset": "Trừ những loại thẻ tự chọn bộ lập lịch riêng: {list}.",
@@ -2233,6 +2742,7 @@
   "sync.state.syncing": "Đang đồng bộ…",
   "sync.state.needsAttention": "Cần chú ý",
   "sync.state.pendingChanges": {
+    "one": "{n} thay đổi đang chờ",
     "other": "{n} thay đổi đang chờ"
   },
   "sync.state.notSyncedYet": "Chưa đồng bộ",
@@ -2346,6 +2856,7 @@
   "sync.progress.media.download": "Đang tải xuống tệp phương tiện",
   "sync.progress.media.upload": "Đang tải lên tệp phương tiện",
   "sync.progress.filesCount": {
+    "one": "{done} / {total} tệp",
     "other": "{done} / {total} tệp"
   },
   "sync.progress.bytesOf": "{done} / {total}",
@@ -2395,6 +2906,7 @@
   "sync.account.plan.freeDescription": "Gói miễn phí (không có đồng bộ). Nâng cấp trong Cài đặt → Đồng bộ để đồng bộ mã hóa trên nhiều thiết bị và nhận tín dụng AI hằng tháng.",
   "sync.account.plan.choosePlan": "Chọn gói",
   "sync.account.plan.creditsLeft": {
+    "one": "Còn {n} tín dụng AI",
     "other": "Còn {n} tín dụng AI"
   },
   "sync.account.plan.creditsBreakdown": "({remaining} / {total} hằng tháng)",
@@ -2421,7 +2933,7 @@
   "sync.account.passkeys.noneCreated": "Chưa tạo khóa truy cập nào.",
   "sync.account.passkeys.noneChosen": "Chưa chọn khóa truy cập nào.",
   "sync.account.devices.title": "Thiết bị",
-  "sync.account.devices.description": "Mọi thiết bị đang đăng nhập vào tài khoản này. Đăng xuất một thiết bị sẽ ngừng đồng bộ và ngắt thư viện trên thiết bị đó ngay lập tức.",
+  "sync.account.devices.description": "Tất cả thiết bị đang đăng nhập vào tài khoản này. Khi bạn đăng xuất một thiết bị, thiết bị đó sẽ lập tức ngừng đồng bộ và mất quyền truy cập các bộ thẻ đã mua.",
   "sync.account.devices.thisDevice": "Thiết bị này",
   "sync.account.devices.metaPasskey": "Đăng nhập {date} bằng khóa truy cập · hoạt động {when}",
   "sync.account.devices.metaEmailCode": "Đăng nhập {date} bằng mã email · hoạt động {when}",
@@ -2457,9 +2969,11 @@
   "sync.account.twoStep.title": "Đăng nhập hai bước",
   "sync.account.twoStep.onBadge": "Bật",
   "sync.account.twoStep.enabledWithDate": {
+    "one": "Đăng nhập bằng email cũng yêu cầu mã từ ứng dụng xác thực của bạn, từ {date}. Còn {n} mã khôi phục.",
     "other": "Đăng nhập bằng email cũng yêu cầu mã từ ứng dụng xác thực của bạn, từ {date}. Còn {n} mã khôi phục."
   },
   "sync.account.twoStep.enabled": {
+    "one": "Đăng nhập bằng email cũng yêu cầu mã từ ứng dụng xác thực của bạn. Còn {n} mã khôi phục.",
     "other": "Đăng nhập bằng email cũng yêu cầu mã từ ứng dụng xác thực của bạn. Còn {n} mã khôi phục."
   },
   "sync.account.twoStep.disabled": "Đăng nhập bằng email cũng sẽ yêu cầu mã từ ứng dụng xác thực (như Google Authenticator, 1Password hoặc Authy), nên người vào được email của bạn vẫn không thể đăng nhập. Khóa truy cập vẫn đăng nhập như trước.",
@@ -2547,6 +3061,7 @@
   "sync.plans.credits.chargeNoteApple": "Giao dịch mua một lần tính vào Tài khoản Apple của bạn. Gói này không tự gia hạn.",
   "sync.plans.credits.chargeNoteGoogle": "Giao dịch mua một lần tính vào tài khoản Google Play của bạn. Gói này không tự gia hạn.",
   "sync.plans.credits.toastAddedCount": {
+    "one": "Đã thêm {n} tín dụng AI",
     "other": "Đã thêm {n} tín dụng AI"
   },
   "sync.plans.credits.toastAdded": "Đã thêm tín dụng",
@@ -2555,15 +3070,19 @@
   "sync.storekit.appStoreUnavailable": "Tính năng mua hàng trên App Store không khả dụng tại đây.",
   "sync.storekit.inAppUnavailable": "Tính năng mua hàng trong ứng dụng không khả dụng tại đây.",
   "sync.storekit.period.day": {
+    "one": "{n} ngày",
     "other": "{n} ngày"
   },
   "sync.storekit.period.week": {
+    "one": "{n} tuần",
     "other": "{n} tuần"
   },
   "sync.storekit.period.month": {
+    "one": "{n} tháng",
     "other": "{n} tháng"
   },
   "sync.storekit.period.year": {
+    "one": "{n} năm",
     "other": "{n} năm"
   },
   "sync.setup.signInAccountLead": "Đồng bộ sử dụng tài khoản Etude của bạn. Đăng nhập ở trên rồi bật Đồng bộ tại đây.",
@@ -2595,6 +3114,7 @@
   "editor.aiEdit.promptLabel": "Bạn muốn thay đổi gì?",
   "editor.aiEdit.promptPlaceholder": "Rút gọn câu trả lời và thêm một ví dụ cụ thể.",
   "editor.aiEdit.reviewChanged": {
+    "one": "Xem lại {count} trường đã thay đổi.",
     "other": "Xem lại {count} trường đã thay đổi."
   },
   "editor.aiEdit.stale": "Thẻ đã thay đổi trong lúc chuẩn bị chỉnh sửa này. Tạo gợi ý mới để dùng phiên bản mới nhất.",
@@ -2605,6 +3125,7 @@
   "editor.browse.allDecks": "Tất cả bộ thẻ",
   "editor.browse.anyType": "Mọi loại",
   "editor.browse.archivedToast": {
+    "one": "Đã lưu trữ {n} thẻ",
     "other": "Đã lưu trữ {n} thẻ"
   },
   "editor.browse.cardPanelAria": "Thẻ",
@@ -2620,9 +3141,11 @@
   "editor.browse.col.type": "Loại",
   "editor.browse.countOfTotal": "{count} / {total}",
   "editor.browse.deleteCardsTitle": {
+    "one": "Xóa {n} thẻ?",
     "other": "Xóa {n} thẻ?"
   },
   "editor.browse.deletedToast": {
+    "one": "Đã xóa {n} thẻ",
     "other": "Đã xóa {n} thẻ"
   },
   "editor.browse.doneTitle": "Xong · Esc",
@@ -2630,10 +3153,12 @@
   "editor.browse.emptyTitle": "Chưa có thẻ nào",
   "editor.browse.kicker": "Tất cả thẻ",
   "editor.browse.kickerWithDecks": {
+    "one": "Tất cả thẻ · {n} bộ thẻ",
     "other": "Tất cả thẻ · {n} bộ thẻ"
   },
   "editor.browse.missedTimes": "quên {n}×",
   "editor.browse.movedToast": {
+    "one": "Đã chuyển {n} thẻ sang {deck}",
     "other": "Đã chuyển {n} thẻ sang {deck}"
   },
   "editor.browse.newCard": "Thẻ mới",
@@ -2644,9 +3169,11 @@
   "editor.browse.noMatchTitle": "Không có kết quả khớp",
   "editor.browse.resetCardsDesc": "Các thẻ này sẽ trở lại thành thẻ mới. Lượt ôn tập trước đây vẫn được giữ trong Lịch sử.",
   "editor.browse.resetCardsTitle": {
+    "one": "Đặt lại {n} thẻ từ đầu?",
     "other": "Đặt lại {n} thẻ từ đầu?"
   },
   "editor.browse.resetToast": {
+    "one": "Đã đặt lại {n} thẻ thành thẻ mới",
     "other": "Đã đặt lại {n} thẻ thành thẻ mới"
   },
   "editor.browse.resizeAria": "Đổi kích thước bảng thẻ",
@@ -2668,16 +3195,20 @@
   "editor.browse.sortBy.type": "Sắp xếp theo loại thẻ",
   "editor.browse.sorted": "Đã sắp xếp",
   "editor.browse.suspendedToast": {
+    "one": "Đã tạm ngưng {n} thẻ",
     "other": "Đã tạm ngưng {n} thẻ"
   },
   "editor.browse.taggedToast": {
+    "one": "Đã đổi nhãn cho {n} thẻ",
     "other": "Đã đổi nhãn cho {n} thẻ"
   },
   "editor.browse.title": "Duyệt thẻ",
   "editor.browse.unarchivedToast": {
+    "one": "Đã bỏ lưu trữ {n} thẻ",
     "other": "Đã bỏ lưu trữ {n} thẻ"
   },
   "editor.browse.unsuspendedToast": {
+    "one": "Đã bỏ tạm ngưng {n} thẻ",
     "other": "Đã bỏ tạm ngưng {n} thẻ"
   },
   "editor.builtinType.basic.description": "Mặt trước và mặt sau. Lật xem mặt sau, rồi tự đánh giá mức độ ghi nhớ.",
@@ -2705,15 +3236,18 @@
   "editor.builtinType.typed.description": "Gõ một câu trả lời ngắn chính xác. Được kiểm tra tự động theo danh sách đáp án chấp nhận.",
   "editor.builtinType.typed.name": "Gõ đáp án",
   "editor.bulk.cardsUpdated": {
+    "one": "Đã cập nhật {n} thẻ",
     "other": "Đã cập nhật {n} thẻ"
   },
   "editor.bulk.clearSelection": "Bỏ chọn",
   "editor.bulk.deleteDesc": "Thao tác này sẽ xóa chúng cùng toàn bộ lịch sử ôn tập. Lưu trữ sẽ ẩn chúng đi nhưng vẫn giữ lại lịch sử.",
   "editor.bulk.deleteItemsTitle": {
+    "one": "Xóa {n} mục?",
     "other": "Xóa {n} mục?"
   },
   "editor.bulk.forgetScheduling": "Đặt lại lịch ôn",
   "editor.bulk.itemsUpdated": {
+    "one": "Đã cập nhật {n} mục",
     "other": "Đã cập nhật {n} mục"
   },
   "editor.bulk.selectedCount": "Đã chọn {n}",
@@ -2722,6 +3256,7 @@
   "editor.common.archive": "Lưu trữ",
   "editor.common.cancel": "Hủy",
   "editor.common.cardCount": {
+    "one": "{n} thẻ",
     "other": "{n} thẻ"
   },
   "editor.common.clearSearch": "Xóa tìm kiếm",
@@ -2730,6 +3265,7 @@
   "editor.common.create": "Tạo",
   "editor.common.deck": "Bộ thẻ",
   "editor.common.deckCount": {
+    "one": "{n} bộ thẻ",
     "other": "{n} bộ thẻ"
   },
   "editor.common.delete": "Xóa",
@@ -2743,6 +3279,7 @@
   "editor.common.id": "ID",
   "editor.common.import": "Nhập",
   "editor.common.itemCount": {
+    "one": "{n} mục",
     "other": "{n} mục"
   },
   "editor.common.more": "Thêm",
@@ -2752,6 +3289,7 @@
   "editor.common.remove": "Gỡ bỏ",
   "editor.common.reset": "Đặt lại",
   "editor.common.reviewCount": {
+    "one": "{n} lượt ôn tập",
     "other": "{n} lượt ôn tập"
   },
   "editor.common.save": "Lưu",
@@ -2922,6 +3460,7 @@
   "editor.occlusion.group": "Nhóm",
   "editor.occlusion.groupTip": "Nhóm: hỏi chung thành một thẻ (Ctrl G)",
   "editor.occlusion.groupedBoxes": {
+    "one": "{n} ô, hỏi chung thành một thẻ",
     "other": "{n} ô, hỏi chung thành một thẻ"
   },
   "editor.occlusion.hideAll": "Ẩn tất cả",
@@ -2952,6 +3491,7 @@
   "editor.occlusion.ungroup": "Bỏ nhóm",
   "editor.occlusion.ungroupTip": "Bỏ nhóm (Ctrl Shift G)",
   "editor.occlusion.unlabeledHint": {
+    "one": "{count} thẻ chưa có nhãn. Thẻ sẽ hiện với đáp án bị ẩn để bạn tự đánh giá, giống thẻ cơ bản. Thêm nhãn để chuyển sang gõ đáp án.",
     "other": "{count} thẻ chưa có nhãn. Thẻ sẽ hiện với đáp án bị ẩn để bạn tự đánh giá, giống thẻ cơ bản. Thêm nhãn để chuyển sang gõ đáp án."
   },
   "editor.occlusion.uploadFailed": "Không thể thêm hình ảnh",
@@ -3014,6 +3554,7 @@
   "editor.schema.editorField": "Trình sửa",
   "editor.schema.editorHint": "Biểu mẫu có cấu trúc cho các dạng JSON phổ biến.",
   "editor.schema.existingItemsNote": {
+    "one": "Các mục lưu trường theo tên. Đổi tên hoặc xóa trường ở đây không làm thay đổi {n} mục hiện có.",
     "other": "Các mục lưu trường theo tên. Đổi tên hoặc xóa trường ở đây không làm thay đổi {n} mục hiện có."
   },
   "editor.schema.expandField": "Mở rộng trường",
@@ -3062,31 +3603,38 @@
   "editor.tagInput.removeAria": "Xóa {tag}",
   "editor.time.ago": "{duration} trước",
   "editor.time.days": {
+    "one": "{n} ngày",
     "other": "{n} ngày"
   },
   "editor.time.hours": {
+    "one": "{n} giờ",
     "other": "{n} giờ"
   },
   "editor.time.inCapital": "Sau {duration}",
   "editor.time.inLower": "sau {duration}",
   "editor.time.late": "trễ {duration}",
   "editor.time.minutes": {
+    "one": "{n} phút",
     "other": "{n} phút"
   },
   "editor.time.months": {
+    "one": "{value} tháng",
     "other": "{value} tháng"
   },
   "editor.time.secondsShort": "{seconds}s",
   "editor.time.today": "hôm nay",
   "editor.time.years": {
+    "one": "{value} năm",
     "other": "{value} năm"
   },
   "editor.time.yesterday": "hôm qua",
   "editor.typeDetail.andMore": "và {n} nữa",
   "editor.typeDetail.archivedAlsoUse": {
+    "one": "{n} mục đã lưu trữ cũng dùng loại này.",
     "other": "{n} mục đã lưu trữ cũng dùng loại này."
   },
   "editor.typeDetail.assetsSummary": {
+    "one": "{n} hình ảnh, âm thanh và mô hình",
     "other": "{n} hình ảnh, âm thanh và mô hình"
   },
   "editor.typeDetail.cardsLabel": "Thẻ",
@@ -3104,12 +3652,15 @@
   "editor.typeDetail.customResultDesc": "Màn hình kết quả riêng. Etude không thêm nhãn Đúng hay Chưa đúng.",
   "editor.typeDetail.faceGroupAria": "Hiển thị một thẻ của mặt này",
   "editor.typeDetail.fieldsCount": {
+    "one": "{n} trường.",
     "other": "{n} trường."
   },
   "editor.typeDetail.fieldsCountManyPrivate": {
+    "one": "{n} trường. {priv} trường ẩn đến khi bạn trả lời.",
     "other": "{n} trường. {priv} trường ẩn đến khi bạn trả lời."
   },
   "editor.typeDetail.fieldsCountOnePrivate": {
+    "one": "{n} trường. Một trường ẩn đến khi bạn trả lời.",
     "other": "{n} trường. Một trường ẩn đến khi bạn trả lời."
   },
   "editor.typeDetail.fileAbout.cardJs": "xử lý khi bạn tương tác với thẻ",
@@ -3120,9 +3671,11 @@
   "editor.typeDetail.fileAbout.templateHtml": "mã HTML của thẻ",
   "editor.typeDetail.fileAbout.typeJson": "các trường và cài đặt",
   "editor.typeDetail.filesCount": {
+    "one": "{n} tệp.",
     "other": "{n} tệp."
   },
   "editor.typeDetail.filesWithAssets": {
+    "one": "{n} tệp, kèm tài nguyên.",
     "other": "{n} tệp, kèm tài nguyên."
   },
   "editor.typeDetail.hiddenShort": "ẩn",
@@ -3138,6 +3691,7 @@
   "editor.typeDetail.madeHintShipped": "Chỉnh sửa sẽ mở các tệp này kèm bản xem trước trực tiếp bên cạnh mã. Lưu loại có sẵn sẽ tạo phiên bản riêng của bạn; bạn có thể đặt lại.",
   "editor.typeDetail.movedToToast": "Đã chuyển vào {folder}",
   "editor.typeDetail.multiFaceCards": {
+    "one": "Mỗi mục tạo {n} thẻ, mỗi thẻ được lập lịch riêng.",
     "other": "Mỗi mục tạo {n} thẻ, mỗi thẻ được lập lịch riêng."
   },
   "editor.typeDetail.noCardToShow": "Loại thẻ này chưa có thẻ nào để hiển thị. {error}",
@@ -3204,6 +3758,7 @@
   "editor.typeEditor.cardJsError": "card.js gặp lỗi",
   "editor.typeEditor.confirmBuiltinDesc": "Lưu sẽ thay thế phiên bản có sẵn cho mọi mục đang dùng loại này. Các bản cập nhật Etude sau này sẽ không đổi phiên bản của bạn. Bạn luôn có thể đặt lại về bản gốc.",
   "editor.typeEditor.confirmBuiltinDescItems": {
+    "one": "Lưu sẽ thay thế phiên bản có sẵn cho mọi mục đang dùng loại này ({n} mục). Các bản cập nhật Etude sau này sẽ không đổi phiên bản của bạn. Bạn luôn có thể đặt lại về bản gốc.",
     "other": "Lưu sẽ thay thế phiên bản có sẵn cho mọi mục đang dùng loại này ({n} mục). Các bản cập nhật Etude sau này sẽ không đổi phiên bản của bạn. Bạn luôn có thể đặt lại về bản gốc."
   },
   "editor.typeEditor.confirmBuiltinTitle": "Lưu {name} thành bản của bạn?",
@@ -3216,28 +3771,35 @@
   "editor.typeEditor.cssPlaceholder": "/* Kiểu dáng giới hạn trong khung thẻ này */",
   "editor.typeEditor.deckScheduler": "Theo bộ thẻ",
   "editor.typeEditor.deleteCardsAction": {
+    "one": "Xóa {n} thẻ",
     "other": "Xóa {n} thẻ"
   },
   "editor.typeEditor.deleteDescActive": {
+    "one": "Có {n} mục đang dùng loại thẻ này, với {cards} và lịch sử {reviews}. Xóa loại thẻ này cũng sẽ xóa chúng, và không thể hoàn tác. Hãy xuất loại thẻ trước nếu bạn có thể cần dùng lại.",
     "other": "Có {n} mục đang dùng loại thẻ này, với {cards} và lịch sử {reviews}. Xóa loại thẻ này cũng sẽ xóa chúng, và không thể hoàn tác. Hãy xuất loại thẻ trước nếu bạn có thể cần dùng lại."
   },
   "editor.typeEditor.deleteDescAllArchived": {
+    "one": "Có {n} mục dùng loại thẻ này (tất cả đã lưu trữ), với {cards} và lịch sử {reviews}. Xóa loại thẻ này cũng sẽ xóa chúng, và không thể hoàn tác. Hãy xuất loại thẻ trước nếu bạn có thể cần dùng lại.",
     "other": "Có {n} mục dùng loại thẻ này (tất cả đã lưu trữ), với {cards} và lịch sử {reviews}. Xóa loại thẻ này cũng sẽ xóa chúng, và không thể hoàn tác. Hãy xuất loại thẻ trước nếu bạn có thể cần dùng lại."
   },
   "editor.typeEditor.deleteDescEmpty": "Không có mục nào dùng loại thẻ này. Hãy xuất trước nếu bạn có thể cần dùng lại.",
   "editor.typeEditor.deleteDescSomeArchived": {
+    "one": "Có {n} mục dùng loại thẻ này ({archived} đã lưu trữ), với {cards} và lịch sử {reviews}. Xóa loại thẻ này cũng sẽ xóa chúng, và không thể hoàn tác. Hãy xuất loại thẻ trước nếu bạn có thể cần dùng lại.",
     "other": "Có {n} mục dùng loại thẻ này ({archived} đã lưu trữ), với {cards} và lịch sử {reviews}. Xóa loại thẻ này cũng sẽ xóa chúng, và không thể hoàn tác. Hãy xuất loại thẻ trước nếu bạn có thể cần dùng lại."
   },
   "editor.typeEditor.deleteThem": "Xóa chúng",
   "editor.typeEditor.deleteTitle": "Xóa {name}?",
   "editor.typeEditor.deleteTypeAndItems": {
+    "one": "Xóa loại thẻ và {n} mục",
     "other": "Xóa loại thẻ và {n} mục"
   },
   "editor.typeEditor.deleteWithItemsTitle": {
+    "one": "Xóa {name} và {n} mục?",
     "other": "Xóa {name} và {n} mục?"
   },
   "editor.typeEditor.deletedToast": "Đã xóa {name}",
   "editor.typeEditor.deletedWithItemsToast": {
+    "one": "Đã xóa {name} và {n} mục",
     "other": "Đã xóa {name} và {n} mục"
   },
   "editor.typeEditor.descHint": "Một hoặc hai câu hiển thị trong danh sách loại thẻ và khi thêm thẻ.",
@@ -3265,6 +3827,7 @@
   "editor.typeEditor.jsHint": "Thân của một hàm async nhận tham số etude. Đọc câu trả lời bằng etude.getAnswer, xử lý kết quả chấm bằng etude.onResult.",
   "editor.typeEditor.jsPlaceholder": "// Chạy trong khung thẻ với biến `etude`",
   "editor.typeEditor.keepCards": {
+    "one": "Giữ lại",
     "other": "Giữ lại"
   },
   "editor.typeEditor.keepEditing": "Tiếp tục sửa",
@@ -3276,15 +3839,19 @@
   "editor.typeEditor.leaveDescNew": "Loại thẻ này chưa được tạo.",
   "editor.typeEditor.leaveTitle": "Rời đi mà không lưu?",
   "editor.typeEditor.leftoverManyFaces": {
+    "one": "{n} thẻ thuộc về các mặt mà loại thẻ này không còn tạo nữa ({faces}). Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng.",
     "other": "{n} thẻ thuộc về các mặt mà loại thẻ này không còn tạo nữa ({faces}). Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng."
   },
   "editor.typeEditor.leftoverManyFacesReviews": {
+    "one": "{n} thẻ thuộc về các mặt mà loại thẻ này không còn tạo nữa ({faces}), với lịch sử gồm {reviews}. Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng.",
     "other": "{n} thẻ thuộc về các mặt mà loại thẻ này không còn tạo nữa ({faces}), với lịch sử gồm {reviews}. Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng."
   },
   "editor.typeEditor.leftoverOneFace": {
+    "one": "{n} thẻ thuộc về một mặt mà loại thẻ này không còn tạo nữa ({faces}). Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng.",
     "other": "{n} thẻ thuộc về một mặt mà loại thẻ này không còn tạo nữa ({faces}). Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng."
   },
   "editor.typeEditor.leftoverOneFaceReviews": {
+    "one": "{n} thẻ thuộc về một mặt mà loại thẻ này không còn tạo nữa ({faces}), với lịch sử gồm {reviews}. Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng.",
     "other": "{n} thẻ thuộc về một mặt mà loại thẻ này không còn tạo nữa ({faces}), với lịch sử gồm {reviews}. Chúng vẫn xuất hiện khi học trừ khi được tạm ngưng."
   },
   "editor.typeEditor.listTitleHint": "Trường dùng làm tên mục trong Duyệt và kết quả tìm kiếm. Tự động sẽ dùng trường markdown công khai đầu tiên. Các trường riêng tư không bao giờ hiện khi đang học.",
@@ -3301,12 +3868,15 @@
   "editor.typeEditor.preview": "Xem trước",
   "editor.typeEditor.previewCantRun": "Không thể chạy xem trước",
   "editor.typeEditor.pruneDescNoReviews": {
+    "one": "Các thẻ này thuộc về mặt bạn đã xóa, hoặc mặt mà script mặt thẻ không còn trả về cho mục của chúng. Không có thẻ nào có lịch sử ôn tập. Nếu giữ lại, chúng vẫn xuất hiện khi học trừ khi được tạm ngưng, và bạn có thể xóa sau tại Cài đặt → Dọn dẹp.",
     "other": "Các thẻ này thuộc về mặt bạn đã xóa, hoặc mặt mà script mặt thẻ không còn trả về cho mục của chúng. Không có thẻ nào có lịch sử ôn tập. Nếu giữ lại, chúng vẫn xuất hiện khi học trừ khi được tạm ngưng, và bạn có thể xóa sau tại Cài đặt → Dọn dẹp."
   },
   "editor.typeEditor.pruneDescReviews": {
+    "one": "Các thẻ này thuộc về mặt bạn đã xóa, hoặc mặt mà script mặt thẻ không còn trả về cho mục của chúng. Lịch sử {reviews} của chúng cũng sẽ mất theo. Nếu giữ lại, chúng vẫn xuất hiện khi học trừ khi được tạm ngưng, và bạn có thể xóa sau tại Cài đặt → Dọn dẹp.",
     "other": "Các thẻ này thuộc về mặt bạn đã xóa, hoặc mặt mà script mặt thẻ không còn trả về cho mục của chúng. Lịch sử {reviews} của chúng cũng sẽ mất theo. Nếu giữ lại, chúng vẫn xuất hiện khi học trừ khi được tạm ngưng, và bạn có thể xóa sau tại Cài đặt → Dọn dẹp."
   },
   "editor.typeEditor.pruneTitle": {
+    "one": "Xóa {n} thẻ mà loại này không còn tạo?",
     "other": "Xóa {n} thẻ mà loại này không còn tạo?"
   },
   "editor.typeEditor.reload": "Tải lại",
@@ -3339,6 +3909,7 @@
   "editor.typeEditor.useDefaults": "Dùng mặc định",
   "editor.typeEditor.usePrepareScript": "Dùng script chuẩn bị",
   "editor.typeEditor.viewActiveItems": {
+    "one": "Xem {n} mục đang hoạt động",
     "other": "Xem {n} mục đang hoạt động"
   },
   "editor.typeEditor.viewArchived": "Xem {n} đã lưu trữ",
@@ -3346,9 +3917,11 @@
   "editor.typeImport.chooseOrDrop": "Chọn hoặc thả tệp .json",
   "editor.typeImport.desc": "Tệp JSON loại thẻ (như tệp xuất ở đây), danh sách loại thẻ, hoặc một gói. Chỉ các loại thẻ được nhập; dùng Bộ thẻ › Nhập cho toàn bộ gói.",
   "editor.typeImport.importCount": {
+    "one": "Nhập {n} loại thẻ",
     "other": "Nhập {n} loại thẻ"
   },
   "editor.typeImport.importedToast": {
+    "one": "Đã nhập {n} loại thẻ",
     "other": "Đã nhập {n} loại thẻ"
   },
   "editor.typeImport.newBadge": "mới",
@@ -3362,9 +3935,11 @@
   "editor.types.deleteFolderButton": "Xóa thư mục",
   "editor.types.deleteFolderDescEmpty": "Thư mục trống, nên không có gì khác thay đổi.",
   "editor.types.deleteFolderDescNoParent": {
+    "one": "Không có loại thẻ nào bị xóa. {n} loại thẻ bên trong sẽ chuyển ra ngoài thư mục, và các thư mục con cũng sẽ bị xóa.",
     "other": "Không có loại thẻ nào bị xóa. {n} loại thẻ bên trong sẽ chuyển ra ngoài thư mục, và các thư mục con cũng sẽ bị xóa."
   },
   "editor.types.deleteFolderDescParent": {
+    "one": "Không có loại thẻ nào bị xóa. {n} loại thẻ bên trong sẽ chuyển vào “{parent}”, và các thư mục con cũng sẽ bị xóa.",
     "other": "Không có loại thẻ nào bị xóa. {n} loại thẻ bên trong sẽ chuyển vào “{parent}”, và các thư mục con cũng sẽ bị xóa."
   },
   "editor.types.deleteFolderTitle": "Xóa thư mục “{name}”?",
@@ -3382,6 +3957,7 @@
   "editor.types.groupFolder": "Thư mục",
   "editor.types.less": "Thu gọn",
   "editor.types.matchCount": {
+    "one": "{n} kết quả",
     "other": "{n} kết quả"
   },
   "editor.types.minimiMine": "Bạn đã tạo {count}. Hãy mô tả loại tiếp theo để mình viết bản nháp đầu tiên. {action}",
@@ -3421,9 +3997,9 @@
   "shell.nav.mainAria": "Điều hướng chính",
   "shell.nav.group.study": "Học tập",
   "shell.nav.group.make": "Tạo",
-  "shell.nav.library": "Thư viện",
-  "shell.nav.notebook": "Sổ tay",
-  "shell.nav.agents": "Agent",
+  "shell.nav.library": "Bộ thẻ",
+  "shell.nav.notebook": "Ghi chú",
+  "shell.nav.agents": "Etudex",
   "shell.nav.browse": "Duyệt",
   "shell.nav.stats": "Thống kê",
   "shell.nav.agenda": "Lịch trình",
@@ -3431,7 +4007,7 @@
   "shell.nav.cardTypes": "Loại thẻ",
   "shell.nav.settings": "Cài đặt",
   "shell.nav.you": "Bạn",
-  "shell.sidebar.homeAria": "Etude, đi tới Thư viện",
+  "shell.sidebar.homeAria": "Etude, về màn hình chính",
   "shell.sidebar.show": "Hiện thanh bên",
   "shell.sidebar.fold": "Thu gọn thanh bên",
   "shell.sidebar.beta": "beta",
@@ -3465,9 +4041,11 @@
   "shell.sync.synced": "Đã đồng bộ",
   "shell.sync.syncedJustNow": "Vừa mới đồng bộ",
   "shell.sync.syncedMinAgo": {
+    "one": "Đã đồng bộ {n} phút trước",
     "other": "Đã đồng bộ {n} phút trước"
   },
   "shell.sync.syncedHoursAgo": {
+    "one": "Đã đồng bộ {n} giờ trước",
     "other": "Đã đồng bộ {n} giờ trước"
   },
   "shell.sync.syncedOnDate": "Đã đồng bộ {date}",
@@ -3486,12 +4064,15 @@
   "shell.phone.actionsAria": "Thao tác",
   "shell.phone.browseTabCards": "Thẻ",
   "shell.tally.new": {
+    "one": "{n} mới",
     "other": "{n} mới"
   },
   "shell.tally.learning": {
+    "one": "{n} đang học",
     "other": "{n} đang học"
   },
   "shell.tally.due": {
+    "one": "{n} đến hạn",
     "other": "{n} đến hạn"
   },
   "shell.more.title": "Thêm",
@@ -3502,6 +4083,7 @@
   "shell.more.importHeading": "Nhập thẻ vào",
   "shell.more.importHelp": "Gói Etude (.json) hoặc bộ thẻ Anki (.apkg, .colpkg).",
   "shell.more.updateGit": {
+    "one": "Cập nhật Etude · {n} mới",
     "other": "Cập nhật Etude · {n} mới"
   },
   "shell.more.version": "Phiên bản {version}",
@@ -3526,14 +4108,18 @@
   "shell.context.reload": "Tải lại",
   "shell.context.findPage": "Tìm trang",
   "shell.context.findDeck": "Tìm bộ thẻ",
-  "shell.context.openNotebook": "Mở Sổ tay",
+  "shell.context.openNotebook": "Mở Ghi chú",
   "shell.context.openSidebar": "Mở thanh bên",
   "shell.context.foldSidebarToIcons": "Thu gọn thanh bên về biểu tượng",
   "shell.context.hideSidebar": "Ẩn thanh bên",
   "shell.context.showAgent": "Hiện {name}",
   "shell.context.showAskButton": "Hiện nút Hỏi",
+  "shell.context.hideAgent": "Ẩn {name}",
+  "shell.context.hideAskButton": "Ẩn nút Hỏi",
+  "shell.context.askButtonSize": "Kích thước",
   "shell.update.availableAria": "Có bản cập nhật",
   "shell.update.availableCount": {
+    "one": "Có {n} bản cập nhật",
     "other": "Có {n} bản cập nhật"
   },
   "shell.update.versionReady": "Etude {version} đã sẵn sàng",
@@ -3553,18 +4139,23 @@
   "shell.update.packageDetail": "Bản này không được cài từ git nên không thể tự cập nhật. Hãy tải phiên bản mới từ GitHub.",
   "shell.update.openReleases": "Mở trang phát hành",
   "shell.update.gitCommitsHeader": {
+    "one": "{n} commit mới trên {upstream}",
     "other": "{n} commit mới trên {upstream}"
   },
   "shell.update.gitCommitsDetail": {
+    "one": "Bạn đang dùng {version}. Hệ thống sẽ kéo cập nhật, dựng lại và khởi động lại ứng dụng. Các bộ thẻ của bạn không bị ảnh hưởng.",
     "other": "Bạn đang dùng {version}. Hệ thống sẽ kéo cập nhật, dựng lại và khởi động lại ứng dụng. Các bộ thẻ của bạn không bị ảnh hưởng."
   },
   "shell.update.andMore": {
+    "one": "và {n} mục nữa",
     "other": "và {n} mục nữa"
   },
   "shell.update.gitKeptCanRestart": {
+    "one": "Giữ nguyên {n} thay đổi cục bộ của bạn. Mất khoảng một phút.",
     "other": "Giữ nguyên {n} thay đổi cục bộ của bạn. Mất khoảng một phút."
   },
   "shell.update.gitKeptRestartAfter": {
+    "one": "Giữ nguyên {n} thay đổi cục bộ của bạn. Khởi động lại Etude sau đó.",
     "other": "Giữ nguyên {n} thay đổi cục bộ của bạn. Khởi động lại Etude sau đó."
   },
   "shell.update.gitTakesMinute": "Mất khoảng một phút.",
@@ -3574,9 +4165,11 @@
   "shell.update.restarting": "Đang khởi động lại…",
   "shell.update.updateEtude": "Cập nhật Etude",
   "shell.update.gitAvailableAria": {
+    "one": "Có bản cập nhật: {n} commit mới",
     "other": "Có bản cập nhật: {n} commit mới"
   },
   "shell.update.newCount": {
+    "one": "{n} mới",
     "other": "{n} mới"
   },
   "shell.update.checking": "Đang kiểm tra…",
@@ -3585,6 +4178,7 @@
   "shell.update.upToDate": "Đã mới nhất",
   "shell.update.checkedAgo": "đã kiểm tra {when}",
   "shell.update.reviewButton": {
+    "one": "Xem bản cập nhật",
     "other": "Xem bản cập nhật"
   },
   "shell.update.checkButton": "Kiểm tra cập nhật",
@@ -3606,6 +4200,16 @@
   "shell.dialog.close": "Đóng",
   "shell.sheet.close": "Đóng",
   "agent.askName": "Hỏi {name}",
+  "inbox.title": "Hộp thư đến",
+  "inbox.count": "Hộp thư đến · {n} chưa đọc",
+  "inbox.unread": "Chưa đọc",
+  "inbox.markAll": "Đánh dấu tất cả là đã đọc",
+  "inbox.clear": "Xóa tất cả",
+  "inbox.empty": "Bạn đã xem hết",
+  "inbox.notify": "Thông báo khi xong",
+  "inbox.finished": "Đã xong · {n}",
+  "inbox.running": "Đang chạy · {n}",
+  "inbox.error": "Không thể cập nhật thông báo",
   "agent.newChat": "Đoạn chat mới",
   "agent.close": "Đóng",
   "agent.chats": "Đoạn chat",
@@ -3614,6 +4218,8 @@
   "agent.profileUnavailable": "{note}. Chọn trợ lý khác ở trên hoặc mở Etude trên máy tính đó.",
   "agent.action.undo": "Hoàn tác",
   "agent.panel.ariaLabel": "Hỏi Etude",
+  "agent.panel.moveLeft": "Chuyển trò chuyện sang trái",
+  "agent.panel.moveRight": "Chuyển trò chuyện sang phải",
   "agent.notConfigured.title": "Thiết lập nhà cung cấp AI trước",
   "agent.notConfigured.body": "Hỏi Etude sử dụng mô hình bạn kết nối trong Cài đặt: gói ChatGPT của bạn, khóa API hoặc máy chủ cục bộ.",
   "agent.launcher.hiddenToast": "Đã ẩn nút Hỏi",
@@ -3662,6 +4268,10 @@
   "agent.composer.sendAria": "Gửi",
   "agent.composer.placeholder": "Hỏi {name}…",
   "agent.composer.messageAria": "Tin nhắn",
+  "agent.winter.hideSnow": "ẩn tuyết",
+  "agent.winter.hideSnowAria": "Ẩn tuyết mùa đông trên ô soạn tin nhắn",
+  "agent.winter.snowHiddenToast": "Đã ẩn tuyết mùa đông",
+  "agent.winter.showSnowAction": "Hiện tuyết",
   "agent.composer.expandAria": "Mở rộng trình soạn thảo",
   "agent.composer.collapseAria": "Thu gọn trình soạn thảo",
   "agent.attach.tooLarge": "{name} lớn hơn 50 MB",
@@ -3670,6 +4280,7 @@
   "agent.attach.previewAria": "Xem trước {name}",
   "agent.attach.removeAria": "Gỡ {name}",
   "agent.attach.pagesShort": {
+    "one": "{n} trang",
     "other": "{n} trang"
   },
   "agent.steer.unsupported": "{name} không thể nhận tin nhắn giữa chừng ở đây",
@@ -3697,15 +4308,18 @@
   "agent.permission.cardAria": "Quyền",
   "agent.permission.runFallback": "Chạy {label}?",
   "agent.time.seconds": {
+    "one": "{n} giây",
     "other": "{n} giây"
   },
   "agent.time.minutes": {
+    "one": "{n} phút",
     "other": "{n} phút"
   },
   "agent.time.hoursMinutes": "{hours} giờ {minutes} phút",
   "agent.time.todayAgo": "{time} · {elapsed} trước",
   "agent.context.pctHint": "{pct} cửa sổ ngữ cảnh",
   "agent.context.tokensHint": {
+    "one": "{tokens} token trong ngữ cảnh",
     "other": "{tokens} token trong ngữ cảnh"
   },
   "agent.context.thisChat": "Đoạn chat này",
@@ -3713,6 +4327,7 @@
   "agent.context.usedOfTotal": "{used} / {total} token",
   "agent.context.inWindow": "Trong cửa sổ",
   "agent.context.tokensCount": {
+    "one": "{tokens} token",
     "other": "{tokens} token"
   },
   "agent.context.afterFirstReply": "Hiển thị sau câu trả lời đầu tiên.",
@@ -3726,6 +4341,7 @@
   "agent.session.deleteChat": "Xóa đoạn chat",
   "agent.session.aiSettings": "Cài đặt AI",
   "agent.thought.forSeconds": {
+    "one": "Đã nghĩ {seconds} giây",
     "other": "Đã nghĩ {seconds} giây"
   },
   "agent.thought.forMinutesSeconds": "Đã nghĩ {minutes} phút {seconds} giây",
@@ -3764,24 +4380,29 @@
   "agent.rich.sourcesHeading": "Nguồn",
   "agent.bgTasks.running": "Đang chạy ngầm",
   "agent.bgTasks.count": {
+    "one": "{n} tác vụ chạy ngầm",
     "other": "{n} tác vụ chạy ngầm"
   },
   "agent.bgTasks.monitor": "Theo dõi",
   "agent.bgTasks.subagent": "Tác nhân con",
   "agent.empty.noDecks": "Chưa có bộ thẻ nào. Đưa mình một tệp, mình sẽ tạo bộ thẻ đầu tiên cho bạn.",
   "agent.empty.cardsCount": {
+    "one": "{n} thẻ",
     "other": "{n} thẻ"
   },
   "agent.empty.dueWaiting": {
+    "one": "{cards} đang chờ",
     "other": "{cards} đang chờ"
   },
   "agent.empty.dueWaitingFrom": {
+    "one": "{cards} đang chờ, nhiều nhất ở {deck}",
     "other": "{cards} đang chờ, nhiều nhất ở {deck}"
   },
   "agent.empty.allDone": "Hôm nay xong hết rồi.",
   "agent.empty.titleMake": "Chúng ta tạo gì đây?",
   "agent.empty.titlePractice": "Hôm nay luyện tập gì đây?",
   "agent.empty.idea.planDue": {
+    "one": "Lên kế hoạch thẻ đến hạn",
     "other": "Lên kế hoạch thẻ đến hạn"
   },
   "agent.empty.idea.planDuePrompt": "Lên kế hoạch ôn tập hôm nay cho tôi. Những gì đã đến hạn và tôi nên bắt đầu từ đâu?",
@@ -3805,42 +4426,55 @@
   "agent.undo.undone": "Đã hoàn tác",
   "agent.undo.undoneWithList": "Đã hoàn tác: {list}",
   "agent.undo.andMore": {
+    "one": "{items} và {n} thay đổi khác",
     "other": "{items} và {n} thay đổi khác"
   },
   "agent.undo.group.created.deck": {
+    "one": "đã tạo {n} bộ thẻ",
     "other": "đã tạo {n} bộ thẻ"
   },
   "agent.undo.group.deleted.deck": {
+    "one": "đã xóa {n} bộ thẻ",
     "other": "đã xóa {n} bộ thẻ"
   },
   "agent.undo.group.moved.deck": {
+    "one": "đã chuyển {n} bộ thẻ",
     "other": "đã chuyển {n} bộ thẻ"
   },
   "agent.undo.group.renamed.deck": {
+    "one": "đã đổi tên {n} bộ thẻ",
     "other": "đã đổi tên {n} bộ thẻ"
   },
   "agent.undo.group.archived.deck": {
+    "one": "đã lưu trữ {n} bộ thẻ",
     "other": "đã lưu trữ {n} bộ thẻ"
   },
   "agent.undo.group.installed.deck": {
+    "one": "đã cài đặt {n} bộ thẻ",
     "other": "đã cài đặt {n} bộ thẻ"
   },
   "agent.undo.group.created.type": {
+    "one": "đã tạo {n} loại thẻ",
     "other": "đã tạo {n} loại thẻ"
   },
   "agent.undo.group.deleted.type": {
+    "one": "đã xóa {n} loại thẻ",
     "other": "đã xóa {n} loại thẻ"
   },
   "agent.undo.group.moved.type": {
+    "one": "đã chuyển {n} loại thẻ",
     "other": "đã chuyển {n} loại thẻ"
   },
   "agent.undo.group.renamed.type": {
+    "one": "đã đổi tên {n} loại thẻ",
     "other": "đã đổi tên {n} loại thẻ"
   },
   "agent.undo.group.archived.type": {
+    "one": "đã lưu trữ {n} loại thẻ",
     "other": "đã lưu trữ {n} loại thẻ"
   },
   "agent.undo.group.installed.type": {
+    "one": "đã cài đặt {n} loại thẻ",
     "other": "đã cài đặt {n} loại thẻ"
   },
   "agent.status.stopped": "Đã dừng.",
@@ -3849,21 +4483,27 @@
   "agent.status.working": "Đang xử lý…",
   "agent.status.thinking": "Đang nghĩ…",
   "agent.work.workedSteps": {
+    "one": "Đã xử lý · {n} bước",
     "other": "Đã xử lý · {n} bước"
   },
   "agent.work.workedThoughts": {
+    "one": "Đã xử lý · {n} suy nghĩ",
     "other": "Đã xử lý · {n} suy nghĩ"
   },
   "agent.work.workedThoughtsSeconds": {
+    "one": "Đã xử lý · {n} suy nghĩ · {seconds} giây",
     "other": "Đã xử lý · {n} suy nghĩ · {seconds} giây"
   },
   "agent.tools.steps": {
+    "one": "{n} bước",
     "other": "{n} bước"
   },
   "agent.tools.failed": {
+    "one": "{n} thất bại",
     "other": "{n} thất bại"
   },
   "agent.tools.notRun": {
+    "one": "{n} chưa chạy",
     "other": "{n} chưa chạy"
   },
   "agent.tool.verb.planned": "Đã lên kế hoạch",
@@ -3872,6 +4512,7 @@
   "agent.tool.verb.couldNotCompact": "Không thể tóm tắt",
   "agent.tool.label.earlierMessages": "các tin nhắn trước",
   "agent.tool.label.earlierMessagesCount": {
+    "one": "{n} tin nhắn trước",
     "other": "{n} tin nhắn trước"
   },
   "agent.tool.verb.cleared": "Đã xóa",
@@ -3881,6 +4522,7 @@
   "agent.diff.newFile": "tệp mới",
   "agent.diff.noChanges": "Không có thay đổi trong văn bản.",
   "agent.diff.unchanged": {
+    "one": "{n} dòng không đổi",
     "other": "{n} dòng không đổi"
   },
   "agent.diff.cut": "Tệp dài; chỉ phần đầu được so sánh.",
@@ -3957,6 +4599,7 @@
   "agent.sidebar.newChatWith": "Đoạn chat mới với {name}",
   "agent.sidebar.showFewer": "Ẩn bớt",
   "agent.sidebar.morePeople": {
+    "one": "+{n} khác",
     "other": "+{n} khác"
   },
   "agent.sidebar.emptyFiltered": "Chưa có đoạn chat nào với trợ lý này.",
@@ -4189,6 +4832,7 @@
   "notes.editor.kanban.archiveColumn": "Lưu trữ cột",
   "notes.editor.kanban.archiveOption": "Lưu trữ",
   "notes.editor.kanban.archivedColumnToast": {
+    "one": "Đã lưu trữ \"{name}\" cùng {n} thẻ",
     "other": "Đã lưu trữ \"{name}\" cùng {n} thẻ"
   },
   "notes.editor.kanban.cardArchivedToast": "Đã lưu trữ thẻ",
@@ -4232,6 +4876,7 @@
   "notes.editor.kanban.lateStatus": "Trễ hạn",
   "notes.editor.kanban.limit": "Giới hạn",
   "notes.editor.kanban.limitCards": {
+    "one": "{n} thẻ",
     "other": "{n} thẻ"
   },
   "notes.editor.kanban.limitTitle": "Giới hạn {n}",
@@ -4262,6 +4907,7 @@
   "notes.editor.kanban.tabNew": "Bảng mới",
   "notes.editor.kanban.thisPageFolderTag": "thư mục của trang này",
   "notes.editor.kanban.todosProgressAria": {
+    "one": "Đã xong {done} trên {total} việc cần làm",
     "other": "Đã xong {done} trên {total} việc cần làm"
   },
   "notes.editor.kanban.topLevelTag": "cấp cao nhất",
@@ -4323,6 +4969,9 @@
   "notes.editor.portal.defaultTitle": "Tệp web",
   "notes.editor.portal.emptyReadOnly": "Cổng trống.",
   "notes.editor.portal.hideCardAria": "Ẩn khung thẻ",
+  "notes.editor.portal.copyDraft": "Sao chép bản nháp",
+  "notes.editor.portal.saveDraft": "Lưu thành ghi chú web mới",
+  "notes.editor.portal.discardDraft": "Bỏ bản nháp",
   "notes.editor.portal.missing": "Tệp web này đã được lưu trữ hoặc xóa.",
   "notes.editor.portal.newTitleFromPage": "{page} · web",
   "notes.editor.portal.newWebFileOption": "＋ Tệp web mới",
@@ -4334,6 +4983,10 @@
   "notes.editor.portal.untitled": "Tệp web chưa có tiêu đề",
   "notes.editor.resize.heightTitle": "Kéo để đổi chiều cao · nhấp đúp để vừa khít khung thẻ",
   "notes.editor.resize.widthTitle": "Kéo để đổi kích thước · nhấp đúp để mở rộng toàn chiều rộng",
+  "notes.editor.image.originalSize": "Kích thước gốc",
+  "notes.editor.image.resizeTitle": "Kéo để đổi kích thước · nhấp đúp để về kích thước gốc",
+  "notes.editor.image.toolbarAria": "Kích thước và căn chỉnh ảnh",
+  "notes.editor.image.widthPercent": "Đặt chiều rộng thành {percent}%",
   "notes.editor.slash.blocksHeader": "Khối",
   "notes.editor.slash.bulletHint": "Danh sách đơn giản",
   "notes.editor.slash.callout": "Hộp chú thích",
@@ -4403,6 +5056,7 @@
   "settings.ai.consent.sentence": "Etude gửi {what} từ thiết bị này tới {providers}.",
   "settings.ai.consent.fineHosted": "Với Etude AI, các yêu cầu đi qua máy chủ của Etude tới OpenRouter để chúng tôi tính hạn mức tín dụng; chúng tôi không lưu giữ thẻ hay câu trả lời của bạn. Không có dữ liệu nào được gửi đi cho đến khi bạn đồng ý, và bạn có thể rút lại bất cứ lúc nào trong Cài đặt → Chấm điểm bằng AI.",
   "settings.ai.consent.fineDirect": {
+    "one": "Dữ liệu được gửi thẳng tới nhà cung cấp theo chính sách quyền riêng tư của họ; máy chủ của Etude không bao giờ nhìn thấy dữ liệu này. Không có gì được gửi đi cho đến khi bạn đồng ý, và bạn có thể rút lại bất cứ lúc nào trong Cài đặt → Chấm điểm bằng AI.",
     "other": "Dữ liệu được gửi thẳng tới nhà cung cấp theo chính sách quyền riêng tư của họ; máy chủ của Etude không bao giờ nhìn thấy dữ liệu này. Không có gì được gửi đi cho đến khi bạn đồng ý, và bạn có thể rút lại bất cứ lúc nào trong Cài đặt → Chấm điểm bằng AI."
   },
   "settings.ai.consent.dialogTitle": "Gửi tới {providers}?",
@@ -4433,36 +5087,47 @@
   "settings.cleanup.faceMeta": "· {cards}",
   "settings.cleanup.faceMetaWithReviews": "· {cards}, {reviews}",
   "settings.cleanup.countCards": {
+    "one": "{n} thẻ",
     "other": "{n} thẻ"
   },
   "settings.cleanup.countReviews": {
+    "one": "{n} lượt ôn tập",
     "other": "{n} lượt ôn tập"
   },
   "settings.cleanup.deletedCards": {
+    "one": "Đã xóa {n} thẻ",
     "other": "Đã xóa {n} thẻ"
   },
   "settings.cleanup.deletedFiles": {
+    "one": "Đã xóa {n} tệp ({size})",
     "other": "Đã xóa {n} tệp ({size})"
   },
   "settings.cleanup.mediaSummary": {
+    "one": "{n} tệp · {size}",
     "other": "{n} tệp · {size}"
   },
   "settings.cleanup.moreFiles": {
+    "one": "và {n} tệp nữa",
     "other": "và {n} tệp nữa"
   },
   "settings.cleanup.confirmCardsTitle": {
+    "one": "Xóa {n} thẻ thừa?",
     "other": "Xóa {n} thẻ thừa?"
   },
   "settings.cleanup.confirmCardsTitleLabel": {
+    "one": "Xóa {n} thẻ thừa ({label})?",
     "other": "Xóa {n} thẻ thừa ({label})?"
   },
   "settings.cleanup.confirmMediaTitle": {
+    "one": "Xóa {n} tệp không dùng đến?",
     "other": "Xóa {n} tệp không dùng đến?"
   },
   "settings.cleanup.confirmNoHistory": {
+    "one": "Chưa có lịch sử ôn tập. Thao tác này không thể hoàn tác.",
     "other": "Chưa có lịch sử ôn tập. Thao tác này không thể hoàn tác."
   },
   "settings.cleanup.confirmWithHistory": {
+    "one": "Lịch sử ôn tập ({reviews}) cũng sẽ bị xóa theo. Thao tác này không thể hoàn tác.",
     "other": "Lịch sử ôn tập ({reviews}) cũng sẽ bị xóa theo. Thao tác này không thể hoàn tác."
   },
   "settings.cleanup.confirmMediaDescription": "Các tệp này sẽ bị xóa khỏi thư mục phương tiện, và khỏi các thiết bị khác của bạn nếu đang bật Đồng bộ. Bản sao lưu cơ sở dữ liệu không bao gồm tệp phương tiện. Thao tác này không thể hoàn tác.",
@@ -4703,6 +5368,34 @@
   "settings.common.couldNotDelete": "Không thể xóa",
   "settings.appearance.renameFailed": "Không thể đổi tên",
   "settings.appearance.notValidJson": "JSON không hợp lệ",
+  "settings.appearance.workspace.title": "Không gian làm việc và thanh bên",
+  "settings.appearance.workspace.custom": "Tùy chỉnh",
+  "settings.appearance.workspace.intro": "Chọn mẫu và các mục hiển thị. Kéo các mục trên thanh bên để sắp xếp và nhóm chúng.",
+  "settings.appearance.workspace.reset": "Đặt lại thanh bên",
+  "settings.appearance.workspace.resetAll": "Đặt lại và hiện tất cả",
+  "settings.appearance.workspace.preset": "Mẫu không gian làm việc",
+  "settings.appearance.workspace.items": "Các mục trên thanh bên",
+  "settings.appearance.workspace.locked": "Giữ lại ít nhất một mục hiển thị",
+  "settings.appearance.workspace.home": "Màn hình khởi đầu mặc định",
+  "settings.appearance.workspace.homeHint": "Màn hình mở ra khi truy cập địa chỉ chính của Etude.",
+  "settings.appearance.workspace.tip": "Nhấp chuột phải vào thanh bên để hiện hoặc ẩn các mục.",
+  "settings.appearance.workspace.last": "Cuối cùng",
+  "settings.appearance.workspace.divider": "Thêm đường phân cách",
+  "settings.appearance.workspace.showAll": "Hiện tất cả",
+  "settings.appearance.workspace.count": "Tùy chỉnh · hiển thị {visible} trong số {total} mục.",
+  "settings.appearance.workspace.hidden": "{label} (đã ẩn)",
+  "settings.appearance.workspace.study.name": "Học tập",
+  "settings.appearance.workspace.study.description": "Thẻ, ghi chú, tác nhân AI, lịch và thống kê ở cùng một nơi.",
+  "settings.appearance.workspace.agents.name": "Etudex",
+  "settings.appearance.workspace.agents.description": "Trò chuyện với tác nhân AI bên cạnh ghi chú.",
+  "settings.appearance.workspace.calendar.name": "Lịch",
+  "settings.appearance.workspace.calendar.description": "Hạn chót, lịch trình, nhiệm vụ và ghi chú nhanh tùy chọn, không có công cụ học tập.",
+  "settings.appearance.workspace.flashcards.name": "Thẻ",
+  "settings.appearance.workspace.flashcards.description": "Ôn tập ngắt quãng, duyệt thẻ, thống kê và bộ thẻ từ Market.",
+  "settings.appearance.workspace.notes.name": "Ghi chú",
+  "settings.appearance.workspace.notes.description": "Trang Markdown, khung vẽ, PDF và bảng lưu trên thiết bị.",
+  "settings.appearance.winter.composerSnowTitle": "Tuyết mùa đông trên ô soạn tin nhắn",
+  "settings.appearance.winter.composerSnowDescription": "Sương giá ở các góc, tuyết đọng trên mép trên và tuyết rơi trên ô soạn tin nhắn của Etudex.",
   "settings.appearance.title": "Giao diện",
   "settings.appearance.description": "Chủ đề được lưu cùng bộ sưu tập của bạn, nên mọi thiết bị và CLI đều dùng chung một chủ đề. Các thẻ cũng hiển thị theo chủ đề này.",
   "settings.common.tryAgain": "Thử lại",
@@ -4930,7 +5623,7 @@
   "notes.menu.closeOtherTabs": "Đóng các tab khác",
   "notes.import.loading": "Đang nhập…",
   "notes.toast.maxPanesSplit": "Tối đa bốn ngăn cạnh nhau",
-  "notes.sidebar.empty": "Chưa có trang nào. Nhấp chuột phải vào Sổ tay để tạo.",
+  "notes.sidebar.empty": "Chưa có trang nào. Nhấp chuột phải vào Ghi chú để tạo trang mới.",
   "notes.tree.empty": "Chưa có trang nào.",
   "notes.pane.resizeAria": "Đổi kích thước ngăn",
   "settings.appearance.accent.useColor": "Dùng màu này",
@@ -5062,7 +5755,7 @@
   "notes.toast.fileConflictBoth": "Tệp này đã thay đổi trên ổ đĩa trong khi bạn đang gõ. Cả hai phiên bản đều được giữ lại ở những chỗ khác nhau.",
   "notes.toast.fileConflictMerged": "Tệp này đã thay đổi trên ổ đĩa trong khi bạn đang gõ. Hai phần thay đổi đã được gộp lại.",
   "notes.empty.importVault": "Nhập kho ghi chú",
-  "notes.menu.tutorial": "Hướng dẫn Sổ tay",
+  "notes.menu.tutorial": "Trang mẫu",
   "notes.toast.maxPagesSplit": "Tối đa bốn trang cạnh nhau",
   "notes.toast.alreadyOpenAlone": "Trang này đã được mở riêng ở đó rồi",
   "notes.tutorial.added": "Đã thêm hướng dẫn Sổ tay",
@@ -5126,7 +5819,7 @@
   "settings.shortcuts.study.suspendNote": "Tạm ngưng tất cả thẻ của mục hiện tại",
   "settings.shortcuts.study.suspendCard": "Chỉ tạm ngưng thẻ hiện tại",
   "settings.shortcuts.study.undoRating": "Hoàn tác lần đánh giá gần nhất, kể cả sau khi đã sang thẻ tiếp theo (ngoài ô nhập đáp án)",
-  "settings.shortcuts.study.backToDecks": "Quay lại danh sách bộ thẻ",
+  "settings.shortcuts.study.backToDecks": "Quay lại Bộ thẻ",
   "settings.shortcuts.group.insideCards": "Bên trong thẻ",
   "settings.shortcuts.group.insideCardsDesc": "Các loại thẻ tích hợp sẵn. Loại thẻ tùy chỉnh có thể thêm phím tắt riêng.",
   "settings.shortcuts.cards.mcqPick": "Trắc nghiệm: chọn một đáp án; thẻ một đáp án sẽ gửi ngay",
@@ -5299,12 +5992,15 @@
   "notes.local.syncOnTitle": "Đồng bộ \"{name}\" sang thiết bị khác",
   "notes.local.syncOffTitle": "Ngừng đồng bộ \"{name}\"",
   "notes.local.filesAndSize": {
+    "one": "{n} tệp · {size}",
     "other": "{n} tệp · {size}"
   },
   "notes.local.syncEstimate": {
+    "one": "{n} tệp, {size}.",
     "other": "{n} tệp, {size}."
   },
   "notes.local.syncTooBig": {
+    "one": "{n} tệp vượt quá 100 MB nên sẽ chỉ lưu trên máy tính này.",
     "other": "{n} tệp vượt quá 100 MB nên sẽ chỉ lưu trên máy tính này."
   },
   "notes.local.size.kb": "{n} KB",
@@ -5313,9 +6009,11 @@
   "notes.local.size.tb": "{n} TB",
   "notes.graph.stats": "{pages} · {links}",
   "notes.graph.pageCount": {
+    "one": "{n} trang",
     "other": "{n} trang"
   },
   "notes.graph.linkCount": {
+    "one": "{n} liên kết",
     "other": "{n} liên kết"
   },
   "notes.graph.loadError": "Không thể tải",
@@ -5352,23 +6050,29 @@
   "notes.share.presence.lastActive": "Hoạt động lần cuối {when}",
   "notes.share.presence.never": "Chưa bao giờ",
   "notes.share.presence.peopleHereAria": {
+    "one": "{n} người đang ở đây: {list}",
     "other": "{n} người đang ở đây: {list}"
   },
   "notes.share.editedByLead": "Chỉnh sửa bởi",
   "notes.share.inviteText": "{owner} đã chia sẻ {name} với bạn",
   "notes.share.activity.editsThisWeek": {
+    "one": "{n} lượt sửa tuần này",
     "other": "{n} lượt sửa tuần này"
   },
   "notes.share.activity.editsWithLast": {
+    "one": "{n} lượt sửa tuần này · sửa lần cuối {when}",
     "other": "{n} lượt sửa tuần này · sửa lần cuối {when}"
   },
   "notes.share.activity.editsIn14Days": {
+    "one": "{n} lượt sửa trong 14 ngày",
     "other": "{n} lượt sửa trong 14 ngày"
   },
   "notes.share.activity.memberAria": {
+    "one": "{name}: {n} lượt sửa trong 14 ngày",
     "other": "{name}: {n} lượt sửa trong 14 ngày"
   },
   "notes.share.activity.dayTooltip": {
+    "one": "{day}: {n} lượt sửa",
     "other": "{day}: {n} lượt sửa"
   },
   "notes.share.activity.heading": "Hoạt động",
@@ -5385,12 +6089,15 @@
   "notes.share.confirmLeaveDesc": "Rời khỏi mục chia sẻ này? Bản sao của bạn vẫn ở đây dưới dạng ghi chú riêng tư và sẽ ngừng cập nhật.",
   "notes.time.now": "vừa xong",
   "notes.time.minutesAgo": {
+    "one": "{n} phút trước",
     "other": "{n} phút trước"
   },
   "notes.time.hoursAgo": {
+    "one": "{n} giờ trước",
     "other": "{n} giờ trước"
   },
   "notes.time.daysAgo": {
+    "one": "{n} ngày trước",
     "other": "{n} ngày trước"
   },
   "notes.start.block.card": "Thẻ",
@@ -5403,6 +6110,7 @@
   "notes.start.block.video": "Video",
   "notes.start.block.pdf": "PDF",
   "notes.folder.itemsInside": {
+    "one": "{n} mục bên trong",
     "other": "{n} mục bên trong"
   },
   "notes.start.unpinAria": "Bỏ ghim {title}",
@@ -5495,10 +6203,12 @@
   "settings.ai.field.temperatureHint": "Từ 0 đến 2. Thấp hơn sẽ ổn định hơn.",
   "settings.ai.etude.signInPrompt": "Đăng nhập tài khoản Etude trong <sync>Cài đặt → Đồng bộ</sync> hoặc <account>Tài khoản</account> để dùng Etude AI và nhận tín dụng chào mừng miễn phí.",
   "settings.ai.etude.creditsLeft": {
+    "one": "· còn <b>{n}</b> tín dụng",
     "other": "· còn <b>{n}</b> tín dụng"
   },
   "settings.ai.etude.creditsBreakdown": " ({monthly} hằng tháng + {prepaid} trả trước)",
   "settings.ai.etude.buyPack": {
+    "one": "Mua {credits} tín dụng · {price}",
     "other": "Mua {credits} tín dụng · {price}"
   },
   "settings.ai.test.verdict.correct": "đúng",
@@ -5513,15 +6223,18 @@
   "settings.ai.test.totalCredits": "Lần thử này đã dùng tổng cộng <v>{credits}</v>.",
   "settings.ai.test.totalCost": "Lần thử này tốn tổng cộng <v>{cost}</v>, theo báo cáo từ các nhà cung cấp.",
   "settings.ai.test.credits": {
+    "one": "{n} tín dụng",
     "other": "{n} tín dụng"
   },
   "settings.ai.test.seconds": "{n} giây",
   "settings.appearance.copyName": "{name} bản sao",
   "settings.appearance.deleted": "Đã xóa \"{name}\"",
   "settings.appearance.importRemovedRefs": {
+    "one": "Đã nhập \"{name}\" không kèm {n} tham chiếu từ xa",
     "other": "Đã nhập \"{name}\" không kèm {n} tham chiếu từ xa"
   },
   "settings.appearance.importedThemes": {
+    "one": "Đã nhập {n} giao diện",
     "other": "Đã nhập {n} giao diện"
   },
   "settings.appearance.loadError": "Không thể tải giao diện: {error}",
@@ -5536,6 +6249,7 @@
   "settings.appearance.personality.descriptionDefault": "Để trống để Minimi giữ tính cách thường ngày. Viết cách bạn muốn cậu ấy thể hiện, và cậu ấy sẽ làm theo.",
   "settings.appearance.renameDialog.description": "Mã định danh vẫn là <code>{id}</code>, nên CLI và các bản xuất vẫn hoạt động bình thường.",
   "settings.appearance.editor.savedRemovedRefs": {
+    "one": "Đã lưu không kèm {n} tham chiếu từ xa",
     "other": "Đã lưu không kèm {n} tham chiếu từ xa"
   },
   "settings.appearance.editor.createdAndSwitched": "Đã tạo \"{name}\" và chuyển sang dùng ngay",
@@ -5547,6 +6261,7 @@
   "settings.appearance.editor.cssNote": "Áp dụng cho ứng dụng, không áp dụng bên trong thẻ (thẻ nhận các biến màu). <c1>@import</c1> và <c2>url()</c2> trỏ tới trang khác sẽ bị loại bỏ; URL <c3>data:</c3> vẫn dùng được.",
   "settings.appearance.editor.fixOne": "Sửa {label}",
   "settings.appearance.editor.fixMany": {
+    "one": "Sửa {n} giá trị",
     "other": "Sửa {n} giá trị"
   },
   "settings.appearance.editor.notSavedYet": "Chưa lưu",
@@ -5567,9 +6282,11 @@
   "settings.appearance.holiday.whenOff": "Tắt quanh năm.",
   "settings.appearance.holiday.description": "Minimi đội mũ ông già Noel và quàng khăn, cùng các chi tiết phụ bên dưới. {when}",
   "settings.profile.syncedMinAgo": {
+    "one": "Đã đồng bộ {n} phút trước",
     "other": "Đã đồng bộ {n} phút trước"
   },
   "settings.profile.syncedHourAgo": {
+    "one": "Đã đồng bộ {n} giờ trước",
     "other": "Đã đồng bộ {n} giờ trước"
   },
   "settings.profile.syncedDate": "Đã đồng bộ {date}",
@@ -5590,9 +6307,11 @@
   "settings.data.import.itemsSummary": "Mục: <n>{created}</n> mới, <n>{updated}</n> đã cập nhật, <n>{unchanged}</n> không đổi",
   "settings.data.import.typesSummary": " · Loại: {created} mới, {updated} đã cập nhật",
   "settings.data.import.decksSummary": {
+    "one": " · {n} bộ thẻ",
     "other": " · {n} bộ thẻ"
   },
   "settings.data.import.presetsSummary": {
+    "one": " · {n} cài đặt sẵn",
     "other": " · {n} cài đặt sẵn"
   },
   "settings.data.export.descriptionServerless": "Một gói chứa mọi mục, cùng các bộ thẻ, cài đặt sẵn, loại thẻ tùy chỉnh và ghi chú nhãn mà chúng dùng. Lịch sử ôn tập và thông tin lập lịch không nằm trong gói; bản sao lưu sẽ giữ lại chúng.",
@@ -5609,9 +6328,11 @@
   "notes.web.blankHint": "Nhập địa chỉ hoặc từ khóa để tìm bằng {engine}.",
   "notes.tabs.unnamedGroup": "Nhóm chưa đặt tên",
   "notes.tabs.groupAria": {
+    "one": "{name}, {n} tab",
     "other": "{name}, {n} tab"
   },
   "notes.tabs.groupAriaFolded": {
+    "one": "{name}, {n} tab, đã thu gọn",
     "other": "{name}, {n} tab, đã thu gọn"
   },
   "notes.tabs.groupTooltipUnfold": "{name} · nhấp để mở rộng, kéo để di chuyển, nhấp phải để sửa",
@@ -5629,12 +6350,15 @@
   "settings.appearance.preview.sampleWhyMercury": "Cách trung bình khoảng 58 triệu km.",
   "settings.appearance.preview.sampleExplanation": "Sao Kim gần *Trái Đất* hơn, không phải gần Mặt Trời hơn.",
   "settings.appearance.preview.badgeNew": {
+    "one": "{n} mới",
     "other": "{n} mới"
   },
   "settings.appearance.preview.badgeLearning": {
+    "one": "{n} đang học",
     "other": "{n} đang học"
   },
   "settings.appearance.preview.badgeDue": {
+    "one": "{n} đến hạn",
     "other": "{n} đến hạn"
   },
   "notes.tabs.groupColor.gray": "Nhóm xám",
@@ -5646,9 +6370,11 @@
   "notes.tabs.groupColor.purple": "Nhóm tím",
   "notes.tabs.groupColor.orange": "Nhóm cam",
   "notes.folder.descLocal": {
+    "one": "{n} mục bên trong. Thư mục trên máy tính này: thay đổi ở đây sẽ cập nhật trực tiếp trên ổ đĩa.",
     "other": "{n} mục bên trong. Thư mục trên máy tính này: thay đổi ở đây sẽ cập nhật trực tiếp trên ổ đĩa."
   },
   "notes.folder.descCollection": {
+    "one": "{n} mục bên trong. Thư mục chỉ chứa các trang và không có nội dung trang riêng.",
     "other": "{n} mục bên trong. Thư mục chỉ chứa các trang và không có nội dung trang riêng."
   },
   "notes.folder.descLocalEmpty": "Chưa có gì bên trong. Thư mục trên máy tính này: thay đổi ở đây sẽ cập nhật trực tiếp trên ổ đĩa.",
@@ -5668,9 +6394,11 @@
   "notes.view.findInPage": "Tìm trong trang",
   "notes.view.findAndReplace": "Tìm và thay thế",
   "notes.view.pagesInside": {
+    "one": "{n} trang bên trong",
     "other": "{n} trang bên trong"
   },
   "notes.view.backlinksCount": {
+    "one": "{n} trang liên kết đến đây",
     "other": "{n} trang liên kết đến đây"
   },
   "notes.view.exportPng": "Xuất dạng PNG",
@@ -5679,6 +6407,7 @@
   "notes.view.cursorPos": "Dòng {line}, Cột {col}",
   "notes.view.cursorPosSelected": "Dòng {line}, Cột {col} · đã chọn {sel}",
   "notes.view.lineCount": {
+    "one": "{n} dòng",
     "other": "{n} dòng"
   },
   "notes.view.wrapOn": "Ngắt dòng",
@@ -5696,58 +6425,75 @@
   "notes.toast.goAhead": "Tiếp tục",
   "notes.toast.archivedOne": "Đã lưu trữ \"{title}\"",
   "notes.toast.archivedWithChildren": {
+    "one": "Đã lưu trữ \"{title}\" và {n} trang bên trong",
     "other": "Đã lưu trữ \"{title}\" và {n} trang bên trong"
   },
   "notes.toast.movedOneToDiskOneFile": "Đã chuyển vào thư mục dưới dạng một tệp. Các ghi chú đã nằm trong Lưu trữ.",
   "notes.toast.movedOneToDiskFiles": "Đã chuyển vào thư mục dưới dạng các tệp. Các ghi chú đã nằm trong Lưu trữ.",
   "notes.toast.movedManyToDiskOneFile": {
+    "one": "Đã chuyển {n} mục vào thư mục dưới dạng một tệp. Các ghi chú đã nằm trong Lưu trữ.",
     "other": "Đã chuyển {n} mục vào thư mục dưới dạng một tệp. Các ghi chú đã nằm trong Lưu trữ."
   },
   "notes.toast.movedManyToDiskFiles": {
+    "one": "Đã chuyển {n} mục vào thư mục dưới dạng các tệp. Các ghi chú đã nằm trong Lưu trữ.",
     "other": "Đã chuyển {n} mục vào thư mục dưới dạng các tệp. Các ghi chú đã nằm trong Lưu trữ."
   },
   "notes.toast.movedToNotebook": {
+    "one": "Đã chuyển {n} mục vào Sổ tay. Các tệp vẫn nằm trong thùng rác của thư mục.",
     "other": "Đã chuyển {n} mục vào Sổ tay. Các tệp vẫn nằm trong thùng rác của thư mục."
   },
   "notes.toast.trashedOne": "Đã chuyển \"{name}\" vào thùng rác",
   "notes.toast.trashedMany": {
+    "one": "Đã chuyển {n} mục vào thùng rác",
     "other": "Đã chuyển {n} mục vào thùng rác"
   },
   "notes.toast.deletedOne": "Đã xóa \"{title}\"",
   "notes.toast.deletedOneWithChildren": {
+    "one": "Đã xóa \"{title}\" và {n} trang bên trong",
     "other": "Đã xóa \"{title}\" và {n} trang bên trong"
   },
   "notes.toast.deletedMany": {
+    "one": "Đã xóa {n} trang",
     "other": "Đã xóa {n} trang"
   },
   "notes.toast.deletedManyWithChildren": {
+    "one": "Đã xóa {n} trang và {inside} trang bên trong",
     "other": "Đã xóa {n} trang và {inside} trang bên trong"
   },
   "notes.toast.archivedMany": {
+    "one": "Đã lưu trữ {n} trang",
     "other": "Đã lưu trữ {n} trang"
   },
   "notes.toast.archivedManyWithChildren": {
+    "one": "Đã lưu trữ {n} trang và {inside} trang bên trong",
     "other": "Đã lưu trữ {n} trang và {inside} trang bên trong"
   },
   "notes.toast.movedToTopLevel": {
+    "one": "Đã chuyển {n} trang ra cấp cao nhất",
     "other": "Đã chuyển {n} trang ra cấp cao nhất"
   },
   "notes.menu.openManyInTabs": {
+    "one": "Mở {n} mục trong các tab",
     "other": "Mở {n} mục trong các tab"
   },
   "notes.menu.moveManyToTrash": {
+    "one": "Chuyển {n} mục vào thùng rác",
     "other": "Chuyển {n} mục vào thùng rác"
   },
   "notes.menu.unpinMany": {
+    "one": "Bỏ ghim {n} mục",
     "other": "Bỏ ghim {n} mục"
   },
   "notes.menu.pinManyToStart": {
+    "one": "Ghim {n} mục vào trang bắt đầu",
     "other": "Ghim {n} mục vào trang bắt đầu"
   },
   "notes.menu.archiveMany": {
+    "one": "Lưu trữ {n} trang",
     "other": "Lưu trữ {n} trang"
   },
   "notes.menu.deleteMany": {
+    "one": "Xóa {n} trang…",
     "other": "Xóa {n} trang…"
   },
   "notes.menu.putInside": "Đặt vào trong \"{title}\"",
@@ -5755,22 +6501,28 @@
   "notes.toast.closedFolder": "Đã đóng \"{name}\"",
   "notes.toast.closedFolderDesc": "Thư mục và các tệp bên trong vẫn còn trên máy tính này.",
   "notes.import.canvasesSuccess": {
+    "one": "Đã nhập {n} bảng vẽ",
     "other": "Đã nhập {n} bảng vẽ"
   },
   "notes.import.countPages": {
+    "one": "{n} trang",
     "other": "{n} trang"
   },
   "notes.import.countPdfs": {
+    "one": "{n} PDF",
     "other": "{n} PDF"
   },
   "notes.import.countFiles": {
+    "one": "{n} tệp",
     "other": "{n} tệp"
   },
   "notes.import.countLinks": {
+    "one": "{n} liên kết",
     "other": "{n} liên kết"
   },
   "notes.import.success": "Đã nhập {summary}",
   "notes.import.successWithUnresolved": {
+    "one": "Đã nhập {summary} ({n} liên kết đến các trang chưa tồn tại)",
     "other": "Đã nhập {summary} ({n} liên kết đến các trang chưa tồn tại)"
   },
   "notes.share.theSharedFolder": "thư mục được chia sẻ",
@@ -5785,12 +6537,15 @@
   "notes.toast.filesStillOnComputer": "Các tệp của thư mục vẫn còn trên máy tính này.",
   "notes.deleteDialog.titleOne": "Xóa \"{title}\"?",
   "notes.deleteDialog.titleMany": {
+    "one": "Xóa {n} trang?",
     "other": "Xóa {n} trang?"
   },
   "notes.deleteDialog.insideOne": {
+    "one": "{n} trang bên trong cũng sẽ bị xóa.",
     "other": "{n} trang bên trong cũng sẽ bị xóa."
   },
   "notes.deleteDialog.insideMany": {
+    "one": "{n} trang bên trong các trang đó cũng sẽ bị xóa.",
     "other": "{n} trang bên trong các trang đó cũng sẽ bị xóa."
   },
   "notes.deleteDialog.sharedAlsoLoses": "Mọi người được chia sẻ cũng sẽ mất trang này.",
@@ -5798,6 +6553,7 @@
   "notes.deleteDialog.cannotUndoMany": "Không thể hoàn tác thao tác này. Để cất đi và giữ lại, hãy dùng Lưu trữ.",
   "notes.trashDialog.titleOne": "Chuyển \"{name}\" vào thùng rác?",
   "notes.trashDialog.titleMany": {
+    "one": "Chuyển {n} mục vào thùng rác?",
     "other": "Chuyển {n} mục vào thùng rác?"
   },
   "notes.trashDialog.folderIncluded": "Thư mục sẽ được chuyển cùng toàn bộ nội dung bên trong.",
@@ -5972,7 +6728,7 @@
   "settings.search.ea2100dc89": "Nhật ký",
   "settings.section.account": "Tài khoản & Đồng bộ",
   "settings.section.study": "Học tập",
-  "settings.section.ai": "Chấm điểm AI",
+  "settings.section.ai": "Công cụ AI",
   "settings.section.appearance": "Giao diện",
   "settings.section.plugins": "Plugin",
   "settings.section.data": "Dữ liệu",
@@ -6103,9 +6859,11 @@
   "time.interval.hours": "{n} giờ",
   "time.interval.days": "{n} ngày",
   "time.interval.months": {
+    "one": "{n} tháng",
     "other": "{n} tháng"
   },
   "time.interval.years": {
+    "one": "{n} năm",
     "other": "{n} năm"
   },
   "time.relative.past": "{interval} trước",
@@ -6137,15 +6895,19 @@
   "notes.drag.movedOneTop": "Đã chuyển \"{name}\" ra cấp cao nhất",
   "notes.drag.movedOneInside": "Đã chuyển \"{name}\" vào trong \"{parent}\"",
   "notes.drag.movedMany": {
+    "one": "Đã chuyển {n} trang",
     "other": "Đã chuyển {n} trang"
   },
   "notes.drag.movedManyTop": {
+    "one": "Đã chuyển {n} trang ra cấp cao nhất",
     "other": "Đã chuyển {n} trang ra cấp cao nhất"
   },
   "notes.drag.movedManyInside": {
+    "one": "Đã chuyển {n} trang vào trong \"{parent}\"",
     "other": "Đã chuyển {n} trang vào trong \"{parent}\""
   },
   "notes.drag.manyIndicator": {
+    "one": "{name} và {n} trang nữa",
     "other": "{name} và {n} trang nữa"
   },
   "settings.avatar.kind.initial": "Chữ cái đầu của bạn",
@@ -6234,43 +6996,44 @@
   "market.paid.regionClose": "Đóng",
   "market.paid.regionCancel": "Hủy",
   "market.paid.regionContinue": "Tiếp tục thanh toán",
-  "settings.ai.preset.anthropicHint": "Anthropic's Claude API judges and writes feedback directly. Needs an Anthropic key.",
-  "settings.ai.preset.geminiHint": "Google's Gemini API judges and writes feedback directly. Needs a Gemini key.",
-  "settings.ai.direct.modelTitle": "Model",
-  "settings.ai.direct.modelHint": "Pick a preset below or enter any model ID {provider} accepts.",
-  "settings.ai.local.title": "Local server",
-  "settings.ai.local.description": "Connect Ollama, LM Studio, llama.cpp, vLLM, or any local OpenAI-compatible server.",
-  "settings.ai.local.detect": "Detect",
-  "settings.ai.local.detecting": "Checking…",
-  "settings.ai.local.detectedModels": "Loaded models",
-  "settings.ai.local.noneFound": "No running local server found on default ports (11434, 1234, 8080). Start one or enter its URL below.",
-  "settings.ai.field.protocol": "API protocol",
-  "settings.ai.field.protocolOpenAi": "OpenAI-compatible",
+  "settings.ai.preset.anthropicHint": "API Claude của Anthropic chấm bài và viết phản hồi trực tiếp. Cần khóa Anthropic.",
+  "settings.ai.preset.geminiHint": "API Gemini của Google chấm bài và viết phản hồi trực tiếp. Cần khóa Gemini.",
+  "settings.ai.direct.modelTitle": "Mô hình",
+  "settings.ai.direct.modelHint": "Chọn một mẫu bên dưới hoặc nhập bất kỳ ID mô hình nào mà {provider} hỗ trợ.",
+  "settings.ai.local.title": "Máy chủ cục bộ",
+  "settings.ai.local.description": "Kết nối Ollama, LM Studio, llama.cpp, vLLM hoặc bất kỳ máy chủ cục bộ tương thích OpenAI nào.",
+  "settings.ai.local.detect": "Phát hiện",
+  "settings.ai.local.detecting": "Đang kiểm tra…",
+  "settings.ai.local.detectedModels": "Mô hình đã tải",
+  "settings.ai.local.noneFound": "Không tìm thấy máy chủ cục bộ đang chạy ở các cổng mặc định (11434, 1234, 8080). Hãy khởi chạy một máy chủ hoặc nhập URL bên dưới.",
+  "settings.ai.field.protocol": "Giao thức API",
+  "settings.ai.field.protocolOpenAi": "Tương thích OpenAI",
   "settings.ai.field.protocolAnthropic": "Anthropic Messages",
   "settings.agents.brain.api": "API",
-  "settings.agents.brain.local": "Local",
-  "settings.agents.brain.connectApiBelow": "Add an API key below (Anthropic, OpenAI, Gemini, OpenRouter…)",
-  "settings.agents.brain.connectLocalBelow": "Connect a local or custom server below",
-  "settings.agents.providers.apiTitle": "API keys",
-  "settings.agents.providers.apiDescDevice": "Bring your own key for any provider — direct API or router. Stored only on this device.",
-  "settings.agents.providers.apiDescLocal": "Bring your own key for any provider — direct API or router. Saved to <code>~/.etude/.env</code>, readable only by you.",
-  "settings.agents.providers.connected": "Connected",
-  "settings.agents.providers.addKey": "Add key",
-  "settings.agents.providers.manageKey": "Manage",
-  "settings.agents.providers.getKey": "Get key",
-  "settings.agents.providers.keySaved": "{provider} key saved",
-  "settings.agents.providers.keyRemoved": "{provider} key removed",
-  "settings.agents.providers.localTitle": "Local & custom server",
-  "settings.agents.providers.localDescription": "Use Ollama, LM Studio, llama.cpp, or any local OpenAI-compatible server for Ask — free and offline.",
-  "settings.agents.providers.localSaved": "Local server saved",
-  "settings.agents.providers.localCleared": "Local server removed",
+  "settings.agents.brain.local": "Cục bộ",
+  "settings.agents.brain.connectApiBelow": "Thêm khóa API bên dưới (Anthropic, OpenAI, Gemini, OpenRouter…)",
+  "settings.agents.brain.connectLocalBelow": "Kết nối máy chủ cục bộ hoặc tùy chỉnh bên dưới",
+  "settings.agents.providers.apiTitle": "Khóa API",
+  "settings.agents.providers.apiDescDevice": "Dùng khóa riêng của bạn cho bất kỳ nhà cung cấp nào — API trực tiếp hoặc router. Chỉ lưu trên thiết bị này.",
+  "settings.agents.providers.apiDescLocal": "Dùng khóa riêng của bạn cho bất kỳ nhà cung cấp nào — API trực tiếp hoặc router. Lưu vào <code>~/.etude/.env</code>, chỉ bạn mới đọc được.",
+  "settings.agents.providers.connected": "Đã kết nối",
+  "settings.agents.providers.addKey": "Thêm khóa",
+  "settings.agents.providers.manageKey": "Quản lý",
+  "settings.agents.providers.getKey": "Lấy khóa",
+  "settings.agents.providers.keySaved": "Đã lưu khóa {provider}",
+  "settings.agents.providers.keyRemoved": "Đã xóa khóa {provider}",
+  "settings.agents.providers.localTitle": "Máy chủ cục bộ & tùy chỉnh",
+  "settings.agents.providers.localDescription": "Dùng Ollama, LM Studio, llama.cpp hoặc máy chủ cục bộ tương thích OpenAI cho Ask — miễn phí và ngoại tuyến.",
+  "settings.agents.providers.localSaved": "Đã lưu máy chủ cục bộ",
+  "settings.agents.providers.localCleared": "Đã xóa máy chủ cục bộ",
   "settings.agents.providers.localModelsCount": {
-    "other": "{count} models loaded"
+    "one": "Đã tải {count} mô hình",
+    "other": "Đã tải {count} mô hình"
   },
-  "settings.agents.providers.advancedEndpoints": "Advanced endpoints",
+  "settings.agents.providers.advancedEndpoints": "Điểm cuối nâng cao",
   "settings.page.provider.anthropic": "Anthropic",
   "settings.page.provider.gemini": "Google Gemini",
-  "settings.validation.temperatureAnthropic": "Between 0 and 1",
+  "settings.validation.temperatureAnthropic": "Từ 0 đến 1",
   "decks.session.firstSessionReady": "Phiên đầu tiên đã sẵn sàng",
   "decks.starter.title": "Bắt đầu nhanh",
   "decks.starter.hide": "Ẩn",
@@ -6280,60 +7043,81 @@
   "decks.starter.importDesc": "Đưa bộ thẻ sẵn có vào và giữ nguyên lịch FSRS của bạn.",
   "decks.starter.notesTitle": "Tạo thẻ từ ghi chú",
   "decks.starter.notesDesc": "Biến mọi trang hoặc tệp PDF thành thẻ ghi nhớ bằng AI.",
-  "agent.welcome.holiday.aprilFools.sub": "Không có cú lừa nào đâu. Mình làm gì hôm nay?",
+  "agent.welcome.holiday.aprilFools.sub": "Không đùa đâu. Có chuyện gì?",
   "agent.welcome.holiday.aprilFools.title": "Chúc mừng Cá tháng Tư 🃏",
-  "agent.welcome.holiday.christmas.sub": "Cứ thong thả, hoặc hỏi mình bất cứ điều gì.",
+  "agent.welcome.holiday.christmas.sub": "Giáng sinh vui vẻ.",
   "agent.welcome.holiday.christmas.title": "Chúc mừng Giáng sinh 🎄",
-  "agent.welcome.holiday.christmasEve.sub": "Đang thư giãn hay tranh thủ hỏi nhanh một câu?",
+  "agent.welcome.holiday.christmasEve.sub": "Một câu hỏi nhanh tối nay?",
   "agent.welcome.holiday.christmasEve.title": "Chúc mừng đêm Giáng sinh ✨",
-  "agent.welcome.holiday.earthDay.sub": "Hôm nay bạn tò mò về điều gì?",
+  "agent.welcome.holiday.earthDay.sub": "Bạn đang tò mò điều gì?",
   "agent.welcome.holiday.earthDay.title": "Chúc mừng ngày Trái Đất 🌍",
-  "agent.welcome.holiday.easter.sub": "Chúc bạn một ngày thật đẹp. Bạn đang nghĩ gì?",
+  "agent.welcome.holiday.easter.sub": "Lễ Phục sinh vui vẻ.",
   "agent.welcome.holiday.easter.title": "Chúc mừng lễ Phục sinh 🐣",
-  "agent.welcome.holiday.friday13.sub": "Hôm nay thấy may mắn chứ? Bạn đang nghĩ gì?",
+  "agent.welcome.holiday.friday13.sub": "Hôm nay thấy may mắn chứ?",
   "agent.welcome.holiday.friday13.title": "Chúc mừng Thứ Sáu ngày 13 🐈‍⬛",
-  "agent.welcome.holiday.halloween.sub": "Tối nay có ý tưởng hóc búa nào cần gỡ không?",
+  "agent.welcome.holiday.halloween.sub": "Tối nay có gì hóc búa?",
   "agent.welcome.holiday.halloween.title": "Chúc mừng Halloween 🎃",
-  "agent.welcome.holiday.leapDay.sub": "Một ngày thưởng trên lịch. Mình tận dụng thế nào đây?",
+  "agent.welcome.holiday.leapDay.sub": "Ngày thưởng thêm. Làm gì tiếp?",
   "agent.welcome.holiday.leapDay.title": "Chúc mừng ngày nhuận ✨",
-  "agent.welcome.holiday.lunarNewYear.sub": "Chúc bạn một năm rực rỡ. Bạn đang nghĩ gì thế?",
+  "agent.welcome.holiday.lunarNewYear.sub": "Năm mới tươi sáng.",
   "agent.welcome.holiday.lunarNewYear.title": "Chúc mừng Tết Nguyên đán 🏮",
-  "agent.welcome.holiday.mayDay.sub": "Nghỉ ngơi một chút hay bắt tay vào điều mới?",
+  "agent.welcome.holiday.mayDay.sub": "Hôm nay nghỉ ngơi chứ?",
   "agent.welcome.holiday.mayDay.title": "Chúc mừng ngày Quốc tế Lao động 🌿",
-  "agent.welcome.holiday.newYear.sub": "Bạn muốn khám phá điều gì trong năm nay?",
+  "agent.welcome.holiday.newYear.sub": "Việc đầu tiên năm nay?",
   "agent.welcome.holiday.newYear.title": "Chúc mừng năm mới 🎉",
-  "agent.welcome.holiday.newYearsEve.sub": "Một suy nghĩ cuối trước khi khép lại năm cũ?",
+  "agent.welcome.holiday.newYearsEve.sub": "Một suy nghĩ cuối năm?",
   "agent.welcome.holiday.newYearsEve.title": "Chúc mừng đêm Giao thừa 🥂",
-  "agent.welcome.holiday.piDay.sub": "Sẵn sàng khám phá điều gì đó vô tận chưa?",
+  "agent.welcome.holiday.piDay.sub": "Chúc mừng Ngày số Pi.",
   "agent.welcome.holiday.piDay.title": "Chúc mừng ngày số Pi π",
-  "agent.welcome.holiday.programmersDay.sub": "Đang xây dựng, gỡ lỗi hay học điều mới?",
+  "agent.welcome.holiday.programmersDay.sub": "Đang xây hay sửa lỗi?",
   "agent.welcome.holiday.programmersDay.title": "Chúc mừng ngày Lập trình viên 💻",
-  "agent.welcome.holiday.valentines.sub": "Hôm nay bạn đang nghĩ gì?",
+  "agent.welcome.holiday.valentines.sub": "Bạn đang nghĩ gì?",
   "agent.welcome.holiday.valentines.title": "Chúc mừng ngày Valentine 💛",
-  "agent.welcome.holiday.womensDay.sub": "Hôm nay bạn đang nghĩ gì?",
+  "agent.welcome.holiday.womensDay.sub": "Bạn đang nghĩ gì?",
   "agent.welcome.holiday.womensDay.title": "Chúc mừng ngày Quốc tế Phụ nữ 💐",
   "agent.welcome.milestone.firstOfMonth.title": "Tháng mới, khởi đầu mới ✨",
   "agent.welcome.study.allDone.title": "Hoàn thành hết rồi ✨",
-  "agent.welcome.sub.allDone.1": "Đã ôn xong hết. Tiếp theo mình khám phá gì nào?",
-  "agent.welcome.sub.evening.1": "Khép lại ngày hay bắt đầu điều gì mới?",
-  "agent.welcome.sub.evening.2": "Hôm nay của bạn thế nào?",
-  "agent.welcome.sub.firstOfMonth.1": "Bạn muốn làm nên điều gì trong tháng này?",
-  "agent.welcome.sub.friday.1": "Bạn định làm gì trước khi sang cuối tuần?",
-  "agent.welcome.sub.friday.2": "Chốt sổ tuần này hay thử gì đó thú vị?",
-  "agent.welcome.sub.general.1": "Hôm nay bạn đang nghĩ gì?",
-  "agent.welcome.sub.general.2": "Mình giúp được gì cho bạn?",
-  "agent.welcome.sub.general.3": "Chúng ta đang làm gì nào?",
-  "agent.welcome.sub.general.4": "Bắt đầu từ đâu nhé?",
-  "agent.welcome.sub.general.5": "Sẵn sàng bất cứ lúc nào.",
-  "agent.welcome.sub.lateNight.1": "Điều gì khiến bạn thức khuya tối nay?",
-  "agent.welcome.sub.lateNight.2": "Giờ yên tĩnh rất hợp để suy nghĩ sâu.",
-  "agent.welcome.sub.lateNight.3": "Tò mò lúc nửa đêm hay chạy hạn chót?",
-  "agent.welcome.sub.monday.1": "Trọng tâm tuần này là gì?",
-  "agent.welcome.sub.monday.2": "Cùng bắt nhịp nhẹ nhàng vào tuần mới.",
-  "agent.welcome.sub.morning.1": "Bạn muốn bắt đầu ngày mới thế nào?",
-  "agent.welcome.sub.morning.2": "Cà phê trước, hay vào việc luôn?",
-  "agent.welcome.sub.weekend.1": "Thong thả hay làm một dự án vui?",
-  "agent.welcome.sub.weekend.2": "Cuối tuần có điều gì khiến bạn tò mò không?",
+  "agent.welcome.sub.allDone.1": "Xong hết rồi. Tiếp theo?",
+  "agent.welcome.sub.evening.1": "Thêm một việc hôm nay?",
+  "agent.welcome.sub.evening.2": "Hôm nay thế nào?",
+  "agent.welcome.sub.firstOfMonth.1": "Mục tiêu tháng này?",
+  "agent.welcome.sub.friday.1": "Tổng kết tuần chứ?",
+  "agent.welcome.sub.friday.2": "Tuần này còn gì nữa?",
+  "agent.welcome.sub.general.1": "Bạn đang nghĩ gì?",
+  "agent.notebook.welcome": "Hôm nay tôi có thể giúp gì cho bạn?",
+  "agent.notebook.schedule": "Lên lịch tác vụ",
+  "agent.notebook.summarize": "Tóm tắt trang này",
+  "agent.notebook.translate": "Dịch trang này",
+  "agent.notebook.analyze": "Phân tích để rút ra ý chính",
+  "agent.sidebar.decks.create": "Tạo thẻ ghi nhớ",
+  "agent.sidebar.decks.quizWeak": "Đố tôi bằng các thẻ tôi hay sai",
+  "agent.sidebar.decks.explain": "Giải thích một khái niệm khó",
+  "agent.sidebar.decks.planReview": "Lên kế hoạch ôn tập hôm nay",
+  "agent.sidebar.study.hint": "Cho tôi một gợi ý",
+  "agent.sidebar.study.explain": "Giải thích thẻ này",
+  "agent.sidebar.study.mnemonic": "Tạo mẹo ghi nhớ",
+  "agent.sidebar.study.followUp": "Đặt câu hỏi tiếp theo",
+  "agent.sidebar.agenda.planWeek": "Lên kế hoạch cho tuần này",
+  "agent.sidebar.agenda.reschedule": "Xếp lịch lại cho các mục quá hạn",
+  "agent.sidebar.agenda.deadlines": "Xem các hạn sắp tới",
+  "agent.sidebar.home.planToday": "Lên kế hoạch học hôm nay",
+  "agent.sidebar.home.notesToCards": "Chuyển ghi chú thành thẻ",
+  "agent.sidebar.market.recommend": "Gợi ý một bộ thẻ",
+  "agent.sidebar.market.compare": "So sánh các bộ thẻ",
+  "agent.sidebar.market.buildCustom": "Tạo bộ thẻ tùy chỉnh",
+  "agent.welcome.sub.general.2": "Tôi giúp gì được?",
+  "agent.welcome.sub.general.3": "Mình làm gì bây giờ?",
+  "agent.welcome.sub.general.4": "Bắt đầu từ đâu?",
+  "agent.welcome.sub.general.5": "Điều gì vẫn chưa rõ?",
+  "agent.welcome.sub.lateNight.1": "Vẫn thức khuya thế?",
+  "agent.welcome.sub.lateNight.2": "Suy ngẫm đêm khuya?",
+  "agent.welcome.sub.lateNight.3": "Điều gì khiến bạn thao thức?",
+  "agent.welcome.sub.monday.1": "Trọng tâm tuần này?",
+  "agent.welcome.sub.monday.2": "Tuần này làm gì trước?",
+  "agent.welcome.sub.morning.1": "Buổi sáng thế nào?",
+  "agent.welcome.sub.morning.2": "Sẵn sàng bắt đầu chưa?",
+  "agent.welcome.sub.weekend.1": "Cuối tuần thảnh thơi?",
+  "agent.welcome.sub.weekend.2": "Tò mò cuối tuần?",
   "agent.welcome.time.afternoon.1": "Chào buổi chiều ☀️",
   "agent.welcome.time.afternoon.2": "Nhịp chiều nhẹ nhàng ✨",
   "agent.welcome.time.earlyMorning.1": "Khởi đầu sớm 🌅",
@@ -6363,6 +7147,7 @@
   "settings.privacy.resetIdTitle": "ID cài đặt ẩn danh",
   "settings.privacy.resetIdDescription": "Thay thế ID ngẫu nhiên lưu trên thiết bị này và xóa các sự kiện sử dụng đang chờ. ID này không bao giờ được liên kết với tài khoản Etude hay đồng bộ hóa.",
   "settings.privacy.resetIdAction": "Đặt lại ID",
+  "settings.privacy.queueCleanupWarning": "Hàng đợi dữ liệu đo từ xa trên thiết bị có thể vẫn chưa được dọn sạch. Etude sẽ thử lại vào lần tiếp theo truy cập hàng đợi.",
   "settings.privacy.resetIdToast": "Đã đặt lại ID ẩn danh",
   "feedback.reportCard": "Báo lỗi thẻ này",
   "feedback.cardTitle": "Báo lỗi thẻ này",
@@ -6521,7 +7306,7 @@
   "settings.onboarding.audience.leadPhone": "Chúng tôi sẽ tùy chỉnh màn hình chính theo lựa chọn này. Mọi thứ khác chỉ cách một chạm.",
   "settings.onboarding.audience.preset.agents.hint": "Không gian máy tính nhanh gọn cho các tác nhân AI và trò chuyện.",
   "settings.onboarding.audience.preset.agents.hintPhone": "Không gian tập trung cho các tác nhân AI và trò chuyện.",
-  "settings.onboarding.audience.preset.agents.title": "Tác nhân AI",
+  "settings.onboarding.audience.preset.agents.title": "Etudex",
   "settings.onboarding.audience.preset.calendar.hint": "Lịch trình, hạn chót và nhiệm vụ trong một lịch tập trung.",
   "settings.onboarding.audience.preset.calendar.title": "Lịch",
   "settings.onboarding.audience.preset.flashcards.hint": "Lặp lại ngắt quãng gọn gàng không có tab thừa.",
@@ -6547,10 +7332,11 @@
   "settings.onboarding.openAgents": "Mở Tác nhân",
   "settings.onboarding.openAsk": "Mở Ask",
   "settings.onboarding.openCalendar": "Mở Lịch",
-  "settings.onboarding.openNotebook": "Mở Sổ tay",
+  "settings.onboarding.openNotebook": "Mở Ghi chú",
   "settings.onboarding.syncLeadWorkspace": "Giữ không gian làm việc của bạn được mã hóa và đồng bộ trên mọi thiết bị.",
   "settings.onboarding.useEtudeAi": "Dùng Etude AI",
   "sync.plans.restore.decksRestored": {
+    "one": "Đã khôi phục {n} bộ thẻ đã mua.",
     "other": "Đã khôi phục {n} bộ thẻ đã mua."
   },
   "settings.onboarding.account.etudeTitle": "Etude AI",
@@ -6574,175 +7360,639 @@
   "shell.dock.notes": "Ghi chú",
   "shell.dock.more": "Thêm",
   "shell.dock.askLabel": "Ask",
-  "shell.dock.askAria": "Ask Etude",
-  "settings.onboarding.welcomeHeadlineV2": "Everything you study, in one place.",
-  "settings.onboarding.welcomeBodyV2": "Interactive flashcards, local Markdown notes, and an AI tutor that works alongside your decks.",
-  "settings.onboarding.openHome": "Go to Home",
-  "decks.empty.title": "Your deck library is ready",
-  "decks.empty.body": "Start with a free interactive deck, import from Anki, or create your own.",
-  "decks.empty.exploreFreeMarket": "Explore free Market decks",
-  "decks.empty.importAnki": "Import from Anki",
-  "decks.empty.newBlankDeck": "New blank deck",
-  "decks.empty.tryShowcase": "Try the 32-type Showcase",
-  "agent.starter.notesToCards": "Turn my notes into flashcards",
-  "agent.starter.quizWeak": "Quiz me on what I keep missing",
-  "agent.starter.explainVisual": "Explain a hard concept visually",
-  "home.finder.goToHome": "Go to Home",
-  "home.header.search": "Search",
-  "home.header.optionsAria": "Home options",
-  "home.menu.defaultStartScreen": "Default start screen…",
-  "home.menu.runInteractiveTour": "Run interactive tour",
-  "home.greeting.welcome": "Welcome to Etude",
-  "home.greeting.morning": "Good morning",
-  "home.greeting.morningNamed": "Good morning, {name}",
-  "home.greeting.afternoon": "Good afternoon",
-  "home.greeting.afternoonNamed": "Good afternoon, {name}",
-  "home.greeting.evening": "Good evening",
-  "home.greeting.eveningNamed": "Good evening, {name}",
-  "home.blank.suiteSubtitle": "Flashcards, notes, and an AI tutor. All local, all yours.",
-  "home.blank.headline": "See what Etude cards can actually do",
-  "home.blank.body": "A two-minute tour of 32 card types. Play a chord, rotate a model or find a country on the map.",
-  "home.blank.cta": "Try the interactive tour",
-  "home.blank.startFromScratch": "Start from scratch",
-  "home.blank.startHere": "Get started",
-  "home.blank.pathMarketTitle": "Browse free decks",
-  "home.blank.pathMarketDesc": "Choose a subject and start studying.",
-  "home.blank.pathNotesTitle": "Open your notebook",
-  "home.blank.pathNotesDesc": "Write, sketch or turn a PDF into cards.",
-  "home.blank.pathImportTitle": "Import from Anki",
-  "home.blank.pathImportDesc": "Bring your .apkg decks and keep your scheduling.",
+  "shell.dock.askAria": "Hỏi Etude",
+  "settings.onboarding.welcomeHeadlineV2": "Mọi thứ bạn học, gói gọn một nơi.",
+  "settings.onboarding.welcomeBodyV2": "Thẻ ghi nhớ tương tác, ghi chú Markdown cục bộ và gia sư AI hoạt động ngay bên cạnh các bộ thẻ của bạn.",
+  "settings.onboarding.openHome": "Đi tới Trang chính",
+  "decks.empty.title": "Sẵn sàng cho bộ thẻ đầu tiên",
+  "decks.empty.body": "Bắt đầu với bộ thẻ tương tác miễn phí, nhập từ Anki hoặc tự tạo bộ thẻ riêng.",
+  "decks.empty.exploreFreeMarket": "Khám phá bộ thẻ miễn phí trên Market",
+  "decks.empty.importAnki": "Nhập từ Anki",
+  "decks.empty.newBlankDeck": "Bộ thẻ trống mới",
+  "decks.empty.tryShowcase": "Thử bộ trình diễn 32 loại thẻ",
+  "agent.starter.notesToCards": "Biến ghi chú của tôi thành thẻ ghi nhớ",
+  "agent.starter.quizWeak": "Kiểm tra tôi những phần hay sai",
+  "agent.starter.explainVisual": "Giải thích trực quan một khái niệm khó",
+  "home.finder.goToHome": "Đi tới Trang chính",
+  "home.header.search": "Tìm kiếm",
+  "home.header.optionsAria": "Tùy chọn Trang chính",
+  "home.menu.defaultStartScreen": "Màn hình khởi động mặc định…",
+  "home.menu.runInteractiveTour": "Chạy hướng dẫn tương tác",
+  "home.greeting.welcome": "Chào mừng đến với Etude",
+  "home.greeting.morning": "Chào buổi sáng",
+  "home.greeting.morningNamed": "Chào buổi sáng, {name}",
+  "home.greeting.afternoon": "Chào buổi chiều",
+  "home.greeting.afternoonNamed": "Chào buổi chiều, {name}",
+  "home.greeting.evening": "Chào buổi tối",
+  "home.greeting.eveningNamed": "Chào buổi tối, {name}",
+  "home.blank.suiteSubtitle": "Thẻ ghi nhớ, ghi chú và gia sư AI. Hoàn toàn cục bộ, hoàn toàn của bạn.",
+  "home.blank.headline": "Xem thẻ Etude thực sự làm được gì",
+  "home.blank.body": "Chuyến tham quan 2 phút qua 32 loại thẻ. Chơi một hợp âm, xoay mô hình hoặc tìm quốc gia trên bản đồ.",
+  "home.blank.cta": "Thử hướng dẫn tương tác",
+  "home.blank.startFromScratch": "Bắt đầu từ đầu",
+  "home.blank.startHere": "Bắt đầu nhanh",
+  "home.blank.pathMarketTitle": "Duyệt bộ thẻ miễn phí",
+  "home.blank.pathMarketDesc": "Chọn môn học và bắt đầu ôn ngay.",
+  "home.blank.pathNotesTitle": "Mở Ghi chú",
+  "home.blank.pathNotesDesc": "Viết, vẽ phác thảo hoặc chuyển PDF thành thẻ.",
+  "home.blank.pathImportTitle": "Nhập từ Anki",
+  "home.blank.pathImportDesc": "Mang bộ thẻ .apkg sang mà vẫn giữ nguyên lịch ôn tập.",
   "home.blank.tile3d": "3D",
-  "home.blank.tileChess": "Chess",
+  "home.blank.tileChess": "Cờ vua",
   "home.blank.tilePiano": "Piano",
-  "home.blank.tileCode": "Code",
-  "home.blank.tileMap": "Map",
-  "home.blank.tileDraw": "Draw",
-  "home.blank.moreTypesInTour": "types in the tour",
-  "home.hero.earlyKicker": "Ready to study",
-  "home.hero.seasonedKicker": "Today's session",
+  "home.blank.tileCode": "Mã nguồn",
+  "home.blank.tileMap": "Bản đồ",
+  "home.blank.tileDraw": "Vẽ",
+  "home.blank.moreTypesInTour": "loại thẻ trong tour",
+  "home.hero.earlyKicker": "Sẵn sàng học",
+  "home.hero.seasonedKicker": "Phiên học hôm nay",
   "home.hero.cardsWord": {
-    "other": "cards"
+    "one": "thẻ",
+    "other": "thẻ"
   },
-  "home.hero.dueLabel": "to review",
-  "home.hero.learningLabel": "learning",
-  "home.hero.newLabel": "new",
+  "home.hero.dueLabel": "cần ôn",
+  "home.hero.learningLabel": "đang học",
+  "home.hero.newLabel": "mới",
   "home.hero.reviewedToday": {
-    "other": "{n} reviewed today"
+    "one": "Đã ôn {n} hôm nay",
+    "other": "Đã ôn {n} hôm nay"
   },
-  "home.hero.startCta": "Start session",
-  "home.hero.continueCta": "Continue session",
-  "home.hero.upNext": "Up next",
+  "home.hero.startCta": "Bắt đầu học",
+  "home.hero.continueCta": "Tiếp tục phiên học",
+  "home.hero.upNext": "Tiếp theo",
   "home.hero.moreDecks": {
-    "other": "+{n} more decks"
+    "one": "+{n} bộ thẻ khác",
+    "other": "+{n} bộ thẻ khác"
   },
-  "home.actions.note": "Note",
-  "home.actions.card": "Card",
+  "home.actions.note": "Ghi chú",
+  "home.actions.card": "Thẻ",
   "home.actions.ask": "Ask",
-  "home.notesOnly.kicker": "Your workspace",
-  "home.notesOnly.headline": "Continue your notes",
-  "home.notesOnly.body": "Keep writing or ask Etude to turn your notes into flashcards.",
-  "home.notesOnly.openLatestNote": "Open latest note",
-  "home.notesOnly.newNote": "New note",
-  "home.notesOnly.turnIntoCards": "Turn a note into flashcards with Ask",
-  "home.caughtUp.headlineDone": "All caught up",
-  "home.caughtUp.headlineIdle": "Nothing due right now",
+  "home.notesOnly.kicker": "Không gian làm việc",
+  "home.notesOnly.headline": "Tiếp tục ghi chú của bạn",
+  "home.notesOnly.body": "Viết tiếp hoặc nhờ Etude chuyển ghi chú thành thẻ ghi nhớ.",
+  "home.notesOnly.openLatestNote": "Mở ghi chú gần nhất",
+  "home.notesOnly.newNote": "Ghi chú mới",
+  "home.notesOnly.turnIntoCards": "Chuyển ghi chú thành thẻ ghi nhớ với Ask",
+  "home.caughtUp.headlineDone": "Đã hoàn thành hết",
+  "home.caughtUp.headlineIdle": "Hiện chưa có thẻ đến hạn",
   "home.caughtUp.reviewedCount": {
-    "other": "{n} cards reviewed."
+    "one": "Đã ôn {n} thẻ.",
+    "other": "Đã ôn {n} thẻ."
   },
   "home.caughtUp.tomorrowScheduled": {
-    "other": "{n} cards tomorrow."
+    "one": "Ngày mai có {n} thẻ.",
+    "other": "Ngày mai có {n} thẻ."
   },
-  "home.caughtUp.tomorrowEmpty": "Nothing scheduled for tomorrow yet.",
-  "home.caughtUp.practiceAhead": "Practice ahead",
-  "home.caughtUp.openRecentNote": "Open latest note",
-  "home.caughtUp.playUntouchedDeck": "Try a new deck",
-  "home.caughtUp.tomorrowLabel": "Tomorrow",
-  "home.returning.headlineA": "Welcome back.",
-  "home.returning.headlineB": "15-card warm-up",
-  "home.returning.body": "{overdue} reviews waiting across {decks} decks",
-  "home.returning.cta": "Start warm-up",
-  "home.returning.spreadAction": "Spread over 7 days",
-  "home.returning.triageAction": "Choose decks",
-  "home.returning.warmupLabel": "Warm-up decks",
-  "home.returning.warmupMinutes": "~4 min",
-  "home.returning.warmupFootnote": "Start with the easiest reviews. No new cards this session.",
-  "home.returning.spreadDialogTitle": "Spread backlog over 7 days",
-  "home.returning.spreadDialogBody": "Spread today’s reviews and {overdue} overdue cards across 7 days. The easiest stay on today’s schedule. FSRS stability and difficulty stay the same.",
-  "home.returning.spreadDialogConfirm": "Spread over 7 days",
+  "home.caughtUp.tomorrowEmpty": "Chưa có thẻ nào lên lịch cho ngày mai.",
+  "home.caughtUp.practiceAhead": "Luyện tập trước",
+  "home.caughtUp.openRecentNote": "Mở ghi chú gần đây",
+  "home.caughtUp.playUntouchedDeck": "Thử bộ thẻ mới",
+  "home.caughtUp.tomorrowLabel": "Ngày mai",
+  "home.returning.headlineA": "Chào mừng trở lại.",
+  "home.returning.headlineB": "Khởi động 15 thẻ",
+  "home.returning.body": "{overdue} lượt ôn đang chờ trong {decks} bộ thẻ",
+  "home.returning.cta": "Bắt đầu khởi động",
+  "home.returning.spreadAction": "Chia đều trong 7 ngày",
+  "home.returning.triageAction": "Chọn bộ thẻ",
+  "home.returning.warmupLabel": "Bộ thẻ khởi động",
+  "home.returning.warmupMinutes": "~4 phút",
+  "home.returning.warmupFootnote": "Bắt đầu với những thẻ dễ nhất. Không có thẻ mới trong phiên này.",
+  "home.returning.spreadDialogTitle": "Chia đều thẻ tồn đọng trong 7 ngày",
+  "home.returning.spreadDialogBody": "Chia đều lượt ôn hôm nay và {overdue} thẻ quá hạn trong 7 ngày. Những thẻ dễ nhất vẫn giữ trong lịch hôm nay. Độ ổn định và độ khó FSRS giữ nguyên.",
+  "home.returning.spreadDialogConfirm": "Chia đều trong 7 ngày",
   "home.returning.spreadDoneToast": {
-    "other": "{n} cards spread across {days} days. FSRS stability untouched."
+    "one": "Đã chia {n} thẻ sang {days} ngày. Độ ổn định FSRS không thay đổi.",
+    "other": "Đã chia {n} thẻ sang {days} ngày. Độ ổn định FSRS không thay đổi."
   },
-  "home.returning.spreadUndoneToast": "Original due dates restored.",
-  "home.returning.undo": "Undo",
-  "home.returning.triageDialogTitle": "Choose decks",
-  "home.returning.triageDialogBody": "Study one deck at a time or pause its new cards for today.",
-  "home.returning.triageCounts": "{review} due · {newCount} new",
-  "home.returning.pauseNewToday": "Pause new today",
-  "home.returning.pausedNewToast": "Paused new cards in {deck} for today.",
-  "home.returning.studyDeck": "Study",
-  "home.notebook.title": "Notes",
+  "home.returning.spreadUndoneToast": "Đã khôi phục ngày đến hạn ban đầu.",
+  "home.returning.undo": "Hoàn tác",
+  "home.returning.triageDialogTitle": "Chọn bộ thẻ",
+  "home.returning.triageDialogBody": "Học từng bộ thẻ một hoặc tạm dừng thẻ mới của bộ thẻ đó trong hôm nay.",
+  "home.returning.triageCounts": "{review} đến hạn · {newCount} mới",
+  "home.returning.pauseNewToday": "Tạm dừng thẻ mới hôm nay",
+  "home.returning.pausedNewToast": "Đã tạm dừng thẻ mới trong {deck} cho hôm nay.",
+  "home.returning.studyDeck": "Học",
+  "home.notebook.title": "Ghi chú",
   "home.notebook.canvasItems": {
-    "other": "Canvas · {n} items"
+    "one": "Bảng vẽ · {n} mục",
+    "other": "Bảng vẽ · {n} mục"
   },
-  "home.notebook.pdfPage": "p. {current}",
-  "home.notebook.pdfPageOf": "p. {current} of {total}",
-  "home.ask.lastConversation": "Last Ask conversation",
+  "home.notebook.pdfPage": "tr. {current}",
+  "home.notebook.pdfPageOf": "tr. {current} / {total}",
+  "home.ask.lastConversation": "Cuộc trò chuyện Ask gần nhất",
   "home.ask.madeCardsToday": {
-    "other": "made {n} cards today"
+    "one": "đã tạo {n} thẻ hôm nay",
+    "other": "đã tạo {n} thẻ hôm nay"
   },
-  "home.upcoming.title": "Next 7 days",
-  "home.upcoming.today": "Today",
-  "home.upcoming.tomorrow": "Tomorrow",
+  "home.upcoming.title": "7 ngày tới",
+  "home.upcoming.today": "Hôm nay",
+  "home.upcoming.tomorrow": "Ngày mai",
   "home.upcoming.unseenCards": {
-    "other": "{n} unseen cards"
+    "one": "{n} thẻ chưa học",
+    "other": "{n} thẻ chưa học"
   },
   "home.upcoming.cardsTotal": {
-    "other": "{n} cards"
+    "one": "{n} thẻ",
+    "other": "{n} thẻ"
   },
-  "home.upcoming.boardMeta": "Board · {board}",
-  "home.upcoming.practice": "Practice",
-  "home.upcoming.sourceEvent": "Event",
-  "home.upcoming.sourceTask": "Task",
-  "home.discovery.alsoInEtude": "Also in Etude",
-  "home.discovery.hide": "Hide",
-  "home.discovery.pillarNotesTitle": "Notebook and canvases",
-  "home.discovery.pillarNotesDesc": "Write notes, sketch or annotate a PDF.",
-  "home.discovery.pillarCalendarTitle": "Calendar and exam dates",
-  "home.discovery.pillarCalendarDesc": "Set an exam date to pace your reviews.",
-  "home.discovery.pillarAskTitle": "Ask Etude",
-  "home.discovery.pillarAskDesc": "Turn a lecture PDF or messy notes into cards in one prompt.",
-  "home.discovery.pillarTypesTitle": "Custom card types",
-  "home.discovery.pillarTypesDesc": "Build interactive HTML, audio, code, or canvas cards tailored to any subject.",
-  "home.market.title": "Free decks",
-  "home.market.seeAll": "See all",
-  "home.market.free": "Free",
-  "home.market.freeOnlyChip": "Free only",
-  "home.market.install": "Install",
-  "home.market.installing": "Installing…",
-  "home.market.open": "Open",
-  "home.market.installedToast": "{title} installed.",
-  "home.market.installFailed": "Could not install deck",
-  "home.market.offlineNotice": "Connect to install Market decks",
-  "home.market.deck.countries.title": "Countries of the World",
-  "home.market.deck.countries.hook": "Interactive map",
-  "home.market.deck.periodic.title": "Periodic Table",
-  "home.market.deck.periodic.hook": "Symbols and groups",
-  "home.market.deck.morse.title": "Morse Code",
-  "home.market.deck.morse.hook": "Listen and tap",
+  "home.upcoming.boardMeta": "Bảng · {board}",
+  "home.upcoming.practice": "Luyện tập",
+  "home.upcoming.sourceEvent": "Sự kiện",
+  "home.upcoming.sourceTask": "Nhiệm vụ",
+  "home.discovery.alsoInEtude": "Cũng có trong Etude",
+  "home.discovery.hide": "Ẩn",
+  "home.discovery.pillarNotesTitle": "Sổ tay và bảng vẽ",
+  "home.discovery.pillarNotesDesc": "Viết ghi chú, vẽ phác thảo hoặc chú thích PDF.",
+  "home.discovery.pillarCalendarTitle": "Lịch và ngày thi",
+  "home.discovery.pillarCalendarDesc": "Đặt ngày thi để tự động điều chỉnh nhịp độ ôn tập.",
+  "home.discovery.pillarAskTitle": "Hỏi Etude",
+  "home.discovery.pillarAskDesc": "Chuyển PDF bài giảng hoặc ghi chú rời rạc thành thẻ chỉ với một câu lệnh.",
+  "home.discovery.pillarTypesTitle": "Loại thẻ tùy chỉnh",
+  "home.discovery.pillarTypesDesc": "Tạo thẻ tương tác bằng HTML, âm thanh, mã nguồn hoặc bảng vẽ cho mọi môn học.",
+  "home.market.title": "Bộ thẻ miễn phí",
+  "home.market.seeAll": "Xem tất cả",
+  "home.market.free": "Miễn phí",
+  "home.market.freeOnlyChip": "Chỉ miễn phí",
+  "home.market.install": "Cài đặt",
+  "home.market.installing": "Đang cài đặt…",
+  "home.market.open": "Mở",
+  "home.market.installedToast": "Đã cài đặt {title}.",
+  "home.market.installFailed": "Không thể cài đặt bộ thẻ",
+  "home.market.offlineNotice": "Kết nối mạng để cài đặt bộ thẻ từ Market",
+  "home.market.deck.countries.title": "Các quốc gia trên thế giới",
+  "home.market.deck.countries.hook": "Bản đồ tương tác",
+  "home.market.deck.periodic.title": "Bảng tuần hoàn",
+  "home.market.deck.periodic.hook": "Ký hiệu và nhóm nguyên tố",
+  "home.market.deck.morse.title": "Mã Morse",
+  "home.market.deck.morse.hook": "Nghe và gõ nhịp",
   "home.market.deck.flippy.title": "Flippy Bit",
-  "home.market.deck.flippy.hook": "Binary, arcade style",
-  "home.footer.exploreFreeMarket": "Explore free Market decks",
-  "home.footer.interactiveShowcase": "Interactive showcase",
-  "home.footer.showSuggestions": "Show suggestions",
-  "home.footer.hideSuggestions": "Hide suggestions",
-  "home.time.justNow": "Edited just now",
-  "home.time.editedMinutesAgo": "Edited {n}m ago",
-  "home.time.editedHoursAgo": "Edited {n}h ago",
-  "home.time.editedYesterday": "Edited yesterday",
-  "home.time.editedDaysAgo": "Edited {n}d ago",
-  "home.error.title": "Couldn't load your home summary.",
-  "home.error.body": "Your local decks and notes are still available. Try again or jump straight into your workspace.",
-  "home.error.tryAgain": "Try again",
-  "home.error.openLibrary": "Open Library",
-  "home.error.openNotebook": "Open Notebook"
+  "home.market.deck.flippy.hook": "Hệ nhị phân kiểu arcade",
+  "home.footer.exploreFreeMarket": "Khám phá bộ thẻ miễn phí trên Market",
+  "home.footer.interactiveShowcase": "Trình diễn tương tác",
+  "home.footer.showSuggestions": "Hiện gợi ý",
+  "home.footer.hideSuggestions": "Ẩn gợi ý",
+  "home.time.justNow": "Vừa chỉnh sửa",
+  "home.time.editedMinutesAgo": "Chỉnh sửa {n} phút trước",
+  "home.time.editedHoursAgo": "Chỉnh sửa {n} giờ trước",
+  "home.time.editedYesterday": "Chỉnh sửa hôm qua",
+  "home.time.editedDaysAgo": "Chỉnh sửa {n} ngày trước",
+  "home.error.title": "Không thể tải tóm tắt trang chính.",
+  "home.error.body": "Các bộ thẻ và ghi chú cục bộ của bạn vẫn còn nguyên. Hãy thử lại hoặc mở thẳng không gian làm việc.",
+  "home.error.tryAgain": "Thử lại",
+  "home.error.openLibrary": "Mở Bộ thẻ",
+  "home.error.openNotebook": "Mở Ghi chú",
+  "home.returning.noNew": "Không có thẻ mới",
+  "home.returning.options": "Tùy chọn khởi động",
+  "home.calendar.dueCards": "Thẻ đến hạn",
+  "home.calendar.previousMonth": "Tháng trước",
+  "home.calendar.nextMonth": "Tháng sau",
+  "home.calendar.empty": "Không có sự kiện nào.",
+  "home.calendar.next": "Sự kiện tiếp theo · {date}",
+  "home.calendar.back": "Về hôm nay",
+  "home.calendar.unavailable": "Lịch không khả dụng.",
+  "settings.agents.tutor.label": "Etude Tutor",
+  "settings.agents.tutor.description": "Thêm cẩm nang gia sư tích hợp của Etude và hướng dẫn trực quan Etudim cho tác nhân này. Hãy tắt nếu bạn đã có thiết lập tác nhân riêng.",
+  "settings.agents.tutor.enabledToast": "Đã bật Etude Tutor",
+  "settings.agents.tutor.disabledToast": "Đã tắt Etude Tutor",
+  "settings.desktop.mcp.tutorSkillLabel": "Tùy chọn: cài kỹ năng Etude Tutor (Claude Code)",
+  "settings.desktop.mcp.tutorSkillHint": "Dùng <c1>--target codex</c1> cho Codex. <c2>etude mcp</c2> đã bao gồm công cụ trực quan <c3>etudim</c3> cùng prompt và tài nguyên MCP tùy chọn <c4>etude-tutor</c4>.",
+  "wave1.examplesConfirm": "Thêm các trang mẫu và 6 thẻ luyện tập vào mục Bộ thẻ?",
+  "wave1.addExamples": "Thêm ví dụ",
+  "wave1.optionalAi": "Etudex là trợ lý AI không bắt buộc. Bạn vẫn có thể tạo và học thẻ mà không cần Etudex.",
+  "wave1.setupAi": "Thiết lập AI",
+  "wave1.makeCard": "Tạo thẻ học",
+  "wave1.reconnect": "Kết nối lại",
+  "wave1.assistant": "Bật trợ lý Etudex",
+  "wave1.grading": "Bật tính năng chấm điểm và phản hồi bằng AI",
+  "wave1.floatingAsk": "Hiện nút Ask nổi",
+  "wave1.compare": "So sánh với đáp án",
+  "wave1.closeness": "Câu trả lời của bạn gần đúng đến mức nào?",
+  "wave1.advanced": "Nâng cao",
+  "wave1.aiGrading": "Chấm điểm bằng AI",
+  "wave1.yourAnswer": "Câu trả lời của bạn",
+  "wave1.reference": "Đáp án tham khảo",
+  "compose.title": "Thêm thẻ",
+  "compose.myCards": "Thẻ của tôi",
+  "compose.single": "Một thẻ",
+  "compose.paste": "Dán danh sách",
+  "compose.type": "Loại thẻ",
+  "compose.more": "Tùy chọn khác",
+  "compose.study": "Lưu và học",
+  "compose.next": "Thêm và tiếp tục",
+  "compose.finish": "Hoàn tất",
+  "compose.saveFinish": "Thêm và hoàn tất",
+  "compose.edit": "Sửa thẻ cuối",
+  "compose.pin": "Giữ nhãn cho thẻ tiếp theo",
+  "compose.choose": "Chọn bộ thẻ",
+  "compose.find": "Tìm hoặc đặt tên bộ thẻ",
+  "compose.create": "+ Tạo “{name}”",
+  "compose.archived": "Bộ thẻ này đã được lưu trữ. Hãy chọn tên khác.",
+  "compose.changed": "Bộ thẻ này đã thay đổi. Hãy chọn lại bộ thẻ đích.",
+  "compose.discard": "Bỏ bản nháp?",
+  "compose.discardBody": "Các bản nháp chưa lưu sẽ bị mất. Những thẻ đã thêm vẫn còn trong các bộ thẻ của bạn.",
+  "compose.discardAction": "Bỏ bản nháp",
+  "compose.keep": "Tiếp tục chỉnh sửa",
+  "compose.added": {
+    "one": "Đã thêm {n} thẻ vào {deck}",
+    "other": "Đã thêm {n} thẻ vào {deck}"
+  },
+  "compose.addList": {
+    "one": "Thêm {n} thẻ",
+    "other": "Thêm {n} thẻ"
+  },
+  "compose.studyThese": {
+    "one": "Học {n} thẻ →",
+    "other": "Học {n} thẻ →"
+  },
+  "compose.moreCards": "Thêm nữa",
+  "compose.retry": "Thử lại",
+  "compose.savedRetry": "Đã lưu thẻ · Thử học lại",
+  "compose.fixRows": "Điền đủ hoặc xóa các hàng được tô sáng.",
+  "compose.watch": "Chọn bộ thẻ để học thay vì bộ thẻ chỉ để xem.",
+  "reviewGuide.recall": "Hãy thử nhớ lại câu trả lời.",
+  "reviewGuide.prompt": "Bạn nhớ rõ đến đâu? Lựa chọn của bạn quyết định khi nào thẻ này xuất hiện lại.",
+  "reviewGuide.again": "Tôi trả lời sai",
+  "reviewGuide.hard": "Phải nghĩ kỹ mới nhớ",
+  "reviewGuide.good": "Tôi trả lời đúng",
+  "reviewGuide.easy": "Nhớ ngay",
+  "reviewGuide.help": "Các lựa chọn này có nghĩa gì?",
+  "reviewGuide.reviewed": "Đã ôn 1 thẻ · Đã lưu vào {deck}",
+  "reviewGuide.nextDue": "Lần ôn tiếp theo: {when}",
+  "reviewGuide.add": "Thêm một thẻ nữa",
+  "reviewGuide.studied": {
+    "one": "Bạn đã học {n} thẻ trong bộ {deck}",
+    "other": "Bạn đã học {n} thẻ trong bộ {deck}"
+  },
+  "reviewGuide.againReady": "Một số thẻ đã đến lúc ôn lại.",
+  "reviewGuide.continue": "Tiếp tục ôn",
+  "reviewGuide.done": "Xong",
+  "reviewGuide.openDeck": "Mở bộ thẻ",
+  "reviewGuide.saved": {
+    "one": "Đã lưu thẻ",
+    "other": "Đã lưu thẻ"
+  },
+  "reviewGuide.failed": "Không tải được buổi học. Các thẻ bạn đã lưu vẫn an toàn.",
+  "reviewGuide.retry": "Thử học lại",
+  "reviewGuide.expired": "Buổi học này không còn khả dụng.",
+  "reviewGuide.ready": "Đã lưu {saved} thẻ · {ready} thẻ sẵn sàng học ngay",
+  "reviewGuide.none": "Hiện chưa thể học thẻ nào trong số thẻ đã lưu. Hãy kiểm tra lịch, giới hạn và điều kiện tiên quyết của bộ thẻ.",
+  "reviewGuide.progress": "Đã ôn {done}/{total} thẻ",
+  "reviewGuide.undoChanged": "Lần ôn gần nhất đã thay đổi. Mở bộ thẻ để kiểm tra.",
+  "deckEntry.start": "Bắt đầu bằng một từ hoặc câu hỏi.",
+  "deckEntry.make": "Tạo thẻ học",
+  "deckEntry.first": "Thêm thẻ đầu tiên",
+  "deckEntry.paste": "Dán danh sách",
+  "deckEntry.exists": "Đã có bộ thẻ mang tên này. Hãy chọn tên khác.",
+  "deckEntry.archived": "Đã có bộ thẻ mang tên này trong Kho lưu trữ. Hãy chọn tên khác hoặc khôi phục bộ thẻ từ Kho lưu trữ.",
+  "deckEntry.invalidName": "Nhập tên bộ thẻ.",
+  "deckEntry.instructions": "Khi bật chấm điểm bằng AI, các hướng dẫn này áp dụng cho câu trả lời do AI chấm trong bộ thẻ này, kết hợp với hướng dẫn của bộ thẻ cha, nhãn và thẻ.",
+  "deckEntry.instructionsWithSubdecks": "Khi bật chấm điểm bằng AI, các hướng dẫn này áp dụng cho câu trả lời do AI chấm trong bộ thẻ này và các bộ thẻ con, kết hợp với hướng dẫn của bộ thẻ cha, nhãn và thẻ.",
+  "cardFields.question": "Câu hỏi",
+  "cardFields.answer": "Câu trả lời",
+  "cardFields.questionExample": "Ví dụ: “gato” nghĩa là gì?",
+  "cardFields.answerExample": "Ví dụ: Con mèo",
+  "cardFields.advanced": "Nâng cao",
+  "cardFields.developer": "Nhà phát triển và nhập dữ liệu",
+  "cardFields.extra": "Ghi chú sau khi trả lời",
+  "cardFields.explanation": "Giải thích",
+  "cardFields.header": "Văn bản phía trên ảnh",
+  "cardFields.addImage": "Thêm ảnh vào {field}",
+  "cardFields.replace": "Thay thế",
+  "cardFields.remove": "Xóa",
+  "cardFields.source": "Sửa mã nguồn Markdown",
+  "cardFields.options": "Các lựa chọn",
+  "cardFields.correct": "Đánh dấu lựa chọn {n} là đúng",
+  "cardFields.option": "Lựa chọn {n}",
+  "cardFields.addOption": "Lựa chọn",
+  "cardFields.several": "Cho phép nhiều đáp án",
+  "cardFields.addExplanation": "Thêm giải thích",
+  "cardFields.optionExplanation": "Giải thích cho lựa chọn {n}",
+  "cardFields.removeOption": "Xóa lựa chọn {n}",
+  "cardFields.shuffle": "Xáo trộn các lựa chọn",
+  "cardFields.accepted": "Đáp án được chấp nhận",
+  "cardFields.answerNumber": "Đáp án được chấp nhận thứ {n}",
+  "cardFields.another": "Đáp án khác",
+  "cardFields.removeAnswer": "Xóa đáp án {n}",
+  "cardFields.match": "Đối chiếu đáp án",
+  "cardFields.loose": "Linh hoạt",
+  "cardFields.exact": "Chính xác",
+  "cardFields.regex": "Biểu thức chính quy",
+  "cardFields.placeholder": "Văn bản gợi ý trong ô trả lời",
+  "cardFields.questionError": "Thêm câu hỏi.",
+  "cardFields.answerError": "Thêm câu trả lời.",
+  "cardFields.blankError": "Tạo chỗ trống và nhập đáp án.",
+  "cardFields.acceptedError": "Điền từng đáp án được chấp nhận hoặc xóa các hàng trống.",
+  "cardFields.regexError": "Kiểm tra biểu thức chính quy trong các đáp án được chấp nhận.",
+  "cardFields.optionsError": "Thêm ít nhất hai lựa chọn và điền đủ từng lựa chọn.",
+  "cardFields.correctError": "Chọn đáp án đúng hoặc cho phép nhiều đáp án.",
+  "cardFields.imageError": "Thêm ảnh.",
+  "cardFields.coverError": "Thêm vùng che trong phạm vi ảnh.",
+  "cardFields.generatorError": "Nhập mã cho trình tạo hoặc xóa trình tạo.",
+  "cardFields.requiredError": "Điền vào trường {field}.",
+  "cardFields.invalidError": "Kiểm tra giá trị của trường {field}.",
+  "visualCard.text": "Văn bản có chỗ trống",
+  "visualCard.example": "Viết một câu, rồi chọn những từ cần ẩn.",
+  "visualCard.makeBlank": "Tạo chỗ trống",
+  "visualCard.insertBlank": "Chèn chỗ trống",
+  "visualCard.editBlank": "Sửa chỗ trống",
+  "visualCard.editAnswer": "Sửa chỗ trống: {answer}",
+  "visualCard.answer": "Đáp án",
+  "visualCard.hint": "Gợi ý",
+  "visualCard.alsoAccept": "Cũng chấp nhận",
+  "visualCard.removeAlternative": "Xóa đáp án thay thế {n}",
+  "visualCard.restore": "Khôi phục văn bản",
+  "visualCard.source": "Mã nguồn",
+  "visualCard.sourceOnly": "Văn bản này có định dạng chỉ có thể sửa trong chế độ Mã nguồn.",
+  "visualCard.selectionError": "Chọn văn bản thuần không có chỗ trống khác hoặc ký tự phân cách đặc biệt.",
+  "visualCard.syntaxError": "Viết mỗi đáp án trên một dòng, không dùng ngoặc nhọn, dấu gạch đứng hoặc hai dấu hai chấm liên tiếp.",
+  "visualCard.move": "Di chuyển",
+  "visualCard.draw": "Vẽ",
+  "visualCard.addCover": "Thêm vùng che",
+  "visualCard.moveHint": "Kéo vùng che để di chuyển hoặc kéo một góc để đổi kích thước. Chọn các số bên dưới để nhóm các vùng che.",
+  "visualCard.checkTyped": "Kiểm tra câu trả lời đã nhập",
+  "visualCard.reveal": "Nếu để trống đáp án, bạn sẽ mở ảnh và tự đánh giá.",
+  "visualCard.coverCount": {
+    "one": "{n} vùng che",
+    "other": "{n} vùng che"
+  },
+  "visualCard.coverLabel": "Đáp án cho vùng che {cover} trên thẻ {card}",
+  "visualCard.resizeHint": "Dùng phím mũi tên để di chuyển vùng chọn. Giữ Alt để đổi kích thước vùng che.",
+  "cardGrouping.format": "Định dạng",
+  "cardGrouping.core": "Thẻ học cơ bản",
+  "cardGrouping.stem": "Tương tác và STEM",
+  "cardGrouping.open": "Câu trả lời mở",
+  "cardGrouping.noAi": "Không cần AI",
+  "cardGrouping.aiAvailable": "Có thể chấm điểm bằng AI",
+  "cardGrouping.cloze": "Điền vào chỗ trống",
+  "cardGrouping.typed": "Nhập câu trả lời",
+  "cardGrouping.self": "Tự đánh giá",
+  "cardGrouping.local": "Kiểm tra trên thiết bị",
+  "cardGrouping.labels": "Kiểm tra trên thiết bị hoặc tự đánh giá",
+  "cardGrouping.ai": "Tự đánh giá hoặc chấm điểm bằng AI",
+  "cardGrouping.tests": "Kiểm thử trên thiết bị · AI tùy chọn",
+  "cardGrouping.hybrid": "Kiểm tra trên thiết bị · AI tùy chọn",
+  "cardGrouping.basicExample": "Thủ đô nước Pháp? → Paris",
+  "cardGrouping.clozeExample": "Thủ đô nước Pháp là ___.",
+  "cardGrouping.mcqExample": "Đâu là hành tinh, sao Hỏa hay Mặt Trăng?",
+  "cardGrouping.occlusionExample": "Che một địa danh trên bản đồ rồi thử nhớ lại tên nơi đó.",
+  "cardGrouping.typedExample": "Nhập dạng quá khứ của “go”.",
+  "cardGrouping.freeDescription": "Viết theo cách của bạn, rồi so sánh với đáp án mẫu hoặc dùng AI để chấm điểm.",
+  "cardGrouping.drawDescription": "Vẽ sơ đồ hoặc viết tay phương trình, rồi so sánh với đáp án hoặc dùng AI để chấm điểm.",
+  "cardGrouping.codeDescription": "Chạy kiểm thử JavaScript trên thiết bị. Với câu trả lời khác, hãy so sánh với đáp án mẫu hoặc dùng AI để chấm điểm.",
+  "cardGrouping.schedules": "Etude lên lịch ôn tập cho bạn",
+  "cardGrouping.today": "Giới hạn hôm nay: {n}",
+  "cardGrouping.advancedScheduling": "Lên lịch nâng cao",
+  "pasteGrid.instructions": "Dán hai cột phân cách bằng phím Tab từ bảng tính hoặc Quizlet, mỗi dòng một thẻ.",
+  "pasteGrid.question": "Mặt trước",
+  "pasteGrid.answer": "Mặt sau",
+  "pasteGrid.rowQuestion": "Mặt trước {n}",
+  "pasteGrid.rowAnswer": "Mặt sau {n}",
+  "pasteGrid.remove": "Xóa hàng {n}",
+  "pasteGrid.add": "Thêm hàng",
+  "pasteGrid.missingFront": "Điền mặt trước.",
+  "pasteGrid.missingBack": "Điền mặt sau.",
+  "pasteGrid.emptyRow": "Điền hoặc xóa hàng này.",
+  "pasteGrid.ambiguous": "Có hơn hai cột. Xóa ký tự tab thừa hoặc tách hàng này.",
+  "pasteGrid.showFront": "Hiện mặt trước",
+  "pasteGrid.face": "Thẻ {n}/{total}",
+  "pasteGrid.emptyPreview": "Thẻ của bạn sẽ hiện ở đây.",
+  "pasteGrid.incompletePreview": "Điền đủ các trường để xem trước thẻ này.",
+  "home.entry.first": "Tạo thẻ ghi nhớ đầu tiên",
+  "home.entry.addTo": "Thêm thẻ vào {deck}",
+  "home.entry.intro": "Viết cả hai mặt thẻ rồi tự kiểm tra. Không cần tài khoản hay AI.",
+  "home.entry.existing": "Tôi đã dùng Etude",
+  "home.entry.sync": "Đăng nhập để đồng bộ",
+  "home.entry.free": "Xem các bộ thẻ miễn phí để bắt đầu",
+  "home.entry.write": "Viết ghi chú",
+  "home.entry.continue": "Viết tiếp",
+  "home.entry.archive": "Mở mục Lưu trữ",
+  "home.entry.agenda": "Mở Lịch trình",
+  "home.entry.course": "Mở khóa học",
+  "home.entry.inspect": "Xem bộ thẻ",
+  "settings.appearance.navigation.compact": "Điều hướng thu gọn",
+  "settings.appearance.navigation.compactHint": "Truy cập nhanh các mục Chính, Bộ thẻ và Ghi chú. Các công cụ khác nằm trong mục Thêm.",
+  "settings.appearance.navigation.showAll": "Hiện tất cả công cụ",
+  "settings.appearance.navigation.showAllHint": "Tắt tùy chọn này để khôi phục thanh bên. Nếu bạn chỉnh sửa thanh bên khi đang mở rộng, bố cục mới sẽ được lưu.",
+  "shell.sidebar.pinNotes": "Ghim thanh bên Ghi chú",
+  "shell.sidebar.pin": "Ghim thanh bên",
+  "shell.more.customize": "Tùy chỉnh điều hướng",
+  "shell.more.showAll": "Hiện tất cả công cụ",
+  "shell.more.assistant": "Trợ lý AI tùy chọn",
+  "shell.more.help": "Trợ giúp",
+  "shell.more.docs": "Hướng dẫn dùng Etude",
+  "shell.more.cli": "Tài liệu CLI",
+  "shell.more.community": "Cộng đồng Etude trên Discord",
+  "shell.more.tour": "Hướng dẫn tương tác",
+  "shell.more.tourDisclosure": "Bộ thẻ Etude Showcase sẽ được thêm vào mục Bộ thẻ.",
+  "shell.more.tourConfirm": "Thêm và mở",
+  "shell.more.tourConflict": "Nội dung hướng dẫn xung đột với tài liệu hiện có hoặc đã lưu trữ. Chưa nhập gì. Hãy kiểm tra mục Bộ thẻ và Lưu trữ trước khi thử lại.",
+  "shell.more.tourFailed": "Không thể mở Etude Showcase",
+  "settings.section.profile": "Hồ sơ",
+  "settings.page.navigation": "Tùy chỉnh điều hướng",
+  "settings.page.savedDevice": "Đã lưu trên thiết bị này",
+  "settings.page.savedBrowser": "Đã lưu trong trình duyệt này",
+  "settings.page.syncAcross": "Đồng bộ giữa các thiết bị",
+  "settings.page.otherSync": "Tùy chọn đồng bộ khác",
+  "settings.page.backHome": "Về màn hình chính",
+  "settings.page.saveStudy": "Lưu cài đặt học tập",
+  "settings.page.aiUnsaved": "Bạn vẫn cần xem lại cài đặt AI. Các thay đổi vẫn ở đây để bạn tiếp tục khi sẵn sàng.",
+  "settings.page.profileSummary": "Tên, ảnh đại diện và ảnh bìa",
+  "settings.page.accountSummary": "Tùy chọn đăng nhập và đồng bộ",
+  "editor.browse.clearFilters": "Xóa bộ lọc",
+  "editor.browse.onlyArchived": "Tất cả thẻ của bạn đã được lưu trữ.",
+  "editor.browse.showArchived": "Hiện thẻ đã lưu trữ",
+  "stats.empty.firstReview": "Bạn đã sẵn sàng ôn tập lần đầu chưa?",
+  "stats.empty.firstReviewBody": "Thời gian học của bạn sẽ hiện ở đây.",
+  "stats.empty.openDecks": "Mở Bộ thẻ",
+  "stats.empty.studyNow": "Học ngay",
+  "stats.empty.paused": "Tất cả thẻ đều đang tạm ngưng.",
+  "notes.start.firstTitle": "Viết ghi chú đầu tiên của bạn.",
+  "notes.start.firstBody": "Bạn có thể thêm văn bản, hình ảnh và thẻ vào cùng một trang.",
+  "notes.start.importNotes": "Nhập ghi chú",
+  "notes.start.board": "Bảng",
+  "calendar.newEvent": "Sự kiện mới",
+  "calendar.firstHint": "Chọn thời gian để lên lịch cho một buổi học.",
+  "calendar.importIcs": "Nhập tệp .ics",
+  "calendar.emptyAgenda": "Chưa có kế hoạch nào.",
+  "decks.import.ankiScheduling": "Nhập lịch ôn tập và lịch sử ôn tập từ Anki",
+  "decks.import.ankiConflicts": "Các ghi chú trùng khớp sẽ được cập nhật. Những thẻ bạn đã ôn trong Etude vẫn giữ nguyên tiến độ.",
+  "decks.import.ankiInvalid": "Chọn tệp .apkg hoặc .colpkg không rỗng.",
+  "decks.import.pickerFailed": "Không thể mở hộp thoại chọn tệp. Hãy kiểm tra quyền truy cập tệp rồi thử lại.",
+  "decks.import.importing": "Đang nhập dữ liệu…",
+  "market.action.retry": "Thử lại",
+  "market.action.back": "Quay lại",
+  "decks.skin.winter": "Mùa đông",
+  "decks.skin.winterEvent": "Phiên bản mùa đông · Có hoạt ảnh",
+  "decks.skin.art.winter-frosted-engraving": "Bản khắc băng hà",
+  "decks.skin.art.winter-frost-crane": "Oru kim cương",
+  "decks.skin.art.winter-crimson-prism": "Lăng kính đỏ thắm",
+  "decks.skin.art.winter-crimson-crest": "Huy hiệu đỏ thẫm",
+  "decks.skin.art.winter-cryo-core": "Lõi siêu lạnh",
+  "decks.skin.art.winter-liquid-chrome": "Crôm lỏng",
+  "decks.skin.art.winter-frostfire": "Băng và lửa",
+  "decks.skin.art.winter-icecrown": "Ngai băng hà",
+  "decks.skin.group.mythic": "Thần thoại",
+  "decks.skin.mythicEvent": "Phiên bản thần thoại · Có hoạt ảnh",
+  "decks.skin.art.mythic-event-horizon": "Chân trời sự kiện",
+  "decks.skin.art.mythic-neon-ronin": "Lãng nhân neon",
+  "decks.skin.art.mythic-solar-eclipse": "Nhật thực",
+  "decks.skin.art.mythic-void-nexus": "Tâm điểm hư không",
+  "decks.skin.art.mythic-overdrive-core": "Lõi quá tải",
+  "decks.skin.art.mythic-jade-dragon": "Rồng ngọc bích",
+  "decks.skin.art.mythic-prism-wave": "Sóng lăng kính",
+  "decks.skin.art.mythic-astral-oru": "Oru tinh tú",
+  "decks.skin.engraved": "Khắc nét",
+  "decks.skin.art.engraved-astronomy": "Thiên văn học",
+  "decks.skin.art.engraved-botany": "Thực vật học",
+  "decks.skin.art.engraved-mathematics": "Toán học",
+  "decks.skin.art.engraved-computing": "Khoa học máy tính",
+  "decks.skin.art.engraved-music": "Âm nhạc",
+  "decks.skin.art.engraved-literature": "Văn học",
+  "decks.skin.art.engraved-chemistry": "Hóa học",
+  "decks.skin.art.engraved-cartography": "Bản đồ học",
+  "decks.skin.art.engraved-architecture": "Kiến trúc",
+  "decks.skin.art.engraved-strategy": "Luật & chiến lược",
+  "decks.skin.art.engraved-navigation": "Hàng hải",
+  "decks.skin.art.engraved-origami": "Origami",
+  "localAgents.found": "Tìm thấy trên máy tính này",
+  "localAgents.title": "Trợ lý lập trình và trò chuyện trên máy",
+  "localAgents.description": "Dùng gói Claude, Google hoặc ChatGPT qua ACP bằng tài khoản của bạn trong CLI chính thức trên máy mà không cần khóa API.",
+  "localAgents.hint": "Dùng phiên đăng nhập CLI, không cần khóa API",
+  "localAgents.connect": "Kết nối",
+  "localAgents.connected": "Đã kết nối",
+  "localAgents.recheck": "Kiểm tra lại",
+  "localAgents.adapter": "Cài bộ chuyển đổi ACP",
+  "localAgents.missing": "Không tìm thấy trợ lý được hỗ trợ trên máy tính này.",
+  "localAgents.failed": "Không thể kết nối. Hãy kiểm tra bản cài đặt CLI và thử lại.",
+  "localAgents.scanFailed": "Không thể tìm trợ lý trên máy. Hãy thử lại.",
+  "agent.starter.notesToCardsShort": "Tạo thẻ",
+  "agent.starter.quizWeakShort": "Kiểm tra tôi",
+  "agent.starter.explainVisualShort": "Vẽ sơ đồ",
+  "notes.notion.tutorialTitle": "Cách xuất từ Notion",
+  "notes.notion.step1": "Mở cơ sở dữ liệu hoặc không gian làm việc trong Notion và chọn ··· → Xuất (hoặc Cài đặt → Chung → Xuất toàn bộ nội dung).",
+  "notes.notion.step2": "Chọn định dạng Markdown và CSV và chọn Tất cả ở mục Bao gồm nội dung để giữ lại ảnh và tệp.",
+  "notes.notion.step3": "Bật Bao gồm trang con để giữ nguyên nội dung trang của từng hàng và các trang lồng nhau.",
+  "notes.notion.step4": "Nhấn Xuất rồi thả tệp .zip tải về vào đây — không cần giải nén các tệp .zip lồng nhau của Notion.",
+  "notes.database.starterSearch": "Thêm hoặc liên kết cơ sở dữ liệu…",
+  "winter.greeting.badge": "Phiên bản mùa đông",
+  "winter.greeting.title": "Giáng sinh vui vẻ",
+  "winter.greeting.subtitle": "Chúng mình đã gói 8 ảnh bìa động mùa đông cho các bộ thẻ của bạn. Mở quà nào!",
+  "winter.greeting.unwrap": "Mở quà",
+  "winter.greeting.later": "Để sau",
+  "winter.greeting.unlockedBadge": "Đã mở khóa 8 ảnh bìa động",
+  "winter.greeting.dressedCount": {
+    "one": "{count} bộ thẻ đã thay áo",
+    "other": "{count} bộ thẻ đã thay áo"
+  },
+  "winter.greeting.equip": "Dùng ảnh bìa",
+  "winter.greeting.equipped": "Đang dùng",
+  "winter.greeting.success": "Bộ thẻ của bạn đã khoác áo mùa đông!",
+  "winter.greeting.noDecksHint": "Tạo bộ thẻ để thử ảnh bìa.",
+  "winter.greeting.explore": "Khám phá bộ thẻ",
+  "winter.greeting.loadError": "Không tải được các bộ thẻ.",
+  "winter.greeting.replay": "Mở lại",
+  "winter.greeting.done": "Xong",
+  "settings.appearance.winter.openGreeting": "Mở thiệp Giáng sinh",
+  "terminal.name": "Cửa sổ dòng lệnh",
+  "terminal.toggle": "Hiện hoặc ẩn cửa sổ dòng lệnh",
+  "terminal.new": "Cửa sổ dòng lệnh mới",
+  "terminal.dock": "Ghim vào Etudex",
+  "terminal.float": "Tách cửa sổ dòng lệnh",
+  "terminal.hide": "Ẩn cửa sổ dòng lệnh",
+  "terminal.exit": "Đã thoát với mã {code}",
+  "terminal.restart": "Khởi động lại",
+  "terminal.limit": "Có thể chạy tối đa 12 cửa sổ dòng lệnh cùng lúc.",
+  "terminal.failed": "Không thể kết nối với cửa sổ dòng lệnh.",
+  "notes.lecture.full": "Bản chép đầy đủ",
+  "notes.lecture.summary": "Ghi chú bài giảng",
+  "notes.lecture.visuals": "Sơ đồ Etudim",
+  "notes.lecture.transcript": "Bản chép",
+  "notes.lecture.startText": "Bắt đầu chép lời",
+  "notes.lecture.start": "Bắt đầu ghi âm",
+  "notes.lecture.options": "Tùy chọn ghi âm",
+  "notes.lecture.model": "Mô hình chép lời",
+  "notes.lecture.choose": "Chọn mô hình…",
+  "notes.lecture.addTo": "Thêm vào trang này",
+  "notes.lecture.original": "Âm thanh gốc",
+  "notes.lecture.dock": "Ghi âm bài giảng",
+  "notes.lecture.resume": "Tiếp tục ghi âm",
+  "notes.lecture.pause": "Tạm dừng ghi âm",
+  "notes.lecture.stop": "Dừng ghi âm",
+  "notes.lecture.wait": "Đang chờ micrô…",
+  "notes.lecture.saving": "Đang lưu âm thanh…",
+  "notes.lecture.play": "Phát âm thanh",
+  "notes.lecture.pauseAudio": "Tạm dừng âm thanh",
+  "notes.lecture.seek": "Vị trí phát",
+  "notes.lecture.speed": "Tốc độ phát",
+  "notes.lecture.transcribe": "Chép lời",
+  "notes.lecture.cancel": "Hủy chép lời",
+  "notes.lecture.audio": "Tùy chọn âm thanh",
+  "notes.lecture.mute": "Tắt tiếng",
+  "notes.lecture.unmute": "Bật tiếng",
+  "notes.lecture.volume": "Âm lượng",
+  "notes.lecture.download": "Tải âm thanh",
+  "notes.lecture.progress": "Đang chép lời {n}/{total}…",
+  "notes.lecture.added": "Đã thêm bản ghi vào {title}",
+  "notes.lecture.silent": "Không phát hiện lời nói",
+  "notes.lecture.transcribed": "Đã thêm bản chép dưới âm thanh",
+  "notes.lecture.loading": "Đang đọc âm thanh…",
+  "notes.lecture.use": "Dùng mô hình",
+  "notes.lecture.below": "Thêm bản chép dưới trình phát.",
+  "notes.lecture.select": "Chọn cách Etude chép lời bản ghi của bạn.",
+  "notes.lecture.create": "Đang tạo ghi chú và sơ đồ…",
+  "notes.lecture.noNotes": "Mô hình không tạo được ghi chú bài giảng có thể sử dụng.",
+  "notes.lecture.noDiagram": "Không có sơ đồ nào được đề xuất cho bài giảng này.",
+  "notes.lecture.invalidDiagram": "Đã bỏ qua một sơ đồ Etudim không hợp lệ.",
+  "notes.lecture.unreadable": "Không thể đọc ghi chú bài giảng do mô hình tạo. Hãy thử một mô hình hỗ trợ JSON.",
+  "notes.lecture.outline": "Dàn ý bài giảng",
+  "notes.lecture.topics": "Chủ đề",
+  "notes.lecture.saved": "Đã lưu âm thanh.",
+  "notes.lecture.share": "Người khác có thể truy cập trang này. Thêm bản ghi và kết quả đã chọn?",
+  "notes.lecture.changed": "Trang hoặc quyền chia sẻ đã thay đổi. Kiểm tra trang trước khi thêm âm thanh.",
+  "notes.lecture.rescue": "Tải một bản sao trước khi đóng Etude.",
+  "notes.lecture.audioOnly": "Chỉ âm thanh. Không gửi yêu cầu AI.",
+  "notes.lecture.speech": "Dịch vụ giọng nói sẽ chép lời khi bạn dừng ghi âm.",
+  "notes.lecture.ai": "Mô hình AI của bạn cũng nhận bản chép.",
+  "notes.lecture.unavailable": "Âm thanh không khả dụng.",
+  "notes.lecture.interrupted": "Micrô đã ngắt kết nối. Đã lưu phần ghi âm trước đó.",
+  "notes.lecture.failed": "Không thể xử lý âm thanh.",
+  "notes.lecture.pending": "Bản ghi chưa được lưu. Hãy kiểm tra trang trước khi đóng.",
+  "notes.lecture.mic": "Cần quyền truy cập micrô qua HTTPS hoặc localhost để ghi âm.",
+  "notes.lecture.empty": "Không nhận được âm thanh từ micrô.",
+  "home.entry.quickTour": "Xem nhanh",
+  "tour.ariaLabel": "Xem nhanh: {title}",
+  "tour.stepProgress": "Bước {current} / {total}",
+  "tour.skip": "Bỏ qua",
+  "tour.skipAria": "Bỏ qua hướng dẫn",
+  "tour.skipTitle": "Bỏ qua (Esc)",
+  "tour.back": "Quay lại",
+  "tour.next": "Tiếp theo",
+  "tour.done": "Xong",
+  "tour.steps.decks.title": "Bộ thẻ & Học tập",
+  "tour.steps.decks.body": "Tạo hoặc ôn thẻ ghi nhớ bất cứ lúc nào — thủ công hoặc nhập tệp .apkg từ Anki.",
+  "tour.steps.market.title": "Market",
+  "tour.steps.market.body": "Khám phá các bộ thẻ tương tác — bản đồ thế giới, piano, bảng tuần hoàn, cờ vua và hơn thế nữa.",
+  "tour.steps.notes.title": "Sổ tay",
+  "tour.steps.notes.body": "Viết ghi chú Markdown thuần, công thức KaTeX, khung vẽ và bảng ngay cạnh các bộ thẻ của bạn.",
+  "tour.steps.agenda.title": "Lịch & AI tùy chọn",
+  "tour.steps.agenda.body": "Phân bổ lượt ôn theo hạn thi, hoặc mở Ask bất cứ khi nào cần hỗ trợ (tắt theo mặc định).",
+  "calendar.rollover.label": "Ngày học vẫn tính là {date} cho đến {hour}",
+  "calendar.rollover.detail": "Ngày học của bạn chuyển sang ngày mới lúc {hour}, nên các thẻ đến hạn lúc này được tính cho {date}. Bạn có thể đổi trong Cài đặt → Học tập.",
+  "calendar.dueBadge.studyTitle": "{count} đến hạn — nhấp để chỉ học các thẻ đến hạn",
+  "calendar.dueBadge.studyRolloverTitle": "{count} đến hạn — nhấp để chỉ học các thẻ đến hạn (ngày học đổi lúc {hour})",
+  "calendar.dueBadge.futureTitle": "{count} đã lên lịch — nhấp để xem các thẻ trong Duyệt",
+  "agent.tool.verb.asked": "Đã hỏi",
+  "agent.question.cardAria": "Câu hỏi",
+  "agent.question.recommended": "Khuyên dùng",
+  "agent.question.other": "Khác…",
+  "agent.question.otherPlaceholder": "Nhập câu trả lời của bạn…",
+  "agent.question.multiHint": "Chọn một hoặc nhiều tùy chọn",
+  "agent.question.skip": "Bỏ qua",
+  "agent.question.skipped": "Đã bỏ qua",
+  "agent.question.submit": "Gửi",
+  "agent.question.back": "Quay lại",
+  "agent.question.next": "Tiếp theo",
+  "agent.question.yes": "Có",
+  "agent.question.no": "Không",
+  "agent.question.stepOf": "{current} / {total}"
 }

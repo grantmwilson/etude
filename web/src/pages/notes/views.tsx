@@ -7,17 +7,17 @@ import { Archive, ArrowUpRight, Check, ChevronRight, Code2, Download, FileCode2,
 import katex from "katex";
 import type { NoteLinkOptions } from "@/editor/note-link";
 import { etudeFetch, withApiToken } from "@/lib/transport";
-import type { SaveState } from "@/lib/note-saver";
+import { deferScene, type SaveState } from "@/lib/note-saver";
 import { api, type CanvasScene, type KanbanBoard, type Note, type NoteDoc, type NoteLook, type NoteSummary } from "@/lib/api";
 import { BANNER_PRESETS } from "@/lib/banner";
-import { useEtudeSrc } from "@/lib/local-url";
+import { saveBlobFile, useEtudeSrc } from "@/lib/local-url";
 import { PatternSvg } from "@/components/profile-header";
 import { NoteEditor, type NoteEditorHandle } from "@/editor/note-editor";
 import { NoteIcon, NoteIconPicker } from "@/editor/note-icon";
+import { DatabaseEditor } from "@/editor/database";
 import { CanvasBoard, exportBoard } from "@/editor/canvas-board";
 import { ArchivedList, KANBAN_CHANGED, KanbanView, kanbanChanged, latestBoard, type KanbanFilter } from "@/editor/kanban-board";
 import { HtmlFrame, PdfDocument } from "@/editor/note-embed";
-import { webChanged } from "@/editor/note-portal";
 import { AnyCodeEditor } from "@/components/live-editor";
 import { createFileEditor, fileLanguage, type FileEditorHandle } from "@/editor/file-editor";
 import { createMarkdownFileEditor } from "@/editor/markdown-file";
@@ -26,18 +26,21 @@ import { copyPath, diskPath } from "@/components/local-files";
 import { setVimMode, useVimMode } from "@/lib/vim";
 import { useScheme } from "@/lib/theme";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { Action, ToolPopover } from "@/components/ui/workspace";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { t, useI18n } from "@/lib/i18n";
 import { EditedBy, ShareBits, ShareCtx, useReadOnly } from "@/components/note-share";
 import { chatKey, dock, dockNode, useDock } from "@/lib/agent-dock";
-import { screenTabs, screenTitle, useScreenRoutes } from "@/lib/screen-tabs";
-import { navigate, ReplaceRouteContext } from "@/lib/router";
+import { ScreenTabContext, screenTabs, screenTitle, useScreenRoutes } from "@/lib/screen-tabs";
+import { clearScreenPanePointer, enterScreenPaneScope, ReplaceRouteContext } from "@/lib/router";
 import { ScreenView } from "@/components/screen-view";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { profileFrom, useAgentProfiles } from "@/lib/agent-profiles";
 import { PaneIdCtx } from "@/lib/pane-zoom";
+import { LazyLectureButton } from "@/lib/lazy-pages";
+import { suppressScrollbar } from "@/lib/scrollbar";
 import { startElementScrollRestore, tabScroll } from "@/lib/tab-scroll";
 import { buildCrumbs, display, fallbackIcon, isFile, isFolder, isMarkdownFile, isWeb, saveSource, saveWrap, sourceOf, wrapOf, type Tree } from "./helpers";
 
@@ -45,6 +48,18 @@ import { buildCrumbs, display, fallbackIcon, isFile, isFolder, isMarkdownFile, i
 export const NoteTabsCtx = createContext<React.ReactNode>(null);
 /** The + that shows when you hover the top bar: a new page in a new tab. */
 export const NotePlusCtx = createContext<React.ReactNode>(null);
+/** Desktop / iPad sidebar-tree drawer toggle on the left of the top bar when no drawer is docked. */
+export const NoteDrawerCtx = createContext<React.ReactNode>(null);
+
+export function NotebookBack({ onBack }: { onBack?: () => void }) {
+  const { t } = useI18n();
+  if (!onBack) return null;
+  return (
+    <button type="button" className="note-back" onClick={onBack} aria-label={t("notes.view.backToNotebookAria")}>
+      <ChevronRight className="size-4 rotate-180" /> {t("notes.notebook")}
+    </button>
+  );
+}
 
 // ---------------------------------------------------------------- shared breadcrumbs
 
@@ -66,20 +81,42 @@ export function NoteBreadcrumbs({
 }) {
   const { t } = useI18n();
   const navRef = useRef<HTMLElement>(null);
-  const [narrow, setNarrow] = useState(false);
+  // 0: wide (>=520px), 1: narrow (380..519px), 2: compact (<380px)
+  const [sizeTier, setSizeTier] = useState<0 | 1 | 2>(0);
 
   useEffect(() => {
     const el = navRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const host = el.parentElement ?? el;
-    const update = () => setNarrow(host.clientWidth > 0 && host.clientWidth < 520);
-    update();
-    const ro = new ResizeObserver(update);
+    const applyWidth = (w: number) => {
+      const next: 0 | 1 | 2 = w > 0 && w < 380 ? 2 : w > 0 && w < 520 ? 1 : 0;
+      setSizeTier((prev) => (prev === next ? prev : next));
+    };
+    applyWidth(host.clientWidth);
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const w = entry?.contentBoxSize?.[0]?.inlineSize ?? host.clientWidth;
+      applyWidth(w);
+    });
     ro.observe(host);
     return () => ro.disconnect();
   }, []);
 
+  const narrow = sizeTier >= 1;
+  const compact = sizeTier === 2;
+
   const { head, middle, tail } = useMemo(() => {
+    // Tight pane widths (e.g. split pane or iPad with docked drawer): collapse ancestors into the menu so titles never crush to 1 letter.
+    if (compact && current != null && crumbs.length >= 1) {
+      return { head: null as NoteSummary | null, middle: crumbs, tail: [] as NoteSummary[] };
+    }
+    if ((compact || narrow) && crumbs.length >= 2) {
+      return {
+        head: null as NoteSummary | null,
+        middle: crumbs.slice(0, -1),
+        tail: crumbs.slice(-1),
+      };
+    }
     const totalChars = crumbs.reduce((n, c) => n + display(c).length, 0) + (current?.length ?? 0);
     const shouldCollapse =
       crumbs.length >= 4 ||
@@ -93,14 +130,14 @@ export function NoteBreadcrumbs({
       middle: crumbs.slice(1, Math.max(1, crumbs.length - keepTail)),
       tail: crumbs.slice(Math.max(1, crumbs.length - keepTail)),
     };
-  }, [crumbs, current, narrow]);
+  }, [crumbs, current, narrow, compact]);
 
   const crumbItem = (c: NoteSummary, showSep: boolean) => (
     <span key={c.id} className="flex min-w-0 shrink items-center gap-0.5">
       <button
         type="button"
         title={display(c)}
-        className="max-w-[180px] truncate rounded-md px-1.5 py-0.5 transition-colors hover:bg-foreground/[0.06] hover:text-foreground outline-ring focus-visible:outline-2"
+        className="max-w-[160px] min-w-[3.5ch] truncate rounded-md px-1.5 py-0.5 transition-colors hover:bg-foreground/[0.06] hover:text-foreground outline-ring focus-visible:outline-2"
         onClick={() => onPick(c.id)}
       >
         {display(c)}
@@ -138,7 +175,7 @@ export function NoteBreadcrumbs({
         </span>
       )}
       {tail.map((c, i) => crumbItem(c, i < tail.length - 1 || current != null))}
-      {current != null && <span className={cn("min-w-0 truncate px-1.5 text-foreground/80", currentClassName)}>{current}</span>}
+      {current != null && <span className={cn("min-w-[6ch] max-w-full truncate px-1.5 text-foreground/80", currentClassName)}>{current}</span>}
     </nav>
   );
 }
@@ -166,16 +203,16 @@ export function FolderView({ folder, kids, onPick, onAdd, onAddMarkdown, onAddFo
   const folderDesc = kids.length
     ? t(folder.local ? "notes.folder.descLocal" : "notes.folder.descCollection", { count: kids.length, n: fmtNumber(kids.length) })
     : t(folder.local ? "notes.folder.descLocalEmpty" : "notes.folder.descCollectionEmpty");
+  const strip = useContext(NoteTabsCtx);
+  const plus = useContext(NotePlusCtx);
+  const drawer = useContext(NoteDrawerCtx);
   return (
     <article className="note-page">
       <div className="note-topbar">
-        {onBack && (
-          <button type="button" className="note-back" onClick={onBack} aria-label={t("notes.view.backToNotebookAria")}>
-            <ChevronRight className="size-4 rotate-180" /> {t("notes.notebook")}
-          </button>
-        )}
-        {useContext(NoteTabsCtx)}
-        {useContext(NotePlusCtx)}
+        <NotebookBack onBack={onBack} />
+        {drawer}
+        {strip ?? <span className="ns-tabname"><span className="truncate">{display(folder)}</span></span>}
+        {plus}
         <span className="flex-1" />
         <span className="flex shrink-0 items-center gap-2">
           <ShareBits note={folder} />
@@ -239,11 +276,11 @@ export function CoverPicker({ onPick, onUpload, onRemove, hasCover }: { onPick(i
         ))}
       </div>
       <div className="flex gap-2">
-        <button type="button" onClick={() => file.current?.click()} className="lib-raised inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-[9px] text-[13px] font-[600]">
+        <Action variant="outline" onClick={() => file.current?.click()} className="flex-1 justify-center gap-2">
           <ImagePlus className="size-4" /> {t("notes.view.uploadPicture")}
-        </button>
+        </Action>
         {hasCover && onRemove && (
-          <button type="button" onClick={onRemove} className="h-9 rounded-[9px] px-3 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground">{t("notes.view.removeCover")}</button>
+          <Action variant="ghost" onClick={onRemove} className="text-muted-foreground hover:text-foreground">{t("notes.view.removeCover")}</Action>
         )}
       </div>
       <input ref={file} type="file" accept="image/*" className="hidden" onChange={(e) => (e.target.files?.[0] && onUpload(e.target.files[0]), (e.target.value = ""))} />
@@ -305,7 +342,8 @@ export function titleHint(typed: string, name: string): string {
 
 const FIND_KEYS = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? { find: "⌘F", replace: "⇧⌘H" } : { find: "Ctrl+F", replace: "Ctrl+H" };
 
-export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveState, onPick, links, onIcon, onLook, onBack, editorRef }: {
+export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveState, onPick, links, onIcon, onLook, onBack, editorRef, flushLecture }: {
+  flushLecture(): Promise<void>;
   note: Note;
   /** The pane's hold on the editor, to put in a page saved somewhere else. */
   editorRef?: React.MutableRefObject<NoteEditorHandle | null>;
@@ -319,7 +357,7 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
   onTitle(t: string): void;
   /** A page kept as a file: its own title, which leaves the file's name alone. */
   onPageTitle(t: string): void;
-  onDoc(d: NoteDoc): void;
+  onDoc(d: NoteDoc | (() => NoteDoc)): void;
   saveState: SaveState;
   onPick(id: string): void;
 }) {
@@ -334,10 +372,11 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
   // A page kept as a file shows the title it was given, never its file's name; that name is only suggested.
   const onDisk = !!note.local;
   const [titleText, setTitleText] = useState(onDisk ? (note.local?.pageTitle ?? "") : note.title);
-  // Its title changed somewhere else (another device, an agent): follow it, unless it's being typed here.
+  // Its title changed somewhere else (sidebar rename, another device, an agent): follow it, unless it's being typed here.
   useEffect(() => {
-    if (onDisk && document.activeElement !== title.current) setTitleText(note.local?.pageTitle ?? "");
-  }, [note.local?.pageTitle]);
+    if (document.activeElement === title.current) return;
+    setTitleText(onDisk ? (note.local?.pageTitle ?? "") : note.title);
+  }, [onDisk, note.title, note.local?.pageTitle]);
   // A new, empty page starts in its title.
   useEffect(() => {
     if ((onDisk ? !titleText : !note.title) && !note.text && !note.share?.readonly) title.current?.focus();
@@ -350,6 +389,8 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
     el.style.height = "0";
     el.style.height = `${Math.max(el.scrollHeight, hintRef.current?.offsetHeight ?? 0)}px`;
   }, [titleText, hint]);
+  const onEscapeUp = useCallback(() => title.current?.focus(), []);
+  const editorPage = useMemo(() => ({ id: note.id, title: titleText || note.title }), [note.id, titleText, note.title]);
   const takeHint = () => {
     setTitleText(note.title);
     onPageTitle(note.title);
@@ -358,6 +399,14 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
   const kids = tree.get(note.id) ?? [];
   const [icon, setIcon] = useState(note.icon);
   const [look, setLook] = useState<NoteLook>(note.look ?? {});
+  const noteLookKey = JSON.stringify(note.look ?? {});
+  useEffect(() => {
+    setIcon(note.icon);
+  }, [note.icon]);
+  useEffect(() => {
+    setLook(note.look ?? {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteLookKey]);
   const [iconOpen, setIconOpen] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
   const setL = (patch: Partial<NoteLook>, save = true) => {
@@ -384,23 +433,22 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
   const dragCover = useCoverDrag(look.cover, (y, done) => look.cover?.kind === "image" && setL({ cover: { ...look.cover, y: Math.round(y * 10) / 10 } }, done));
   const strip = useContext(NoteTabsCtx);
   const plus = useContext(NotePlusCtx);
+  const drawer = useContext(NoteDrawerCtx);
   const shareNow = useContext(ShareCtx)?.shareOf(note.id) ?? note.share;
   const showPath = !!strip && crumbs.length > 0;
   const lookClass = cn("note-sheet", look.width && look.width !== "normal" && `is-${look.width}`, look.font && `font-${look.font}`, look.size && `size-${look.size}`, look.cover && "has-cover", icon && "has-icon", showPath && !look.cover && "has-path");
   return (
     <article className={cn("note-page", strip && "has-tabs")}>
       <div className="note-topbar">
-        {onBack && (
-          <button type="button" className="note-back" onClick={onBack} aria-label={t("notes.view.backToNotebookAria")}>
-            <ChevronRight className="size-4 rotate-180" /> {t("notes.notebook")}
-          </button>
-        )}
-        {strip ?? <NoteBreadcrumbs crumbs={crumbs} current={crumbs.length > 0 ? display({ title: titleText }) : null} onPick={onPick} />}
+        <NotebookBack onBack={onBack} />
+        {drawer}
+        {strip ?? (crumbs.length > 0 ? <NoteBreadcrumbs crumbs={crumbs} current={display({ title: titleText })} onPick={onPick} /> : null)}
         {plus}
         <span className="flex shrink-0 items-center gap-2">
           <EditedBy note={note} />
           {!ro && <span className={cn("note-save", saveState)} aria-live="polite">{saveState === "saving" ? t("notes.save.saving") : saveState === "error" ? t("notes.save.error") : t("notes.save.saved")}</span>}
           <ShareBits note={note} />
+          {!ro && <LazyLectureButton id={note.id} title={titleText} shared={!!shareNow} editor={ed} flush={flushLecture} />}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={t("notes.view.pageOptionsAria")} className="note-row-act is-visible"><MoreHorizontal className="size-4" /></button>
@@ -454,9 +502,9 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
               <PopoverTrigger asChild>
                 <button type="button" className="note-cover-btn" onPointerDown={(e) => e.stopPropagation()}>{t("notes.view.changeCover")}</button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-auto p-3">
+              <ToolPopover align="end" className="w-auto p-3">
                 <CoverPicker hasCover onPick={(id) => (setL({ cover: { kind: "preset", id } }), setCoverOpen(false))} onUpload={(f) => void upload(f)} onRemove={() => (setL({ cover: undefined }), setCoverOpen(false))} />
-              </PopoverContent>
+              </ToolPopover>
             </Popover>
             {look.cover.kind === "image" && <span className="note-cover-hint">{t("notes.view.dragCoverHint")}</span>}
           </div>}
@@ -482,9 +530,9 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
               <PopoverTrigger asChild>
                 <button type="button" className="note-addon"><Smile className="size-3.5" /> {t("notes.view.addIcon")}</button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-auto p-2">
+              <ToolPopover align="start" className="w-auto p-2">
                 <NoteIconPicker icon={null} onPick={pickIcon} onRemove={() => pickIcon(null)} />
-              </PopoverContent>
+              </ToolPopover>
             </Popover>
           )}
           {!look.cover && (
@@ -492,9 +540,9 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
               <PopoverTrigger asChild>
                 <button type="button" className="note-addon"><ImagePlus className="size-3.5" /> {t("notes.view.addCover")}</button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-auto p-3">
+              <ToolPopover align="start" className="w-auto p-3">
                 <CoverPicker hasCover={false} onPick={(id) => (setL({ cover: { kind: "preset", id } }), setCoverOpen(false))} onUpload={(f) => void upload(f)} />
-              </PopoverContent>
+              </ToolPopover>
             </Popover>
           )}
         </div>}
@@ -504,9 +552,9 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
             <PopoverTrigger asChild>
               <button type="button" className="note-page-icon" aria-label={t("notes.view.changeIconAria")}><NoteIcon icon={icon} size={72} /></button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-auto p-2">
+            <ToolPopover align="start" className="w-auto p-2">
               <NoteIconPicker icon={icon} onPick={pickIcon} onRemove={() => pickIcon(null)} />
-            </PopoverContent>
+            </ToolPopover>
           </Popover>
         )}
         <div className="note-title-box">
@@ -552,7 +600,7 @@ export function PageView({ note, tree, all, onTitle, onPageTitle, onDoc, saveSta
         />
         </div>
         </div>
-        <NoteEditor key={note.id} doc={note.doc} onChange={onDoc} editorRef={ed} onEscapeUp={() => title.current?.focus()} links={links} page={{ id: note.id, title: titleText || note.title }} editable={!ro} shared={!!shareNow} findDock={findDock} />
+        <NoteEditor key={note.id} doc={note.doc} onChangeLazy={onDoc} editorRef={ed} onEscapeUp={onEscapeUp} links={links} page={editorPage} editable={!ro} shared={!!shareNow} findDock={findDock} />
         <Backlinks id={note.id} title={titleText || note.title} onPick={onPick} />
         {kids.length > 0 && (
           <div className="note-subpages">
@@ -574,15 +622,9 @@ export async function exportNote(note: Note, format: "md" | "html") {
   try {
     const res = await etudeFetch(api.noteExportUrl(note.id, format));
     if (!res.ok) throw new Error(res.statusText);
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement("a");
-    a.href = url;
     const base = (note.title.trim() || (isFile(note) ? t("notes.untitled.file") : t("notes.untitled.page"))).replace(/[\\/:*?"<>|]+/g, " ").trim();
-    a.download = note.local ? note.local.name : isFile(note) ? base : `${base.replace(/\.html?$/i, "")}.${note.kind === "canvas" ? "excalidraw" : note.kind === "pdf" ? "pdf" : note.kind === "web" ? "html" : note.kind === "kanban" ? "md" : format}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const filename = note.local ? note.local.name : isFile(note) ? base : `${base.replace(/\.html?$/i, "")}.${note.kind === "canvas" ? "excalidraw" : note.kind === "pdf" ? "pdf" : note.kind === "web" ? "html" : note.kind === "kanban" ? "md" : format}`;
+    await saveBlobFile(await res.blob(), filename);
   } catch (e) {
     toast.error(t("notes.view.exportError", { error: (e as Error).message }));
   }
@@ -635,7 +677,8 @@ export function Backlinks({ id, title, onPick }: { id: string; title: string; on
 // ---------------------------------------------------------------- a canvas
 
 /** A canvas note: its title in the top bar and the board filling the rest of the screen. */
-export function CanvasView({ note, all, onScene, saveState, onPick }: {
+export function CanvasView({ note, all, onScene, saveState, onPick, onBack }: {
+  onBack?: () => void;
   note: Note;
   all: NoteSummary[];
   onTitle(t: string): void;
@@ -650,12 +693,15 @@ export function CanvasView({ note, all, onScene, saveState, onPick }: {
   const crumbs = useMemo(() => buildCrumbs(all, note.parentId), [all, note.parentId]);
   const strip = useContext(NoteTabsCtx);
   const plus = useContext(NotePlusCtx);
+  const drawer = useContext(NoteDrawerCtx);
   const ro = useReadOnly(note);
   const canvasShared = !!(useContext(ShareCtx)?.shareOf(note.id) ?? note.share);
   return (
     <article className="note-page note-canvas-page">
       <div className="note-topbar">
-        {strip ?? <NoteBreadcrumbs crumbs={crumbs} current={crumbs.length > 0 ? display({ title: noteTitle }) : null} onPick={onPick} />}
+        <NotebookBack onBack={onBack} />
+        {drawer}
+        {strip ?? <NoteBreadcrumbs crumbs={crumbs} current={display({ title: noteTitle, kind: "canvas" })} onPick={onPick} />}
         {plus}
         <span className="flex-1" />
         <span className="flex shrink-0 items-center gap-2">
@@ -674,7 +720,40 @@ export function CanvasView({ note, all, onScene, saveState, onPick }: {
           </DropdownMenu>
         </span>
       </div>
-      <CanvasBoard key={`${note.id}:${ro}`} scene={note.scene!} onChange={onScene} name={noteTitle} onApi={(a) => (xapi.current = a)} className="note-canvas-full" readOnly={ro} presenceNote={canvasShared ? note.id : undefined} stateKey={note.id} />
+      <CanvasBoard key={`${note.id}:${ro}`} scene={note.scene!} onChange={onScene}
+        onPrepare={(prepare, draft) => onScene(deferScene(draft, prepare))}
+        name={noteTitle} onApi={(a) => (xapi.current = a)} className="note-canvas-full" readOnly={ro} presenceNote={canvasShared ? note.id : undefined} stateKey={note.id} />
+    </article>
+  );
+}
+
+// ---------------------------------------------------------------- a database
+
+export function DatabaseNoteView({ note, all, links, onPick, onBack, onSaved }: {
+  note: Note;
+  all: NoteSummary[];
+  links: NoteLinkOptions;
+  onPick(id: string): void;
+  onBack?: () => void;
+  onSaved(note: Note): void;
+}) {
+  const strip = useContext(NoteTabsCtx);
+  const drawer = useContext(NoteDrawerCtx);
+  const plus = useContext(NotePlusCtx);
+  return (
+    <article className="note-page note-canvas-page db-page">
+      <div className="note-topbar">
+        {onBack && <button type="button" className="note-back" onClick={onBack} aria-label={t("notes.view.backToNotebookAria")}>
+          <ChevronRight className="size-4 rotate-180" /> {t("notes.notebook")}
+        </button>}
+        {drawer}
+        {strip ?? <NoteBreadcrumbs crumbs={buildCrumbs(all, note.parentId)} current={display(note)} onPick={onPick} />}
+        {plus}
+        <span className="flex-1" />
+        <EditedBy note={note} />
+        <ShareBits note={note} />
+      </div>
+      <DatabaseEditor source={note} all={all} links={links} onSaved={onSaved} renderEditor={(p) => <NoteEditor {...p} />} />
     </article>
   );
 }
@@ -695,7 +774,7 @@ export function KanbanNoteView({ note, all, saveState, onPick, onTitle, onPageTi
   onBack?: () => void;
 }) {
   const { t } = useI18n();
-  const [board, setBoard] = useState<KanbanBoard>(() => latestBoard(note.id) ?? note.board!);
+  const [board, setBoard] = useState<KanbanBoard>(() => latestBoard(note.id, note.updated) ?? note.board!);
   // A board kept as a file shows the title it was given; its file's name is only suggested (see titleHint).
   const onDisk = !!note.local;
   const [titleText, setTitleText] = useState(onDisk ? (note.local?.pageTitle ?? "") : note.title);
@@ -723,13 +802,14 @@ export function KanbanNoteView({ note, all, saveState, onPick, onTitle, onPageTi
   const change = useCallback(
     (b: KanbanBoard) => {
       setBoard(b);
-      kanbanChanged(note.id, b, me.current);
+      kanbanChanged(note.id, b, me.current, { updated: note.updated, dirty: true, origin: board });
       onBoard(b);
     },
-    [note.id, onBoard],
+    [note.id, note.updated, board, onBoard],
   );
   const strip = useContext(NoteTabsCtx);
   const plus = useContext(NotePlusCtx);
+  const drawer = useContext(NoteDrawerCtx);
   const ro = useReadOnly(note);
   const used = board.labels.filter((l) => Object.values(board.cards).some((c) => c.labels.includes(l.id)));
   const toggleLabel = (id: string) =>
@@ -741,11 +821,8 @@ export function KanbanNoteView({ note, all, saveState, onPick, onTitle, onPageTi
   return (
     <article className="note-page note-canvas-page kb-page">
       <div className="note-topbar">
-        {onBack && (
-          <button type="button" className="note-back" onClick={onBack} aria-label={t("notes.view.backToNotebookAria")}>
-            <ChevronRight className="size-4 rotate-180" /> {t("notes.notebook")}
-          </button>
-        )}
+        <NotebookBack onBack={onBack} />
+        {drawer}
         {strip ?? <NoteBreadcrumbs crumbs={crumbs} current={display({ title: titleText, kind: "kanban" })} onPick={onPick} />}
         {plus}
         <span className="flex-1" />
@@ -759,10 +836,10 @@ export function KanbanNoteView({ note, all, saveState, onPick, onTitle, onPageTi
                 <Archive className="size-4" />
               </button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="kb-pop w-72 p-1.5">
+            <ToolPopover align="end" className="kb-pop w-72 p-1.5">
               <div className="kb-pop-label">{t("notes.view.archivedCards")}</div>
               <ArchivedList board={board} onChange={change} />
-            </PopoverContent>
+            </ToolPopover>
           </Popover>}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -827,16 +904,19 @@ export function KanbanNoteView({ note, all, saveState, onPick, onTitle, onPageTi
 // ---------------------------------------------------------------- a PDF
 
 /** A PDF note: its title in the top bar and the document filling the rest, like opening the file itself. */
-export function PdfNoteView({ note, all, onPick }: { note: Note; all: NoteSummary[]; onPick(id: string): void }) {
+export function PdfNoteView({ note, all, onPick, onBack }: { note: Note; all: NoteSummary[]; onPick(id: string): void; onBack?: () => void }) {
   const { t } = useI18n();
   const url = useEtudeSrc(note.src ?? (note.file ? `/media/${note.file}` : null));
   const [ctl, setCtl] = useState<HTMLSpanElement | null>(null);
   const crumbs = useMemo(() => buildCrumbs(all, note.parentId), [all, note.parentId]);
   const strip = useContext(NoteTabsCtx);
   const plus = useContext(NotePlusCtx);
+  const drawer = useContext(NoteDrawerCtx);
   return (
     <article className="note-page note-canvas-page note-pdf-note">
       <div className="note-topbar">
+        <NotebookBack onBack={onBack} />
+        {drawer}
         {strip}
         {!strip && <NoteBreadcrumbs crumbs={crumbs} current={display(note)} onPick={onPick} />}
         {plus}
@@ -911,6 +991,7 @@ export function FileView({ note, all, onTitle, onContent, saveState, onPick, onS
   const crumbs = useMemo(() => buildCrumbs(all, note.parentId), [all, note.parentId]);
   const strip = useContext(NoteTabsCtx);
   const plus = useContext(NotePlusCtx);
+  const drawer = useContext(NoteDrawerCtx);
   const ro = useReadOnly(note) || !!note.local?.locked;
   const path = diskPath(note, all);
   useLayoutEffect(() => {
@@ -1040,11 +1121,8 @@ export function FileView({ note, all, onTitle, onContent, saveState, onPick, onS
   return (
     <article className={cn("note-page note-canvas-page note-file-page", live && "note-md-page")}>
       <div className="note-topbar">
-        {onBack && (
-          <button type="button" className="note-back" onClick={onBack} aria-label={t("notes.view.backToNotebookAria")}>
-            <ChevronRight className="size-4 rotate-180" /> {t("notes.notebook")}
-          </button>
-        )}
+        <NotebookBack onBack={onBack} />
+        {drawer}
         {strip}
         {!strip && <NoteBreadcrumbs crumbs={crumbs} current={(live ? note.title : fileName) || t("notes.untitled.file")} onPick={onPick} currentClassName={!live ? "note-file-name" : undefined} />}
         {plus}
@@ -1117,6 +1195,7 @@ export function WebNoteView({ note, all, saveState, onPick, onContent, onBack }:
   const crumbs = useMemo(() => buildCrumbs(all, note.parentId), [all, note.parentId]);
   const strip = useContext(NoteTabsCtx);
   const plus = useContext(NotePlusCtx);
+  const drawer = useContext(NoteDrawerCtx);
   // It follows the code after a short pause, so it doesn't restart on every key.
   useEffect(() => {
     if (html === shown) return;
@@ -1129,18 +1208,15 @@ export function WebNoteView({ note, all, saveState, onPick, onContent, onBack }:
     if (!touched.current && note.content !== null && note.content !== html) (setHtml(note.content), setShown(note.content));
   }, [note.content]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (saveState === "saved" && touched.current) webChanged(note.id);
-  }, [saveState, note.id]);
+    if (saveState === "saved") touched.current = false;
+  }, [saveState]);
   const toggleCode = () => setCode((c) => (localStorage.setItem("etude.web.code", c ? "0" : "1"), !c));
   const ro = useReadOnly(note);
   return (
     <article className="note-page note-canvas-page note-web-page">
       <div className="note-topbar">
-        {onBack && (
-          <button type="button" className="note-back" onClick={onBack} aria-label={t("notes.view.backToNotebookAria")}>
-            <ChevronRight className="size-4 rotate-180" /> {t("notes.notebook")}
-          </button>
-        )}
+        <NotebookBack onBack={onBack} />
+        {drawer}
         {strip ?? <NoteBreadcrumbs crumbs={crumbs} current={display({ title: noteTitle, kind: "web" })} onPick={onPick} />}
         {plus}
         <span className="flex-1" />
@@ -1237,36 +1313,47 @@ export function NewFileDialog({ open, onClose, onCreate }: { open: boolean; onCl
 
 // ---------------------------------------------------------------- embedded screen & chat tabs
 
-/** A screen (Library, Browse, Stats…) in a tab: the pane's top bar with its tabs, then the screen. */
-export function ScreenPane({ id, focused = true, strip, plus }: { id: string; focused?: boolean; strip: React.ReactNode; plus: React.ReactNode }) {
+/** A screen (Library, Browse, Stats…) in a split Workbench tab: keeps its own route & internal navigation inside this pane. */
+export function ScreenPane({ id, drawer, strip, plus }: { id: string; focused?: boolean; drawer?: React.ReactNode; strip: React.ReactNode; plus: React.ReactNode }) {
   const routes = useScreenRoutes();
   const route = routes[id] ?? "/";
-  const focusedRef = useRef(focused);
-  focusedRef.current = focused;
   const replaceRoute = useCallback(
     (to: string) => {
       screenTabs.go(id, to);
-      if (focusedRef.current) navigate(to, { replace: true });
     },
     [id],
   );
+  useEffect(() => () => clearScreenPanePointer(id), [id]);
+  const scope = useCallback(() => enterScreenPaneScope(id), [id]);
   const top = (
     <div className="note-topbar">
-      {strip ?? <span className="ns-tabname">{screenTitle(route)}</span>}
+      {drawer}
+      {strip ?? <span className="ns-tabname"><span className="truncate">{screenTitle(route)}</span></span>}
       {plus}
       <span />
     </div>
   );
   return (
     <ReplaceRouteContext.Provider value={replaceRoute}>
-      <ScreenView route={route} top={top} />
+      <div
+        data-screen-pane={id}
+        className="contents"
+        onClickCapture={scope}
+        onKeyDownCapture={scope}
+        onSubmitCapture={scope}
+        onChangeCapture={scope}
+      >
+        <ScreenTabContext.Provider value={id}>
+          <ScreenView route={route} top={top} />
+        </ScreenTabContext.Provider>
+      </div>
     </ReplaceRouteContext.Provider>
   );
 }
 
 /** A chat open as a tab: the pane's top bar, and under it the chat's own box (kept mounted in its pane while
  *  backgrounded so widget iframes never reload and scroll position never jumps on tab switch). */
-export function ChatPage({ id, active = true, strip, plus, onFocus }: { id: string; active?: boolean; strip: React.ReactNode; plus: React.ReactNode; onFocus(): void }) {
+export function ChatPage({ id, active = true, roomActive = true, drawer, strip, plus, onFocus }: { id: string; active?: boolean; roomActive?: boolean; drawer?: React.ReactNode; strip: React.ReactNode; plus: React.ReactNode; onFocus(): void }) {
   const { t } = useI18n();
   const key = chatKey(id);
   const meta = useDock().metas[key];
@@ -1283,7 +1370,10 @@ export function ChatPage({ id, active = true, strip, plus, onFocus }: { id: stri
       el.appendChild(node);
       // A box that just mounted or moved from another pane starts at its top: back to the newest message.
       const log = node.querySelector<HTMLElement>("[data-agent-scroll]");
-      if (log) log.scrollTop = log.scrollHeight;
+      if (log) {
+        suppressScrollbar(log);
+        log.scrollTop = log.scrollHeight;
+      }
     }
     // The chat isn't this pane's child for React, so the pane hears about clicks and focus from the box itself.
     const f = () => focusPane.current();
@@ -1300,7 +1390,7 @@ export function ChatPage({ id, active = true, strip, plus, onFocus }: { id: stri
   }, [key]);
   useLayoutEffect(() => {
     const box = pageRef.current;
-    dock.setShown(key, active);
+    dock.setShown(key, active && roomActive);
     if (!box) return;
     if (active) {
       box.style.height = "";
@@ -1313,16 +1403,17 @@ export function ChatPage({ id, active = true, strip, plus, onFocus }: { id: stri
       box.style.height = paneH > 0 ? `calc(${paneH}px / var(--pane-zoom, 1))` : "";
       box.inert = true;
     }
-  }, [key, active]);
+  }, [key, active, roomActive]);
   const slot = useCallback((el: HTMLElement | null) => dock.setSlot(key, active ? el : null), [key, active]);
   return (
     <div ref={pageRef} className={cn("note-canvas-page note-chat-page", !active && "is-hidden")} aria-hidden={!active || undefined}>
       <div className="note-topbar">
         {active ? (
           <>
+            {drawer}
             {strip ?? (
               <span className="ns-tabname">
-                <AgentAvatar profile={profileFrom(profiles, meta?.profile || null)} size={16} /> {meta?.title || t("notes.tabs.newChat")}
+                <AgentAvatar profile={profileFrom(profiles, meta?.profile || null)} size={16} /> <span className="truncate">{meta?.title || t("notes.tabs.newChat")}</span>
               </span>
             )}
             {plus}

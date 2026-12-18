@@ -1,7 +1,7 @@
 // Sandboxed card/plugin/course frames, preview docs, runtime/vendor/type-asset/media serving, and SPA fallback.
 // Mounted LAST so the SPA catch-all `*` route never shadows any API or asset route.
 import type { Hono } from "hono";
-import { existsSync, statSync } from "node:fs";
+import { statSync, type Stats } from "node:fs";
 import { dirname, join, normalize, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import { EtudeError } from "../core/engine.ts";
@@ -10,7 +10,7 @@ import { ASSET_NAME, assetMime } from "../core/assets.ts";
 import { pluginsFor } from "../core/plugins.ts";
 import { coursesFor } from "../core/courses.ts";
 import { runFrameHtml } from "../core/run-frame.ts";
-import { cardFrame, courseCsp, courseFrame, deckHomeFrame, pluginControllerFrame, pluginCsp, pluginViewFrame } from "./frame.ts";
+import { cardFrame, courseCsp, courseFrame, deckHomeFrame, frameDocCsp, pluginControllerFrame, pluginCsp, pluginViewFrame } from "./frame.ts";
 import { pyodideFile } from "./pyodide.ts";
 import { body } from "./http.ts";
 import { FRAME_HEADERS, publicBase, ROOT, sendFile, type RouteContext } from "./route-ctx.ts";
@@ -32,6 +32,20 @@ function withAppCsp(res: Response, path: string, appCsp: string): Response {
   return res;
 }
 
+/** Vite emits content-hashed static files under `assets/`; handle both POSIX `/` and Windows `\`. */
+export function isImmutableAssetRel(rel: string, pathSep = sep): boolean {
+  return rel.startsWith("assets/") || rel.startsWith(`assets${pathSep}`);
+}
+
+function statFile(full: string): Stats | null {
+  try {
+    const st = statSync(full);
+    return st.isFile() ? st : null;
+  } catch {
+    return null;
+  }
+}
+
 export function frameRoutes(app: Hono, ctx: RouteContext) {
   const { etude, opts, appCsp } = ctx;
   const plugins = pluginsFor(etude);
@@ -40,17 +54,22 @@ export function frameRoutes(app: Hono, ctx: RouteContext) {
   // --------------------------------------------- card frames and runtime
   const frameAssets = (id: string) => ({ type: id, files: etude.typeAssets(id) });
   // Runs code from a note's code blocks (src/core/run-frame.ts): sandboxed, no access to the app.
-  app.get("/frame/run", (c) => c.body(runFrameHtml(publicBase(c)), 200, FRAME_HEADERS));
+  app.get("/frame/run", (c) => c.body(runFrameHtml(publicBase(c, opts.allowHosts)), 200, FRAME_HEADERS));
   app.get("/frame/:type", (c) => {
     const def = etude.type(c.req.param("type"));
-    const base = publicBase(c);
+    const base = publicBase(c, opts.allowHosts);
     return c.body(cardFrame(def, base, frameAssets(def.id)), 200, FRAME_HEADERS);
   });
   app.get("/frame-home/:name", (c) => {
-    const deckName = decodeURIComponent(c.req.param("name"));
+    let deckName: string;
+    try {
+      deckName = decodeURIComponent(new URL(c.req.url).pathname.split("/").at(-1)!);
+    } catch {
+      return c.text("invalid deck name encoding", 400);
+    }
     const tpl = etude.deckHomeTemplate(deckName);
     if (!tpl) return c.text("this deck has no custom home", 404);
-    const base = publicBase(c);
+    const base = publicBase(c, opts.allowHosts);
     return c.body(deckHomeFrame(tpl.template, base, tpl.typeId ? frameAssets(tpl.typeId) : undefined), 200, FRAME_HEADERS);
   });
   app.get("/frame-plugin/:id/main", (c) => {
@@ -79,7 +98,7 @@ export function frameRoutes(app: Hono, ctx: RouteContext) {
     const pkg = courses.packageOf(id);
     if (!pkg) return c.text("course not found", 404);
     courses.touchOpened(id);
-    const origin = new URL(publicBase(c)).origin;
+    const origin = new URL(publicBase(c, opts.allowHosts)).origin;
     return c.body(courseFrame(pkg.manifest.id, pkg.html, origin), 200, {
       ...FRAME_HEADERS,
       "Content-Security-Policy": `sandbox allow-scripts allow-pointer-lock; ${courseCsp(origin)}`,
@@ -99,15 +118,35 @@ export function frameRoutes(app: Hono, ctx: RouteContext) {
   });
   app.get("/frame-doc/:id", (c) => {
     const html = docs.get(c.req.param("id"));
-    return html === undefined ? c.text("not found", 404) : c.body(html, 200, FRAME_HEADERS);
+    return html === undefined
+      ? c.text("not found", 404)
+      : c.body(html, 200, {
+          ...FRAME_HEADERS,
+          "Content-Security-Policy": frameDocCsp(publicBase(c, opts.allowHosts)),
+        });
   });
   // The type editor previews unsaved code: it posts the definition and gets a frame back.
   app.post("/api/frame", async (c) => {
     const b = await body(c);
-    const base = publicBase(c);
+    const def = b?.def;
+    if (
+      !def ||
+      typeof def !== "object" ||
+      Array.isArray(def) ||
+      !def.template ||
+      typeof def.template !== "object" ||
+      Array.isArray(def.template) ||
+      typeof def.template.html !== "string" ||
+      (def.template.css != null && typeof def.template.css !== "string") ||
+      (def.template.js != null && typeof def.template.js !== "string") ||
+      (def.id != null && typeof def.id !== "string")
+    ) {
+      throw new EtudeError("def must be a card type definition object with template.html", 400);
+    }
+    const base = publicBase(c, opts.allowHosts);
     // An unsaved edit of a stored type still reaches the stored assets.
-    const id = typeof b.def?.id === "string" ? b.def.id : "";
-    return c.json({ html: cardFrame(b.def, base, frameAssets(id)) });
+    const id = typeof def.id === "string" ? def.id : "";
+    return c.json({ html: cardFrame(def, base, frameAssets(id)) });
   });
 
   // ----------------------------------------- runtime, type assets, media
@@ -171,19 +210,41 @@ export function frameRoutes(app: Hono, ctx: RouteContext) {
     c.header("Content-Security-Policy", "default-src 'none'; sandbox");
     c.header("X-Content-Type-Options", "nosniff");
     // A file that isn't here may still be on its way from another device: never keep the miss.
-    if (!existsSync(full) || !statSync(full).isFile()) return c.text("not found", 404, { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
+    const st = statFile(full);
+    if (!st) return c.text("not found", 404, { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" });
     // Card frames have an opaque origin, and @font-face needs CORS even for same-origin paths.
-    return sendFile(c, full, { cors: true, mime: mediaType(full)?.mime, cache: rel.startsWith(`files${sep}`) ? "public, max-age=31536000, immutable" : undefined });
+    let mime = mediaType(full)?.mime;
+    if (!mime && /^files[/\\][a-f0-9]{64}\.[a-z0-9]{1,10}$/.test(rel)) {
+      mime = "application/octet-stream";
+      c.header("Content-Disposition", "attachment");
+    }
+    return sendFile(c, full, { cors: true, mime, cache: rel.startsWith(`files${sep}`) ? "public, max-age=31536000, immutable" : undefined, stat: st });
   });
 
   // ----------------------------------------------------------- web app
   if (opts.webDist) {
     const dist = opts.webDist;
+    const resolvedDistPrefix = resolve(dist) + sep;
     app.get("*", (c) => {
+      if (c.req.path === "/api" || c.req.path.startsWith("/api/")) {
+        return c.json({ error: "not found" }, 404);
+      }
       const rel = normalize(c.req.path).replace(/^[\\/]+/, "");
       const full = resolve(dist, rel);
-      if (rel && full.startsWith(resolve(dist) + sep) && existsSync(full) && statSync(full).isFile())
-        return withAppCsp(sendFile(c, full, { cors: /\.(woff2?|ttf|otf)$/i.test(full), cache: rel.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache" }), full, appCsp);
+      if (rel && full.startsWith(resolvedDistPrefix)) {
+        const st = statFile(full);
+        if (st) {
+          return withAppCsp(
+            sendFile(c, full, {
+              cors: /\.(woff2?|ttf|otf)$/i.test(full),
+              cache: isImmutableAssetRel(rel) ? "public, max-age=31536000, immutable" : "no-cache",
+              stat: st,
+            }),
+            full,
+            appCsp,
+          );
+        }
+      }
       return withAppCsp(sendFile(c, join(dist, "index.html")), "index.html", appCsp);
     });
   }

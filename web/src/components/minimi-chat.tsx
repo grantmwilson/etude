@@ -5,7 +5,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, SquarePen, X } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RichContext } from "@/components/agent-rich";
-import { Composer, LiveView, MessageView, YouContext, askName, openAiSettings, useAgentChat } from "@/components/agent-panel";
+import { Composer } from "./agent/composer";
+import { useAgentChat } from "./agent/use-agent-chat";
+import { askName, openAiSettings } from "./agent/helpers";
+import { LiveView, MessageView, YouContext } from "./agent/message-list";
 import { useFunMode } from "@/lib/fun";
 import { MINIMI_PROFILE_ID } from "@/lib/agent-profiles";
 import { cn } from "@/lib/utils";
@@ -78,8 +81,9 @@ export function MinimiChat({ onClose, onExpand, onChanged, onProfile, presencePr
   const chat = useAgentChat({ onClose, onChanged, takeAsk: false, active: presenceProps?.["data-closing"] === undefined });
   // The corner shows whoever this chat is with, while it's open (App.tsx).
   useEffect(() => onProfile?.(chat.profile.id), [chat.profile.id]);
-  const { conv, profile, live, busy, scroller, fileInput, stick, openConv, addFiles, answer, undo, edit, removeConv, notConfigured, messages, empty, suggest } = chat;
-  const richHost = useMemo(() => ({ conv: conv?.id ?? "", send: suggest }), [conv?.id, suggest]);
+  const { conv, profile, live, busy, scroller, fileInput, stick, openConv, addFiles, answer, answerQuestion, undo, edit, removeConv, notConfigured, messages, empty, suggest } = chat;
+  const richSend = notConfigured || busy || !chat.ready ? undefined : suggest;
+  const richHost = useMemo(() => ({ conv: conv?.id ?? "", send: richSend }), [conv?.id, richSend]);
   const fun = useFunMode();
   const minimi = profile.id === MINIMI_PROFILE_ID;
   const card = useRef<HTMLDivElement>(null);
@@ -153,7 +157,7 @@ export function MinimiChat({ onClose, onExpand, onChanged, onProfile, presencePr
               {live && (
                 <>
                   {live.user && <MessageView m={live.user} conv={conv?.id ?? ""} />}
-                  <LiveView live={live} onAnswer={answer} />
+                  <LiveView live={live} onAnswer={answer} onAnswerQuestion={answerQuestion} />
                 </>
               )}
             </div>
@@ -176,7 +180,7 @@ export function MinimiChat({ onClose, onExpand, onChanged, onProfile, presencePr
       )}
 
       <div className="shrink-0 pt-4">
-        <Composer chat={chat} phone={false} below onDelete={conv ? () => (removeConv(conv.id), openConv(null)) : undefined} />
+        <Composer chat={chat} phone={false} below onDelete={conv ? () => void removeConv(conv.id) : undefined} />
       </div>
     </div>
   );

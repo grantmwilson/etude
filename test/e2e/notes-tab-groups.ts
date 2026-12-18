@@ -65,6 +65,7 @@ try {
   await page.goto(`${base}/notes?id=${ids.inside}`);
   await page.getByText("Skip", { exact: true }).click({ timeout: 2500 }).catch(() => {});
   await page.locator("[data-pane] .note-title").first().waitFor();
+  if (!await row(ids.other).isVisible()) await page.locator('[data-drawer-expand="notes"]').first().click();
   for (const k of ["other", "third", "fourth"]) {
     await row(ids[k]).click({ modifiers: ["Control"] });
     await page.locator(`.note-tab[data-tab="${ids[k]}"]`).waitFor();
@@ -125,17 +126,13 @@ try {
   await chip.click();
   await tab("inside").waitFor();
   assert.equal(await tab("inside").evaluate((el: HTMLElement) => el.style.getPropertyValue("--tg")), "var(--nc-pink)");
-  // …and so does a visit to another screen (opened as a screen tab).
-  await page.getByRole("button", { name: "Stats", exact: true }).first().click({ modifiers: ["Control"] });
-  await page.waitForURL(/\/stats/);
-  const statsTab = page.locator('.note-tab[data-tab^="screen:"]');
-  await statsTab.waitFor();
-  await page.getByRole("button", { name: "Notebook", exact: true }).first().click();
+  // …and so does a visit to a full-width App Room and back to the Workbench.
+  await page.getByRole("button", { name: "Agenda", exact: true }).first().click();
+  await page.waitForURL(/\/agenda/);
+  await page.getByRole("button", { name: "Notes", exact: true }).first().click();
   await tab("inside").waitFor();
   assert.equal(await page.locator(".note-tab.in-group").count(), 2);
   assert.equal(await tab("third").getAttribute("data-pinned"), "true");
-  await statsTab.locator(".note-tab-x").click({ force: true });
-  await statsTab.waitFor({ state: "detached" });
 
   // ---- drag and drop: a tab onto the label joins; onto a tab outside, it leaves; a folded group takes it too.
   const mid = async (loc: any, fx = 0.5) => {
@@ -220,7 +217,8 @@ try {
   await card.waitFor();
   await card.locator("[data-color=own]").click();
   const mixer = card.locator("[data-group-mixer]");
-  await mixer.waitFor();
+  // The color mixer is mounted but inert until its opening animation starts.
+  await mixer.locator("input").click();
   await mixer.locator("input").fill("#12abef");
   assert.equal(await chip.evaluate((el: HTMLElement) => el.style.getPropertyValue("--tg")), "#12abef");
   // The wheel is round: around it the hue, toward the middle the paler shades.

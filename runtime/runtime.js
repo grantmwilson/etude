@@ -25,7 +25,10 @@ const MATH = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<![\\$\w])\$
 
 function renderMath(src, display) {
   try {
-    return katex.renderToString(src, { displayMode: display, throwOnError: false, strict: "ignore", output: "html" });
+    const html = katex.renderToString(src, { displayMode: display, throwOnError: false, strict: "ignore", output: "html" });
+    // Keep the TeX source for dock/sticky prompts while stripping cloze blank markers so cloze/card.js won't corrupt the attribute.
+    const texAttr = String(src ?? "").replace(/\{\\text\{ETUDEBLANK[A-Z]+X\}\}|ETUDEBLANK[A-Z]+X/g, "___");
+    return html.replace('<span class="katex">', () => `<span class="katex" data-etude-tex="${escapeHtml(texAttr)}">`);
   } catch {
     return escapeHtml(src);
   }
@@ -62,7 +65,7 @@ function formatCardString(entry, locale, params) {
   let template;
   if (typeof entry === "string") template = entry;
   else if (entry && typeof entry === "object") {
-    const n = typeof params?.count === "number" ? params.count : typeof params?.n === "number" ? params.n : 0;
+    const n = Number.isFinite(params?.count) ? params.count : Number.isFinite(params?.n) ? params.n : Object.values(params ?? {}).find(Number.isFinite) ?? 0;
     if (n === 0 && typeof entry.zero === "string") template = entry.zero;
     else {
       const tag = locale === "en-XA" ? "en" : (locale || "en");
@@ -72,20 +75,20 @@ function formatCardString(entry, locale, params) {
     }
   } else return null;
   if (!params) return template;
-  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (whole, name) => (name in params ? String(params[name] ?? "") : whole));
+  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (whole, name) => (Object.hasOwn(params, name) ? String(params[name] ?? "") : whole));
 }
 
 /** `{{md:field}}` renders markdown, `{{field}}` inserts escaped text, `{{#field}}…{{/field}}` keeps a block only when the field is set. */
 function expand(template, data) {
-  const get = (path) => path.split(".").reduce((o, k) => (o == null ? o : o[k]), data);
+  const get = (path) => path.split(".").reduce((o, k) => (o != null && Object.hasOwn(o, k) ? o[k] : undefined), data);
   return String(template ?? "")
     .replace(/\{\{#([\w.]+)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_, k, body) => {
       const v = get(k);
       return v == null || v === "" || v === false || (Array.isArray(v) && !v.length) ? "" : body;
     })
-    .replace(/\{\{md:([\w.]+)\}\}/g, (_, k) => md(get(k)))
-    .replace(/\{\{mdi:([\w.]+)\}\}/g, (_, k) => md(get(k), { inline: true }))
-    .replace(/\{\{([\w.]+)\}\}/g, (_, k) => escapeHtml(get(k)));
+    .replace(/\{\{(?:(md|mdi):)?([\w.]+)\}\}/g, (_, mode, k) =>
+      mode === "md" ? md(get(k)) : mode === "mdi" ? md(get(k), { inline: true }) : escapeHtml(get(k)),
+    );
 }
 
 // ---------- the API a card script receives ----------
@@ -121,7 +124,7 @@ function createApi(init, assets = { type: "", files: {} }) {
       const hasFallback = typeof fallbackOrParams === "string";
       const fallback = hasFallback ? fallbackOrParams : key;
       const params = hasFallback ? maybeParams : fallbackOrParams;
-      const entry = cardStrings?.[key];
+      const entry = Object.hasOwn(cardStrings, key) ? cardStrings[key] : undefined;
       if (entry !== undefined) {
         const formatted = formatCardString(entry, stringLocales[key] || currentLocale, params);
         if (formatted != null) return formatted;
@@ -149,9 +152,9 @@ function createApi(init, assets = { type: "", files: {} }) {
     record(run, opts = {}) {
       const req = ++recordSeq;
       return new Promise((resolve, reject) => {
-        pendingRecords.set(req, { resolve, reject });
         const durationMs = typeof opts?.durationMs === "number" && Number.isFinite(opts.durationMs) ? Math.max(0, Math.round(opts.durationMs)) : undefined;
         send("record", { req, answer: run, durationMs });
+        pendingRecords.set(req, { resolve, reject });
       });
     },
     _recordResult(req, ok, value, error) {
@@ -159,18 +162,20 @@ function createApi(init, assets = { type: "", files: {} }) {
       if (!w) return;
       pendingRecords.delete(req);
       if (!ok) return w.reject(new Error(String(error ?? "couldn't record run")));
-      if (value && "progress" in value) {
-        api.progress = value.progress;
-        for (const fn of progressHandlers) fn(api.progress, value);
-      }
       w.resolve(value);
+      if (value && typeof value === "object" && "progress" in value) {
+        api.progress = value.progress;
+        for (const fn of progressHandlers) {
+          try { fn(api.progress, value); } catch (err) { send("error", { message: String(err?.message ?? err) }); }
+        }
+      }
     },
     root: document.getElementById("card"),
     /** Names of the files the card type ships with. */
     assets: assetNames,
     /** Absolute URL of one of the type's asset files, for `fetch()`, `<img src>` and the like. */
     asset(name) {
-      const hash = assets.files?.[name];
+      const hash = Object.hasOwn(assets.files ?? {}, name) ? assets.files[name] : undefined;
       if (hash === undefined) throw new Error(`unknown asset "${name}" (this type has ${assetNames.length ? assetNames.map((n) => `"${n}"`).join(", ") : "no assets"})`);
       return new URL(`type-assets/${encodeURIComponent(assets.type)}/${encodeURIComponent(name)}?h=${hash}`, document.baseURI).href;
     },
@@ -261,8 +266,8 @@ function createApi(init, assets = { type: "", files: {} }) {
     submit(value) {
       if (submitted || api.mode !== "answer") return;
       const answer = value !== undefined ? value : getter ? getter() : null;
-      submitted = true;
       send("submit", { answer });
+      submitted = true;
     },
     /** Enable or disable the app's Submit button (e.g. until every blank is filled). */
     setReady(value) {
@@ -288,8 +293,12 @@ function createApi(init, assets = { type: "", files: {} }) {
       else api.prefs[key] = v;
       send("set-pref", { key, value: v });
     },
-    /** How much of the screen the card can fill: `{ height }` in CSS pixels, or `{ height: null }` when the page scrolls. */
-    screen: { height: init.screen?.height ?? null },
+    /** Available CSS pixels (null when scrolling) and the host's fullscreen state. */
+    screen: { height: init.screen?.height ?? null, canFullscreen: !!init.screen?.canFullscreen, fullscreen: false },
+    /** Request from a click in a fitScreen game. onScreen reports the actual transition, including Escape. */
+    setFullscreen(active) {
+      if (api.screen.canFullscreen) send("fullscreen", { active: !!active });
+    },
     /** Called with `etude.screen` whenever it changes (focus mode on or off, the window resized). */
     onScreen(fn) {
       screenHandlers.push(fn);
@@ -307,8 +316,8 @@ function createApi(init, assets = { type: "", files: {} }) {
       if (typeof action !== "string" || !/^[a-z0-9][a-z0-9_.:/-]{0,63}$/i.test(action.trim())) return;
       send("track", { action: action.trim().toLowerCase(), props: props && typeof props === "object" && !Array.isArray(props) ? props : undefined });
     },
-    _screen(height) {
-      api.screen = { height: typeof height === "number" && height > 0 ? Math.round(height) : null };
+    _screen(height, fullscreen) {
+      api.screen = { ...api.screen, height: typeof height === "number" && height > 0 ? Math.round(height) : null, fullscreen: !!fullscreen };
       setScreenVar(api.screen.height);
       for (const fn of screenHandlers) fn(api.screen);
     },
@@ -553,6 +562,7 @@ function watchFields() {
 
 function focusCard(root) {
   if (!root) return;
+  if (parent !== window && navigator.userActivation && !navigator.userActivation.hasBeenActive && !document.hasFocus()) return;
   for (const selector of ["[autofocus], [data-autofocus]", "input, textarea, [contenteditable]", "button"]) {
     for (const el of root.querySelectorAll(selector)) {
       if (el.matches(":disabled, [readonly]") || el.closest("[inert]") || !el.getClientRects().length || getComputedStyle(el).visibility !== "visible") continue;
@@ -572,10 +582,11 @@ function isEmptyField(el) {
 
 function forwardKeys() {
   window.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     const typing = e.target instanceof HTMLElement && (e.target.matches("input, textarea, select, [contenteditable]") || e.target.isContentEditable);
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
-      send("key", { key: "Mod+Enter" });
+      if (!e.repeat) send("key", { key: "Mod+Enter" });
       return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && (document.body.dataset.mode === "result" || !typing)) {
@@ -612,7 +623,10 @@ function forwardKeys() {
     }
     if (typing) return;
     const result = document.body.dataset.mode === "result";
-    if (e.repeat && ["u", "U", "r", "R", "=", "-", "@", "!"].includes(e.key)) return;
+    if (e.repeat) {
+      if (e.key === " ") e.preventDefault();
+      return;
+    }
     const keys = result ? ["1", "2", "3", "4", " ", "Enter", "u", "U", "r", "R", "=", "-", "@", "!"] : [" ", "Enter", "u", "U", "r", "R", "=", "-", "@", "!"];
     if (!keys.includes(e.key)) return;
     // Let the card's own handlers run first; forward only keys the card didn't use.
@@ -663,6 +677,7 @@ export function boot(main, templateHtml, assets) {
     }
   };
   const playCardAudio = async (opts = {}) => {
+    if (api?.mode === "preview") return;
     const scope = opts.scope === "answer" ? "answer" : "all";
     const root = document.querySelector("#card") ?? document.body;
     const els = selectCardAudio(root, {
@@ -807,6 +822,14 @@ export function boot(main, templateHtml, assets) {
         el.removeAttribute("autofocus");
         el.setAttribute("data-autofocus", "");
       }
+      // Gallery thumbnails are non-interactive: silence all audio (etude.play, <audio>, Web Audio, speech) before the card runs.
+      if (api.mode === "preview") {
+        audio.mute();
+        for (const el of tpl.content.querySelectorAll("[autoplay]")) {
+          el.removeAttribute("autoplay");
+          el.muted = true;
+        }
+      }
       api.root.replaceChildren(tpl.content);
       applyCardI18n(api.root, api.t);
       watchCodeBlocks(api.root);
@@ -866,7 +889,7 @@ export function boot(main, templateHtml, assets) {
     else if (msg.type === "snapshot") send("snapshot", { req: msg.req, leaves: api && api.morph !== false && !motionReduced() ? serializeLeaves(morphLeaves(api.root)) : null });
     else if (msg.type === "theme") applyTheme(msg.theme);
     else if (msg.type === "locale") api?._locale(msg.locale, msg.strings, msg.stringLocales);
-    else if (msg.type === "screen") api?._screen(msg.height);
+    else if (msg.type === "screen") api?._screen(msg.height, msg.fullscreen);
     else if (msg.type === "focus") {
       if (!dock?.docked) focusCard(api?.root);
     } else if (msg.type === "dock-input") dock?.setValue(msg.value);
@@ -906,7 +929,7 @@ export function bootHome(main, templateHtml, assets) {
       root,
       assets: assetNames,
       asset(name) {
-        const hash = assets?.files?.[name];
+        const hash = Object.hasOwn(assets?.files ?? {}, name) ? assets.files[name] : undefined;
         if (hash === undefined) throw new Error(`unknown asset "${name}"`);
         return new URL(`type-assets/${encodeURIComponent(assets.type)}/${encodeURIComponent(name)}?h=${hash}`, document.baseURI).href;
       },

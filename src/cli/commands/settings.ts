@@ -1,13 +1,16 @@
-import { DEFAULT_SETTINGS, type Etude, type Settings } from "../../core/engine.ts";
+import type { Etude, Settings } from "../../core/engine.ts";
+import { createSettingsPatch } from "../../core/settings-patch.ts";
 import { agentFor } from "../../core/agent.ts";
 import { chatGptStatus, chatGptLogout, listChatGptModels, openInBrowser, beginChatGptLogin, readChatGptHostId, importChatGptCredentials, ChatGptError } from "../../core/chatgpt.ts";
 import { chatProviderKeyEnv } from "../../core/ai.ts";
-import { agentSettingRefusal, agentsSettingRefusal } from "../../core/agent-guard.ts";
+import { agentSettingRefusal } from "../../core/agent-guard.ts";
 import { EnvKeyError, setEnvKey } from "../../core/env-file.ts";
 import { AVATAR_CHARACTERS, AVATAR_EMOJI_BG } from "../../core/avatar.ts";
 import { BANNER_PRESETS } from "../../core/banner.ts";
 import { command, group, CliError } from "../registry.ts";
 import { deepDelete, deepGet, deepSet, looseValue, splitPair } from "../input.ts";
+
+const settingPaths = { deepGet, deepSet, deepDelete };
 
 group({ name: "settings", summary: "App settings: AI providers and models, day start, learn-ahead, default daily limits, ChatGPT sign-in", defaultVerb: "get" });
 
@@ -33,7 +36,7 @@ command({
   flags: [{ name: "defaults", type: "boolean", description: "Show the built-in defaults instead." }],
   examples: ["etude settings", "etude settings get ai.feedback.model"],
   run(ctx) {
-    const s = ctx.flags.defaults ? DEFAULT_SETTINGS : view(ctx.e, !!(ctx.agent || ctx.mcp));
+    const s = ctx.flags.defaults ? ctx.e.settingsDefaults() : view(ctx.e, !!(ctx.agent || ctx.mcp));
     if (!ctx.args.key) return s;
     const v = deepGet(s, ctx.args.key);
     if (v === undefined) throw new CliError(`no setting "${ctx.args.key}"`, "not_found");
@@ -45,37 +48,31 @@ command({
   name: "settings set",
   summary: "Change settings with dotted key=value pairs (JSON values when they parse).",
   description:
-    "Examples of keys: dayStartHour, learnAheadMinutes, newPerDay (default new cards per day for decks without their own limit; whole number, 0 or more), reviewsPerDay (default maximum reviews per day for decks without their own limit; whole number, 0 or more), desiredRetention (default FSRS target retention, 0.5–1), learningSteps (default learning steps, e.g. \"1m 10m\" or '[\"1m\",\"10m\"]'), relearningSteps (default relearning steps, e.g. \"10m\"), newOrder (added|added-desc|random|deck), reviewOrder (due|retrievability|retrievability-desc|random), newMix (mix|first|last), burySiblings (true|false), buryReviewSiblings (true|false), newCardsIgnoreReviewLimit (true|false), leechThreshold (whole number, 0 disables), leechAction (tag|suspend), maxAnswerSeconds (whole number, 0 uncapped), audioAutoplay (true|false), showButtonIntervals (true|false), showRemainingCount (true|false), showCardTimer (true|false), spaceAnswersCard (true|false), audioInterruptOnAnswer (true|false), minimalReviewChrome (true|false), reduceMotion (system|on|off), ai.autoFeedback (ai-graded|wrong-or-partial|always|never), ai.language, ai.decision (null disables the decision model), ai.decision.model, ai.feedback.model, ai.feedback.url, ai.feedback.apiKeyEnv, ai.vision, onboarding.level (simple|standard|tinker), onboarding.done, fun (true shows Minimi, the mascot; false keeps the plain ε), minimi (Minimi's personality in your words, the same text as his profile's in `etude agents`; empty keeps his usual one), agentProfiles and agentProfile (who you talk to in Ask and the default one; easier with `etude agents`), minimiFace (the face he wears: deadpan, wink, proud, smug, hi, wand, close, curious, reading, sleepy, shocked or thinking), accent (the app's accent over any theme: green, teal, blue, violet, pink, red, orange, amber, graphite, a #rrggbb color, or null for the theme's own), avatar (your picture: {kind:\"char\",id}, {kind:\"emoji\",e,bg}, {kind:\"photo\",media}, or null for your initial; see `etude settings avatar`), banner (the cover behind your picture: a preset id like sky or night, image:files/<sha>.<ext>[:y], or null to match your picture; see `etude settings banner`), name (your name in the app, up to 40 characters; empty uses the account's), vim (true turns on Vim keys in Notes' file editor), sounds (false silences the pop when you tick a to-do and the chime when a list is done), holiday (auto puts Minimi in his Christmas outfit with the extras from Nov 15 to Jan 6; on or off forces it), holidayDecor (none, few for a garland and a holly sprig on today's session, or cozy for a warm glow too), holidaySnow (true lets a few slow flakes fall outside the study screen), ai.agents (the external agents Ask Etude can use over ACP: a JSON list of { id, name, command, args, env?, cwd? }; only you can set it, never the assistant or `etude mcp`). API keys themselves live in the environment or $ETUDE_HOME/.env (see `etude settings key set`), never in settings.",
+    "Examples of keys: dayStartHour, learnAheadMinutes, newPerDay (default new cards per day for decks without their own limit; whole number, 0 or more), reviewsPerDay (default maximum reviews per day for decks without their own limit; whole number, 0 or more), desiredRetention (default FSRS target retention, 0.5–1), learningSteps (default learning steps, e.g. \"1m 10m\" or '[\"1m\",\"10m\"]'), relearningSteps (default relearning steps, e.g. \"10m\"), newOrder (added|added-desc|random|deck), reviewOrder (due|retrievability|retrievability-desc|random), newMix (mix|first|last), burySiblings (true|false), buryReviewSiblings (true|false), newCardsIgnoreReviewLimit (true|false), leechThreshold (whole number, 0 disables), leechAction (tag|suspend), maxAnswerSeconds (whole number, 0 uncapped), audioAutoplay (true|false), showButtonIntervals (true|false), showRemainingCount (true|false), showCardTimer (true|false), spaceAnswersCard (true|false), audioInterruptOnAnswer (true|false), minimalReviewChrome (true|false), reduceMotion (system|on|off), ai.assistantEnabled, ai.gradingEnabled and ai.floatingAsk (independent true|false switches; off on new collections, changing them preserves providers), ai.autoFeedback (ai-graded|wrong-or-partial|always|never), ai.language, ai.decision (null disables the decision model), ai.decision.model, ai.feedback.model, ai.feedback.url, ai.feedback.apiKeyEnv, ai.vision, onboarding.level (simple|standard|tinker), onboarding.done, fun (true shows Minimi, the mascot; false keeps the plain ε), minimi (Minimi's personality in your words, the same text as his profile's in `etude agents`; empty keeps his usual one), agentProfiles and agentProfile (who you talk to in Ask and the default one; easier with `etude agents`), minimiFace (the face he wears: deadpan, wink, proud, smug, hi, wand, close, curious, reading, sleepy, shocked or thinking), accent (the app's accent over any theme: green, teal, blue, violet, pink, red, orange, amber, graphite, a #rrggbb color, or null for the theme's own), avatar (your picture: {kind:\"char\",id}, {kind:\"emoji\",e,bg}, {kind:\"photo\",media}, or null for your initial; see `etude settings avatar`), banner (the cover behind your picture: a preset id like sky or night, image:files/<sha>.<ext>[:y], or null to match your picture; see `etude settings banner`), name (your name in the app, up to 40 characters; empty uses the account's), vim (true turns on Vim keys in Notes' file editor), sounds (false silences the pop when you tick a to-do and the chime when a list is done), holiday (auto puts Minimi in his Christmas outfit with the extras from Nov 15 to Jan 6; on or off forces it), holidayDecor (none, few for a garland and a holly sprig on today's session, or cozy for a warm glow too), holidaySnow (true lets a few slow flakes fall outside the study screen), ai.agents (the external agents Ask Etude can use over ACP: a JSON list of { id, name, command, args, env?, cwd? }; only you can set it, never the assistant or `etude mcp`). API keys themselves live in the environment or $ETUDE_HOME/.env (see `etude settings key set`), never in settings.",
   args: [{ name: "pairs", description: "key=value pairs.", required: true, variadic: true }],
   writes: true,
   dryRun: true,
-  examples: ["etude settings set dayStartHour=4", "etude settings set newPerDay=30 reviewsPerDay=250 desiredRetention=0.88", "etude settings set showCardTimer=true minimalReviewChrome=true reduceMotion=on", "etude settings set leechThreshold=6 leechAction=suspend maxAnswerSeconds=90", "etude settings set ai.feedback.model=deepseek/deepseek-v4.1-flash-1017", "etude settings set ai.decision=null", "etude settings set accent=blue", "etude settings set banner=night", `etude settings set 'ai.agents=[{"id":"mine","name":"Mine","command":"my-agent","args":["--acp"]}]'`],
+  examples: ["etude settings set dayStartHour=4", "etude settings set ai.assistantEnabled=true ai.floatingAsk=true ai.gradingEnabled=false", "etude settings set newPerDay=30 reviewsPerDay=250 desiredRetention=0.88", "etude settings set showCardTimer=true minimalReviewChrome=true reduceMotion=on", "etude settings set leechThreshold=6 leechAction=suspend maxAnswerSeconds=90", "etude settings set ai.feedback.model=deepseek/deepseek-v4.1-flash-1017", "etude settings set ai.decision=null", "etude settings set accent=blue", "etude settings set banner=night", `etude settings set 'ai.agents=[{"id":"mine","name":"Mine","command":"my-agent","args":["--acp"]}]'`],
   output: "{ changed: { key: { from, to } }, settings }",
   run(ctx) {
     const e = ctx.e;
-    const cur = e.settings() as any;
-    const next = structuredClone(cur);
-    const changed: Record<string, { from: unknown; to: unknown }> = {};
-    for (const p of ctx.args.pairs) {
-      const [k, raw] = splitPair(p, "key=value");
-      const refused = ctx.agent ? agentSettingRefusal(k) : ctx.mcp ? agentsSettingRefusal(k) : null;
-      if (refused) throw new CliError(refused, "validation");
-      if (/apiKey$|secret|token/i.test(k) && !/Env$/.test(k)) throw new CliError(`refusing to store a secret in settings; put it in the environment or ${ctx.home}/.env and set ${k}Env instead`, "validation");
-      const top = k.split(".")[0];
-      if (!(top in cur)) throw new CliError(`unknown setting "${top}" (settings: ${Object.keys(cur).join(", ")})`, "validation");
-      const rawVal = looseValue(raw);
-      const v = (k === "learningSteps" || k === "relearningSteps") && typeof rawVal === "string" ? rawVal.split(/[\s,]+/).filter(Boolean) : rawVal;
-      const parent = k.split(".").slice(0, -1).join(".");
-      if (parent && deepGet(next, parent) === null) {
-        // Re-enabling a provider that was null: start from its default.
-        const def = deepGet(DEFAULT_SETTINGS, parent);
-        if (def && typeof def === "object") deepSet(next, parent, structuredClone(def));
+    return e.db.tx(() => {
+      const cur = e.settings();
+      const { patch, set } = createSettingsPatch(cur, settingPaths);
+      const changed: Record<string, { from: unknown; to: unknown }> = {};
+      for (const p of ctx.args.pairs) {
+        const [k, raw] = splitPair(p, "key=value");
+        const refused = ctx.agent || ctx.mcp ? agentSettingRefusal(k) : null;
+        if (refused) throw new CliError(refused, "validation");
+        if (/apiKey$|secret|token/i.test(k) && !/Env$/.test(k)) throw new CliError(`refusing to store a secret in settings; put it in the environment or ${ctx.home}/.env and set ${k}Env instead`, "validation");
+        const rawVal = looseValue(raw);
+        const v = (k === "learningSteps" || k === "relearningSteps") && typeof rawVal === "string" ? rawVal.split(/[\s,]+/).filter(Boolean) : rawVal;
+        set(k, v);
+        changed[k] = { from: deepGet(cur, k) ?? null, to: v };
       }
-      changed[k] = { from: deepGet(cur, k) ?? null, to: v };
-      deepSet(next, k, v);
-    }
-    const saved = e.updateSettings({ ...next, ai: next.ai });
-    return { changed, settings: saved };
+      const settings = e.updateSettings(patch);
+      return { changed, settings };
+    });
   },
 });
 
@@ -88,16 +85,17 @@ command({
   examples: ["etude settings unset ai.feedback.model dayStartHour"],
   run(ctx) {
     const e = ctx.e;
-    const next = structuredClone(e.settings()) as any;
-    for (const k of ctx.args.keys) {
-      const refused = ctx.agent ? agentSettingRefusal(k) : ctx.mcp ? agentsSettingRefusal(k) : null;
-      if (refused) throw new CliError(refused, "validation");
-      const def = deepGet(DEFAULT_SETTINGS, k);
-      if (def === undefined) {
-        if (!deepDelete(next, k)) throw new CliError(`no setting "${k}"`, "not_found");
-      } else deepSet(next, k, structuredClone(def));
-    }
-    return { reset: ctx.args.keys, settings: e.updateSettings(next) };
+    return e.db.tx(() => {
+      const { patch, reset } = createSettingsPatch(e.settings(), settingPaths);
+      const defaults = e.settingsDefaults();
+      for (const k of ctx.args.keys) {
+        const refused = ctx.agent || ctx.mcp ? agentSettingRefusal(k) : null;
+        if (refused) throw new CliError(refused, "validation");
+        reset(k, defaults);
+      }
+      const settings = e.updateSettings(patch);
+      return { reset: ctx.args.keys, settings };
+    });
   },
 });
 
@@ -189,9 +187,9 @@ command({
 
 command({
   name: "settings onboarding",
-  summary: "Whether first-run setup would show (not done and no decks yet), and the comfort level picked there.",
+  summary: "Read legacy setup status for older clients.",
   description:
-    "Setup shows only while onboarding.done is false and the collection has no decks; a collection with decks is marked done when this is read, so existing users never see it. Settings → About → Run setup again opens it on any collection. The level (simple|standard|tinker) only changes what setup offers.",
+    "The current app opens the workspace directly. For compatibility, show reports whether legacy setup would appear (not done and no decks); reading this status with existing decks marks it done. The stored level is simple, standard or tinker. These fields never grant consent or select a workspace layout.",
   examples: ["etude settings onboarding", "etude settings set onboarding.level=tinker", "etude settings set onboarding.done=false"],
   output: "{ done, level, show, decks }",
   run: (ctx) => ctx.e.onboardingStatus(),

@@ -37,13 +37,17 @@ export const HomeIcon = ({ className, strokeWidth }: P) => (
   </Glyph>
 );
 
-/** Books on a shelf, the last one leaning. */
+export { Logo as OruNavIcon } from "./logo.tsx";
+
+/** Layered portrait flashcards deck: a tilted card peeking behind a crisp upright front card. */
 export const LibraryIcon = ({ className, strokeWidth }: P) => (
   <Layers className={className}>
-    <Part strokeWidth={strokeWidth}><path d="M4 4v16" /></Part>
-    <Part className="ni-lib-2" strokeWidth={strokeWidth}><path d="M8 8v12" /></Part>
-    <Part className="ni-lib-3" strokeWidth={strokeWidth}><path d="M12 6v14" /></Part>
-    <Part className="ni-lib-lean" strokeWidth={strokeWidth}><path d="m16 6 4 14" /></Part>
+    <Part className="ni-lib-back" strokeWidth={strokeWidth}>
+      <path d="M9.32 6.4 9.71 4.7a2.1 2.1 0 0 1 2.52-1.58l6.63 1.53a2.1 2.1 0 0 1 1.57 2.52l-2.34 10.13a2.1 2.1 0 0 1-2.52 1.58L14 18.52" />
+    </Part>
+    <Part className="ni-lib-front" strokeWidth={strokeWidth}>
+      <rect x="3" y="6.4" width="11" height="14.6" rx="2.1" />
+    </Part>
   </Layers>
 );
 
@@ -65,14 +69,6 @@ export const StatsIcon = ({ className, strokeWidth }: P) => (
     <Part className="ni-stats-b1" strokeWidth={strokeWidth}><path d="M7 16.5v-4" /></Part>
     <Part className="ni-stats-b2" strokeWidth={strokeWidth}><path d="M12 16.5V7.5" /></Part>
     <Part className="ni-stats-b3" strokeWidth={strokeWidth}><path d="M17 16.5V4.5" /></Part>
-  </Layers>
-);
-
-export const ArchiveIcon = ({ className, strokeWidth }: P) => (
-  <Layers className={className}>
-    <Part strokeWidth={strokeWidth}><path d="M5 8.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5" /></Part>
-    <Part className="ni-arch-lid" strokeWidth={strokeWidth}><rect x="3" y="4" width="18" height="4.5" rx="1.3" /></Part>
-    <Part className="ni-arch-handle" strokeWidth={strokeWidth}><path d="M10 12.5h4" /></Part>
   </Layers>
 );
 
@@ -171,12 +167,11 @@ export function screenIcon(route: string, className?: string) {
     : path === "/browse" ? BrowseIcon
     : path === "/stats" ? StatsIcon
     : path === "/agenda" || path === "/calendar" ? AgendaIcon
-    : path === "/archive" ? ArchiveIcon
     : path.startsWith("/types") ? TypesIcon
     : path === "/market" ? MarketIcon
     : path === "/settings" ? SettingsIcon
     : path === "/more" ? MoreIcon
-    : path === "/agents" ? AgentsIcon
+    : path === "/agents" || path === "/etudex" ? AgentsIcon
     : path === "/study" || path === "/watch" ? StudyIcon
     : LibraryIcon;
   return <I className={className} />;

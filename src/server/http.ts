@@ -2,6 +2,18 @@
 import type { Context } from "hono";
 import { EtudeError } from "../core/errors.ts";
 
+/** Keep numeric strings compatible without letting true or [1] select the first record. */
+export function positiveId(value: unknown, field: string): number {
+  const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0) throw new EtudeError(`${field} must be a positive integer`);
+  return n;
+}
+
+export function optionalFlag(value: unknown, field: string): boolean {
+  if (value !== undefined && typeof value !== "boolean") throw new EtudeError(`${field} must be a boolean`);
+  return value === true;
+}
+
 /** Lowercase MIME type without parameters (`application/json; charset=utf-8` → `application/json`). */
 export function mimeEssence(contentType: string | null | undefined): string {
   return (contentType ?? "").split(";")[0].trim().toLowerCase();
@@ -35,7 +47,7 @@ export async function body<T = any>(c: Context): Promise<T> {
  * Streams a raw request body into a Buffer, refusing it with 413 as soon as `Content-Length` or the
  * bytes read exceed `maxBytes`.
  */
-export async function readBody(req: Request, maxBytes: number, tooLargeMessage = "request body is too large"): Promise<Buffer> {
+export async function readBody(req: Request, maxBytes: number, tooLargeMessage = "request body is too large"): Promise<Buffer<ArrayBuffer>> {
   const declared = Number(req.headers.get("content-length") ?? NaN);
   if (Number.isFinite(declared) && declared > maxBytes) throw new EtudeError(tooLargeMessage, 413);
   const reader = req.body?.getReader();

@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS items (
   search   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS items_deck ON items(deck_id);
+CREATE INDEX IF NOT EXISTS items_type ON items(type);
 
 CREATE TABLE IF NOT EXISTS item_tags (
   item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -133,6 +134,8 @@ CREATE TABLE IF NOT EXISTS attempts (
   practice  INTEGER NOT NULL DEFAULT 0,
   review_id INTEGER
 );
+CREATE INDEX IF NOT EXISTS attempts_card_ts ON attempts(card_id, ts);
+CREATE INDEX IF NOT EXISTS attempts_review ON attempts(review_id);
 
 CREATE TABLE IF NOT EXISTS reviews (
   id          INTEGER PRIMARY KEY,
@@ -149,6 +152,23 @@ CREATE TABLE IF NOT EXISTS reviews (
 );
 CREATE INDEX IF NOT EXISTS reviews_card ON reviews(card_id, ts);
 CREATE INDEX IF NOT EXISTS reviews_ts ON reviews(ts);
+CREATE INDEX IF NOT EXISTS reviews_practice_ts ON reviews(practice, ts);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'info',
+  chat_id TEXT,
+  note_id TEXT,
+  route TEXT,
+  silent INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'app',
+  created INTEGER NOT NULL,
+  read_at INTEGER,
+  dismissed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS notifications_inbox ON notifications(dismissed_at, read_at, created DESC);
 
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
@@ -163,13 +183,26 @@ export class Db {
 
   /** Opens a collection file (or ":memory:") on node:sqlite or the WebAssembly build. */
   static async open(path: string, driver?: SqlDriver): Promise<Db> {
-    return new Db(await openSql(path, driver));
+    const sql = await openSql(path, driver);
+    try {
+      return new Db(sql);
+    } catch (err) {
+      sql.close();
+      throw err;
+    }
   }
 
   constructor(sql: SqlConnection) {
     this.sql = sql;
     this.sql.exec("PRAGMA foreign_keys = ON;");
-    this.sql.exec(SCHEMA);
+    // Check before CREATE IF NOT EXISTS: an empty or partially migrated collection is not an install.
+    if (this.get("SELECT 1 FROM sqlite_master LIMIT 1")) this.sql.exec(SCHEMA);
+    else this.tx(() => {
+      // Another window may have initialized this file while we waited for the write lock.
+      const fresh = !this.get("SELECT 1 FROM sqlite_master LIMIT 1");
+      this.sql.exec(SCHEMA);
+      if (fresh) this.run("INSERT INTO meta (key, value) VALUES ('fresh_install', '1'), ('navigation_pending', '1')");
+    });
     ensureCalendarSchema(this);
     // Columns added after a table first shipped.
     if (!this.all("PRAGMA table_info(decks)").some((c) => c.name === "position")) this.sql.exec("ALTER TABLE decks ADD COLUMN position INTEGER");
@@ -203,6 +236,19 @@ export class Db {
     return this.use(query, (s) => s.run(...params));
   }
 
+  get isFreshInstall(): boolean {
+    return !!this.get("SELECT 1 FROM meta WHERE key = 'fresh_install' AND value = '1'");
+  }
+
+  /** Local only. Clearing browser storage or reopening an empty file cannot claim it again. */
+  get navigationPending(): boolean {
+    return this.isFreshInstall && !!this.get("SELECT 1 FROM meta WHERE key = 'navigation_pending'");
+  }
+
+  claimNavigationDefaults(): boolean {
+    return this.isFreshInstall && !!this.run("DELETE FROM meta WHERE key = 'navigation_pending'").changes;
+  }
+
   /** Compiled statements by SQL text, least recently used first. Some SQL is built per call, so the map is capped. */
   private statements = new Map<string, SqlStatement>();
   private running = new Set<SqlStatement>();
@@ -231,23 +277,67 @@ export class Db {
     return `${r.d}:${r.t}:${this.sql.reloads ?? 0}`;
   }
 
+  private commitHooks = new Map<unknown, () => void>();
+  private dryRunId = 0;
+
+  /** Nested transactions share the outer commit and its effects. */
+  afterCommit(fn: () => void, key: unknown = Symbol()) {
+    if (!this.depth && !this.sql.isTransaction) return fn();
+    if (!this.commitHooks.has(key)) this.commitHooks.set(key, fn);
+  }
+
+  /** A preview owns its rollback even when ordinary nested writes join the caller's transaction. */
+  dryRunTx<T>(fn: () => T): T {
+    const name = `etude_dry_run_${++this.dryRunId}`;
+    const hooks = this.commitHooks;
+    this.sql.exec(`SAVEPOINT ${name}`);
+    this.depth++;
+    this.commitHooks = new Map();
+    try {
+      return fn();
+    } finally {
+      this.depth--;
+      this.commitHooks = hooks;
+      this.sql.exec(`ROLLBACK TO SAVEPOINT ${name}; RELEASE SAVEPOINT ${name}`);
+    }
+  }
+
   /** Runs `fn` in a transaction; nested calls join the outer one. */
   tx<T>(fn: () => T): T {
     if (this.depth > 0) return fn();
     this.sql.exec("BEGIN IMMEDIATE");
     this.depth++;
+    let out: T;
     try {
-      const out = fn();
+      out = fn();
       this.sql.exec("COMMIT");
-      return out;
     } catch (e) {
-      try {
-        this.sql.exec("ROLLBACK");
-      } catch {}
+      this.commitHooks.clear();
+      if (this.sql.isTransaction !== false) {
+        try {
+          this.sql.exec("ROLLBACK");
+        } catch (rollback) {
+          throw new AggregateError([e, rollback], "Transaction and rollback failed");
+        }
+      }
       throw e;
     } finally {
       this.depth--;
     }
+    if (!this.commitHooks.size) return out;
+    // Detach before dispatch so a hook can start another transaction.
+    const hooks = this.commitHooks;
+    this.commitHooks = new Map();
+    const failures: unknown[] = [];
+    for (const hook of hooks.values()) {
+      try {
+        hook();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, "Transaction committed but a post-commit hook failed");
+    return out;
   }
   private depth = 0;
 

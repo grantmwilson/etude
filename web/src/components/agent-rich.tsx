@@ -3,7 +3,7 @@
 // this, and the words the agent is told, are in src/core/agent-show.ts.
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, FileText, Loader2, PanelRight, Pause, Pencil, Play, SquarePen, X } from "lucide-react";
+import { BookOpen, Check, FileText, Loader2, PanelRight, Pause, Pencil, Play, SquarePen, X } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { HtmlFrame, PdfDocument } from "@/editor/note-embed";
 import { NoteEditor, type NoteEditorHandle } from "@/editor/note-editor";
@@ -14,7 +14,7 @@ import { EtudeImg, useEtudeSrc } from "@/lib/local-url";
 import { navigate, withBase } from "@/lib/router";
 import { cssZoom } from "@/lib/pane-zoom";
 import { api, type LocalFolder, type NoteDoc } from "@/lib/api";
-import { answerSpec, chartSpec, isLocalPath, localFileLinks, PALETTE, richSegments, shownFileName, type Seg } from "@/lib/agent-rich";
+import { answerSpec, chartSpec, chartTicks, isLocalPath, localFileLinks, PALETTE, richSegments, shownFileName, type Seg } from "@/lib/agent-rich";
 import { IN_CARD_FLATTEN_CSS, widgetLookCss } from "./widget-ui-kit";
 
 export { richSegments };
@@ -29,6 +29,8 @@ export interface RichHost {
   message?: number;
   /** A widget or a finished card session sends this as the user's next message. */
   send?(text: string): void;
+  /** True when this chat is docked inside the full-screen Etudex room rather than the right-side sidebar. */
+  docked?: boolean;
 }
 
 export const RichContext = createContext<RichHost>({ conv: "" });
@@ -251,7 +253,7 @@ function FileLink({ src, name }: { src: string; name: string }) {
 // The frame a widget runs in speaks to the chat through etude.send (and hermes.send, so a widget written for
 // Lotus works as it is), and automatically loads Etude's native Widget UI Kit (.ew-* classes, Computer Modern
 // math fonts, and flat zero-specificity base controls).
-const BRIDGE_SCRIPT = `<script>(()=>{const send=t=>{if(navigator.userActivation&&!navigator.userActivation.hasBeenActive)return;parent.postMessage({etudeEmbed:1,send:String(t)},"*")};window.etude=Object.assign(window.etude||{},{send});window.hermes=Object.assign(window.hermes||{},{send});addEventListener("click",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-etude-send],[data-hermes-send]");if(el)send(el.getAttribute("data-etude-send")||el.getAttribute("data-hermes-send"))})})()</script>`;
+const BRIDGE_SCRIPT = `<script>(()=>{const send=t=>{if(navigator.userActivation&&!navigator.userActivation.isActive)return;parent.postMessage({etudeEmbed:1,send:String(t)},"*")};window.etude=Object.assign(window.etude||{},{send});window.hermes=Object.assign(window.hermes||{},{send});addEventListener("click",e=>{const el=e.target&&e.target.closest&&e.target.closest("[data-etude-send],[data-hermes-send]");if(el)send(el.getAttribute("data-etude-send")||el.getAttribute("data-hermes-send"))})})()</script>`;
 
 function useSend() {
   const host = useContext(RichContext);
@@ -265,8 +267,8 @@ function useSend() {
  *  Inside a card (`!bare`): flatten inner `.ew-surface` cards so nested card-in-a-card borders never appear. */
 const BARE = `<style>body{padding:0}</style>`;
 
-function widgetBridge(bare: boolean): string {
-  return widgetLookCss() + BRIDGE_SCRIPT + (bare ? BARE : IN_CARD_FLATTEN_CSS);
+function widgetBridge(bare: boolean, allowSend = true): string {
+  return widgetLookCss() + (allowSend ? BRIDGE_SCRIPT : "") + (bare ? BARE : IN_CARD_FLATTEN_CSS);
 }
 
 const DECLARATIVE_SPEC_KINDS = new Set([
@@ -382,13 +384,84 @@ function SpecWidget({ spec, height, bare = true }: { spec: Record<string, unknow
   return <HtmlWidget html={html} height={height} bare={bare} />;
 }
 
-function HtmlWidget({ html, height, bare = false }: { html: string; height?: number; bare?: boolean }) {
+/** Host-side gate for widget postMessage `send` requests: requires user activation / recent widget interaction + cooldown. */
+export function canWidgetAutoSend(opts: {
+  now: number;
+  mountedAt: number;
+  lastInteractAt: number;
+  lastSentAt: number;
+  userActivationActive: boolean;
+  frameFocused: boolean;
+}): boolean {
+  const recentlyInteracted = opts.lastInteractAt > 0 && opts.now - opts.lastInteractAt <= 5_000;
+  const activated = recentlyInteracted || (opts.userActivationActive && (opts.frameFocused || opts.now - opts.mountedAt >= 1_500));
+  if (!activated) return false;
+  if (opts.lastSentAt > 0 && opts.now - opts.lastSentAt < 1_000) return false;
+  return true;
+}
+
+function HtmlWidget({ html, height, bare = false, allowSend = true }: { html: string; height?: number; bare?: boolean; allowSend?: boolean }) {
   const { t } = useI18n();
   const send = useSend();
-  const head = useMemo(() => widgetBridge(bare), [bare]);
+  const head = useMemo(() => widgetBridge(bare, allowSend), [bare, allowSend]);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const mountedAtRef = useRef(Date.now());
+  const lastInteractRef = useRef(0);
+  const lastSentRef = useRef(0);
+
+  // Clicking inside a sandboxed iframe focuses the iframe and blurs the host window; record that as a widget interaction.
+  useEffect(() => {
+    if (!allowSend) return;
+    const onBlur = () => {
+      if (wrapRef.current && document.activeElement && wrapRef.current.contains(document.activeElement)) {
+        lastInteractRef.current = Date.now();
+      }
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [allowSend]);
+
+  const handleMessage = allowSend
+    ? (d: Record<string, unknown>) => {
+        if (!("send" in d)) return;
+        const now = Date.now();
+        const frameFocused = Boolean(wrapRef.current && document.activeElement && wrapRef.current.contains(document.activeElement));
+        const userActivationActive =
+          typeof navigator !== "undefined" && "userActivation" in navigator && navigator.userActivation
+            ? Boolean(navigator.userActivation.isActive)
+            : frameFocused;
+        if (
+          !canWidgetAutoSend({
+            now,
+            mountedAt: mountedAtRef.current,
+            lastInteractAt: lastInteractRef.current,
+            lastSentAt: lastSentRef.current,
+            userActivationActive,
+            frameFocused,
+          })
+        ) {
+          return;
+        }
+        lastSentRef.current = now;
+        send(d.send);
+      }
+    : undefined;
+
   return (
-    <div className={bare ? "achat-bare" : "achat-card"} data-agent-widget>
-      <HtmlFrame html={html} height={height ?? null} title={t("agent.rich.widgetTitle")} head={head} onMessage={(d) => "send" in d && send(d.send)} />
+    <div
+      ref={wrapRef}
+      className={bare ? "achat-bare" : "achat-card"}
+      data-agent-widget
+      onPointerDownCapture={allowSend ? () => { lastInteractRef.current = Date.now(); } : undefined}
+      onKeyDownCapture={allowSend ? () => { lastInteractRef.current = Date.now(); } : undefined}
+    >
+      {/* Keep the reply visible while the sandbox document is in transit. The frame still
+          gets its real width and height to measure against, without pushing text offscreen. */}
+      {!ready && <Pending what="widget" />}
+      <div className={ready ? undefined : "h-0 overflow-hidden invisible"} onLoadCapture={() => setReady(true)}>
+        <HtmlFrame html={html} height={height ?? null} title={t("agent.rich.widgetTitle")} head={head} onMessage={handleMessage} onSize={() => setReady(true)} />
+      </div>
     </div>
   );
 }
@@ -400,7 +473,7 @@ function cacheFileHtml(src: string, html: string) {
   while (fileHtmlCache.size > 60) fileHtmlCache.delete(fileHtmlCache.keys().next().value!);
 }
 
-function FileWidget({ src, height, bare = false }: { src: string; height?: number; bare?: boolean }) {
+function FileWidget({ src, height, bare = false, allowSend = false }: { src: string; height?: number; bare?: boolean; allowSend?: boolean }) {
   const [html, setHtml] = useState<string | null>(() => fileHtmlCache.get(src) ?? null);
   const [err, setErr] = useState(false);
   useEffect(() => {
@@ -421,7 +494,7 @@ function FileWidget({ src, height, bare = false }: { src: string; height?: numbe
   }, [src]);
   if (err) return <Missing name={fileName(src)} />;
   if (html == null) return <Pending what="widget" />;
-  return <HtmlWidget html={html} height={height} bare={bare} />;
+  return <HtmlWidget html={html} height={height} bare={bare} allowSend={allowSend} />;
 }
 
 /** A page from somewhere else (or Etude's own /embed). It can size itself and send a summary the way Lotus widgets do. */
@@ -433,17 +506,27 @@ function UrlWidget({ url, height, bare = false }: { url: string; height?: number
   const frame = useRef<HTMLIFrameElement>(null);
   const [h, setH] = useState(height ?? 360);
   const own = url.startsWith("/");
+  const lastSent = useRef(0);
   useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       const d = e.data;
       if (d?.lotus === 1 && d.type === "resize" && typeof d.height === "number" && d.height > 0 && d.view !== 0) setH(Math.max(80, Math.min(1400, d.height)));
-      else if (d?.lotus === 1 && d.type === "submit" && typeof d.text === "string") sendRef.current(d.text);
+      else if (d?.lotus === 1 && d.type === "submit" && typeof d.text === "string") {
+        if (own) {
+          if (e.origin !== location.origin) return;
+        } else {
+          const now = Date.now();
+          if (document.activeElement !== frame.current || !navigator.userActivation?.isActive || now - lastSent.current < 1000) return;
+          lastSent.current = now;
+        }
+        sendRef.current(d.text);
+      }
       else if (d?.etudeEmbed === 1 && typeof d.height === "number" && d.height > 0 && d.view !== 0) setH(Math.max(80, Math.min(1400, d.height)));
     };
     window.addEventListener("message", on);
     return () => window.removeEventListener("message", on);
-  }, []);
+  }, [own]);
   // Only Etude's own /embed route runs as the app (normalized via URL to stop /embed/../settings traversal).
   // External URLs must be http(s) and must never share the app's origin when allow-same-origin is granted.
   let safeUrl: string | null = null;
@@ -472,6 +555,27 @@ function UrlWidget({ url, height, bare = false }: { url: string; height?: number
 /** A widget sits on the chat with no card unless asked for one (`"frame": "card"`, or ```widget card).
  *  A page from another site keeps its card: it brings its own background. */
 function Widget({ body, bare = true }: { body: string; bare?: boolean }) {
+  // Don't start every sandbox (and file download) in history at once. Observe
+  // after the initial scroll to the tail; once mounted, keep its state intact.
+  const placeholder = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const el = placeholder.current;
+    if (!el) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setMounted(true);
+      }
+    }, { root: el.closest("[data-agent-scroll]"), rootMargin: "240px 0px" });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  if (!mounted) return <div ref={placeholder}><Pending what="widget" /></div>;
+  return <WidgetContent body={body} bare={bare} />;
+}
+
+function WidgetContent({ body, bare }: { body: string; bare: boolean }) {
   const host = useContext(RichContext);
   const t = body.trim();
   if (t.startsWith("{")) {
@@ -484,7 +588,7 @@ function Widget({ body, bare = true }: { body: string; bare?: boolean }) {
       // let HtmlFrame auto-size to the full rendered widget so sliders/captions never clip or scroll.
       if (typeof j.kind === "string" && DECLARATIVE_SPEC_KINDS.has(j.kind)) return <SpecWidget spec={j} bare={asked ?? true} />;
       if (typeof j.html === "string") return <HtmlWidget html={j.html} height={height} bare={b} />;
-      if (typeof j.file === "string" && isLocalPath(j.file)) return <FileWidget src={shownUrl(host, j.file)} height={height} bare={b} />;
+      if (typeof j.file === "string" && isLocalPath(j.file)) return <FileWidget src={shownUrl(host, j.file)} height={height} bare={b} allowSend />;
       if (typeof j.url === "string") return <UrlWidget url={j.url} height={height} bare={b} />;
     } catch {}
   }
@@ -588,7 +692,8 @@ function AnswerCard({ body }: { body: string }) {
   const hash = useMemo(() => hashStr(body), [body]);
   const initialSaved = useMemo(() => readAnswerState(host.conv, host.message, hash), [host.conv, host.message, hash]);
   const [doc, setDoc] = useState<NoteDoc>(() => initialSaved?.doc ?? initialAnswerDoc(spec.initial));
-  const [submitted, setSubmitted] = useState(() => initialSaved?.submitted ?? false);
+  const [sentDoc, setSentDoc] = useState(() => initialSaved?.submitted ? initialSaved.doc : null);
+  const submitted = !!sentDoc;
   const [editing, setEditing] = useState(() => !(initialSaved?.submitted ?? false));
   const editorRef = useRef<NoteEditorHandle | null>(null);
   const bodyKeyRef = useRef(`${host.conv}|${host.message ?? "live"}|${hash}`);
@@ -604,7 +709,7 @@ function AnswerCard({ body }: { body: string }) {
     const nextDoc = saved?.doc ?? initialAnswerDoc(spec.initial);
     setDoc(nextDoc);
     editorRef.current?.replace(nextDoc);
-    setSubmitted(saved?.submitted ?? false);
+    setSentDoc(saved?.submitted ? nextDoc : null);
     setEditing(!(saved?.submitted ?? false));
   }, [host.conv, host.message, hash, spec.initial]);
 
@@ -612,10 +717,10 @@ function AnswerCard({ body }: { body: string }) {
     if (!host.conv) return;
     try {
       const key = `etude.answer:${host.conv}:${host.message ?? "live"}:${hash}`;
-      sessionStorage.setItem(key, JSON.stringify({ doc, submitted }));
+      sessionStorage.setItem(key, JSON.stringify({ doc: sentDoc ?? doc, submitted }));
       if (host.message != null) sessionStorage.removeItem(`etude.answer:${host.conv}:live:${hash}`);
     } catch {}
-  }, [host.conv, host.message, hash, doc, submitted]);
+  }, [host.conv, host.message, hash, doc, submitted, sentDoc]);
 
   const markdown = useMemo(() => docToMarkdown(doc as any).trim(), [doc]);
   const canSend = Boolean(host.send && markdown.length > 0);
@@ -625,7 +730,7 @@ function AnswerCard({ body }: { body: string }) {
     if (!text || !host.send) return;
     setDoc(latest);
     send(text);
-    setSubmitted(true);
+    setSentDoc(latest);
     setEditing(false);
   }, [doc, host.send, send]);
 
@@ -668,7 +773,11 @@ function AnswerCard({ body }: { body: string }) {
       {!lockedView && (
         <div className="achat-answer-foot">
           {submitted && (
-            <button type="button" onClick={() => setEditing(false)} className="achat-answer-ghost">
+            <button type="button" onClick={() => {
+              setDoc(sentDoc);
+              editorRef.current?.replace(sentDoc);
+              setEditing(false);
+            }} className="achat-answer-ghost">
               {t("agent.rich.answerCancel")}
             </button>
           )}
@@ -702,17 +811,6 @@ function Media({ src, alt }: { src: string; alt: string }) {
 }
 
 // ------------------------------------------------------------------ charts
-
-/** Round steps for an axis from lo to hi. */
-function ticks(lo: number, hi: number, want = 4): number[] {
-  if (lo === hi) hi = lo + 1;
-  const raw = (hi - lo) / want;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
-  const out: number[] = [];
-  for (let v = Math.floor(lo / step) * step; v <= hi + step * 0.5; v += step) out.push(Number(v.toFixed(10)));
-  return out;
-}
 
 const short = (v: number) => {
   const a = Math.abs(v);
@@ -928,7 +1026,8 @@ function Chart({ body }: { body: string }) {
     if (spec.target) vals.push(spec.target.value);
     const lo0 = vals.length ? Math.min(...vals) : 0;
     const hi0 = vals.length ? Math.max(...vals) : 1;
-    const yt = ticks(hasBars || type === "area" || lo0 >= 0 ? Math.min(0, lo0) : lo0, hi0);
+    const baseline = hasBars || type === "area";
+    const yt = chartTicks(Math.min(0, lo0), baseline ? Math.max(0, hi0) : hi0);
     const lo = yt[0];
     const hi = yt[yt.length - 1];
     const left = 10 + Math.max(...yt.map((t) => tick(t).length)) * 6.5;
@@ -939,7 +1038,7 @@ function Chart({ body }: { body: string }) {
     const ph = H - top - bottom;
     const Y = (v: number) => top + ph - ((v - lo) / (hi - lo || 1)) * ph;
     const xs = scatter ? pts.flatMap(({ p }) => p.data.map((d) => d[0])) : [];
-    const xt = scatter ? ticks(Math.min(...xs), Math.max(...xs), Math.max(2, Math.floor(pw / 72))) : [];
+    const xt = scatter ? chartTicks(Math.min(...xs), Math.max(...xs), Math.max(2, Math.floor(pw / 72))) : [];
     const band = pw / Math.max(1, n);
     const X = scatter
       ? (v: number) => left + ((v - xt[0]) / (xt[xt.length - 1] - xt[0] || 1)) * pw
@@ -1295,19 +1394,33 @@ export const RichBlock = memo(
 );
 
 export const OPEN_NOTE_EVENT = "etude:open-note";
-export type OpenNoteDetail = { note: string; side: "left" | "right" | "top" | "bottom"; conv: string; mode?: "split" | "tab"; handled?: boolean };
+export type OpenNoteDetail = {
+  note: string;
+  side: "left" | "right" | "top" | "bottom";
+  conv: string;
+  mode?: "split" | "tab";
+  /** True when auto-opening from full-screen Etudex: prepares the tab silently in Notebook without navigating away. */
+  background?: boolean;
+  handled?: boolean;
+};
 const OPENED_KEY = "etude.agent.opened";
 
-/** A note the reply opens beside the chat (`::open{note side}`): it opens once, when the reply first shows,
- *  and the row under it opens it again. Off the Notebook, the note opens on its own. */
+/** A note the reply opens (`::open{note side}`):
+ *  - From the right-side Etudex sidebar, opens the note immediately in Notebook beside the sidebar.
+ *  - From full-screen Etudex (/agents), auto-opens silently in Notebook (`background: true`) without leaving Etudex;
+ *    explicitly clicking the rendered button always redirects straight to that tab in Notebook (`background: false`). */
 function OpenNote({ seg }: { seg: Extract<Seg, { kind: "open" }> }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const host = useContext(RichContext);
-  const open = useCallback(() => {
-    const detail: OpenNoteDetail = { note: seg.note, side: seg.side, conv: host.conv };
-    window.dispatchEvent(new CustomEvent(OPEN_NOTE_EVENT, { detail }));
-    if (!detail.handled) navigate(`/notes?id=${encodeURIComponent(seg.note)}`);
-  }, [seg.note, seg.side, host.conv]);
+  const inEtudex = !!host.docked;
+  const dispatchOpen = useCallback(
+    (background: boolean) => {
+      const detail: OpenNoteDetail = { note: seg.note, side: seg.side, conv: host.conv, background };
+      window.dispatchEvent(new CustomEvent(OPEN_NOTE_EVENT, { detail }));
+      if (!detail.handled && !background) navigate(`/notes?id=${encodeURIComponent(seg.note)}`);
+    },
+    [seg.note, seg.side, host.conv],
+  );
   useEffect(() => {
     const key = `${host.conv}|${seg.note}|${seg.side}`;
     const parsed = safeJsonParse<unknown>(localStorage.getItem(OPENED_KEY));
@@ -1316,10 +1429,13 @@ function OpenNote({ seg }: { seg: Extract<Seg, { kind: "open" }> }) {
     try {
       localStorage.setItem(OPENED_KEY, JSON.stringify([...done, key].slice(-200)));
     } catch {}
-    open();
+    dispatchOpen(!!host.docked);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const openLabel =
-    seg.side === "left"
+  const openLabel = inEtudex
+    ? locale.startsWith("pt")
+      ? "Abrir no Caderno"
+      : "Open in Notebook"
+    : seg.side === "left"
       ? t("agent.rich.openedLeft")
       : seg.side === "top"
         ? t("agent.rich.openedTop")
@@ -1327,8 +1443,13 @@ function OpenNote({ seg }: { seg: Extract<Seg, { kind: "open" }> }) {
           ? t("agent.rich.openedBottom")
           : t("agent.rich.openedRight");
   return (
-    <button type="button" onClick={open} data-agent-open={seg.note} className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground outline-ring hover:text-foreground focus-visible:outline-2">
-      <PanelRight className="size-3.5" />
+    <button
+      type="button"
+      onClick={() => dispatchOpen(false)}
+      data-agent-open={seg.note}
+      className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground outline-ring hover:text-foreground focus-visible:outline-2"
+    >
+      {inEtudex ? <BookOpen className="size-3.5" /> : <PanelRight className="size-3.5" />}
       {openLabel}
     </button>
   );
@@ -1388,10 +1509,62 @@ function loadLocalFolders(): Promise<LocalFolder[]> {
   return folderFlight;
 }
 
-/** A run of the reply's Markdown. */
-export const RichMarkdown = memo(function RichMarkdown({ text, className }: { text: string; className?: string }) {
+/**
+ * Splits a growing streaming Markdown string at safe completed top-level block boundaries (`\n\n` outside
+ * open code fences and display math blocks) so completed blocks freeze inside memoized `RichMarkdown`
+ * instances and only the active tail block re-parses on each streamed delta.
+ */
+function splitStreamingBlocks(text: string): string[] | null {
+  if (text.length < 320) return null;
+  // Reference-style link definitions require whole-document parsing to resolve cleanly.
+  if (/^\s*\[[^\]]+\]:\s/m.test(text)) return null;
+  const lines = text.split("\n");
+  const blocks: string[] = [];
+  let buf: string[] = [];
+  let fence: string | null = null;
+  let inMath = false;
+
+  const flush = () => {
+    if (!buf.length) return;
+    const chunk = buf.join("\n").trim();
+    if (chunk) blocks.push(chunk);
+    buf = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const fm = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fm) {
+      if (!fence) fence = fm[1][0].repeat(fm[1].length);
+      else if (trimmed.startsWith(fence) && /^\s*(`{3,}|~{3,})\s*$/.test(line)) fence = null;
+      buf.push(line);
+      continue;
+    }
+    if (!fence) {
+      if (trimmed === "$$" || trimmed === "\\[" || trimmed === "\\]") {
+        inMath = !inMath;
+      }
+      if (!inMath && trimmed === "" && buf.length > 0) {
+        const nextLine = lines[i + 1];
+        // Avoid splitting indented list continuations or mid-block blank lines before indented code.
+        if (nextLine !== undefined && !/^[ \t]/.test(nextLine)) {
+          flush();
+          continue;
+        }
+      }
+    }
+    buf.push(line);
+  }
+  flush();
+  return blocks.length > 1 ? blocks : null;
+}
+
+/** A run of the reply's Markdown; when `live` is true, completed blocks are memoized independently of the streaming tail. */
+export const RichMarkdown = memo(function RichMarkdown({ text, className, live = false }: { text: string; className?: string; live?: boolean }) {
+  const streamedBlocks = useMemo(() => (live ? splitStreamingBlocks(text) : null), [text, live]);
   const host = useContext(RichContext);
-  const hasFileLink = /file:\/\//i.test(text);
+  const hasFileLink = !streamedBlocks && /file:\/\//i.test(text);
   const [folders, setFolders] = useState<LocalFolder[]>(() => (hasFileLink && folderCache ? folderCache.folders : []));
   useEffect(() => {
     if (!hasFileLink) return;
@@ -1403,7 +1576,7 @@ export const RichMarkdown = memo(function RichMarkdown({ text, className }: { te
       alive = false;
     };
   }, [hasFileLink]);
-  const body = useMemo(() => localFileLinks(localImages(text, host), folders), [text, host, folders]);
+  const body = useMemo(() => (streamedBlocks ? "" : localFileLinks(localImages(text, host), folders)), [streamedBlocks, text, host, folders]);
   const onClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -1419,12 +1592,21 @@ export const RichMarkdown = memo(function RichMarkdown({ text, className }: { te
       }
       if (!id) return;
       e.preventDefault();
-      const detail: OpenNoteDetail = { note: id, side: "right", conv: host.conv, mode: "tab" };
+      const detail: OpenNoteDetail = { note: id, side: "right", conv: host.conv, mode: "tab", background: false };
       window.dispatchEvent(new CustomEvent(OPEN_NOTE_EVENT, { detail }));
       if (!detail.handled) navigate(`/notes?id=${encodeURIComponent(id)}`);
     },
     [host.conv],
   );
+  if (streamedBlocks) {
+    return (
+      <>
+        {streamedBlocks.map((chunk, i) => (
+          <RichMarkdown key={i} className={className} text={chunk} />
+        ))}
+      </>
+    );
+  }
   return <Markdown className={className} decorate={markCitations} onClick={onClick}>{body}</Markdown>;
 });
 

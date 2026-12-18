@@ -1,18 +1,20 @@
 // Settings, themes, media, cleanup, packs/Anki import-export, view remote, ChatGPT plan, telemetry, plugins, and courses API routes.
 import type { Context, Hono } from "hono";
-import { DEFAULT_SETTINGS, EtudeError, type Etude } from "../core/engine.ts";
+import { EtudeError, type Etude } from "../core/engine.ts";
+import type { ConnectLocalAgent, SettingsPatch } from "../core/settings-contract.ts";
 import { MAX_MEDIA_BYTES, mediaType } from "../core/media.ts";
 import { chatProviderKeyEnv } from "../core/ai.ts";
 import { ALL_PROVIDER_KEY_ENVS, isLocalUrl, LOCAL_SERVER_PRESETS, modelsUrlForChatUrl, normalizeChatCompletionsUrl } from "../core/ai-providers.ts";
 import { chatGptNativeHost, readChatGptHostId } from "../core/chatgpt.ts";
 import { agentFor } from "../core/agent.ts";
 import type { FeedbackInput } from "../core/feedback.ts";
-import { isEventName, isStreamEventName, telemetryAllowed, telemetryFor, type DeckSource, type TrackEventInput } from "../core/telemetry.ts";
+import { isEventName, isStreamEventName, resetTelemetryId, telemetryFor, type DeckSource, type TrackEventInput } from "../core/telemetry.ts";
+import { writeTrafficConfig } from "../core/traffic.ts";
 import { viewCommandsAfter, viewDir, viewQueueStamp, writeViewState, type ViewPane, type ViewShell } from "../core/view-remote.ts";
 import { bundledPlugin, bundledPlugins, describePermission, pluginsFor, type PluginPackage } from "../core/plugins.ts";
 import { coursesFor, packageFromHtml, type CoursePackage } from "../core/courses.ts";
 import { body, mimeEssence, readBody } from "./http.ts";
-import { scopeOf, VERSION } from "./route-ctx.ts";
+import { forwardedHost, scopeOf, VERSION } from "./route-ctx.ts";
 import { getViewOwner, setViewOwner } from "./view-owner.ts";
 
 /** Largest .apkg upload accepted. */
@@ -76,7 +78,7 @@ export function settingsRoutes(app: Hono, etude: Etude) {
       return c.json({ ...r, owner: owner() }, 200, { "Cache-Control": "no-store" });
     }
     const until = Date.now() + waitMs;
-    let stamp = -1;
+    let stamp: string | null = null;
     while (true) {
       const now = viewQueueStamp(dir);
       if (now !== stamp) {
@@ -133,7 +135,11 @@ export function settingsRoutes(app: Hono, etude: Etude) {
       dbPath: etude.path,
       mediaDir: etude.mediaDir,
       version: VERSION,
-      defaults: DEFAULT_SETTINGS,
+      defaults: etude.settingsDefaults(),
+      isFreshInstall: etude.db.isFreshInstall,
+      navigationPending: etude.db.navigationPending,
+      feedbackReady: etude.gradingReady(s.ai.feedback),
+      itemEditReady: s.ai.assistantEnabled !== false && etude.gradingReady(s.ai.feedback),
     });
   });
   app.get("/api/defaults", (c) => c.json(etude.defaultPreset()));
@@ -170,16 +176,34 @@ export function settingsRoutes(app: Hono, etude: Etude) {
   app.post("/api/ai/consent", async (c) => (etude.agreeToAi((await body(c)).provider), c.json(etude.aiConsentStatus(askProviders()))));
   app.post("/api/ai/consent/withdraw", async (c) => (etude.withdrawAiConsent((await body(c)).provider), c.json(etude.aiConsentStatus(askProviders()))));
   app.patch("/api/settings", async (c) => {
-    const next = etude.updateSettings(await body(c));
+    const patch = await body<SettingsPatch & Partial<ConnectLocalAgent>>(c);
+    // Connect is a single device-side write, not a stale client copy of profiles or credentials.
+    if (patch.connectLocalAgent !== undefined && Object.keys(patch).length === 1) {
+      const agent = agentFor(etude);
+      const { profile, preset } = patch.connectLocalAgent ?? {};
+      if (typeof profile !== "string" || typeof preset !== "string") throw new EtudeError("Expected profile and preset");
+      agent.connectLocalAgent(profile, preset);
+      agent.clearModelCache();
+      return c.json(agent.profiles());
+    }
+    const next = etude.updateSettings(patch);
     agentFor(etude).clearModelCache();
-    // A Privacy toggle turned off drops what was waiting to be sent, at once.
-    telemetryFor(etude).applyPrefs();
     return c.json(next);
   });
   // Anonymous error reports and usage counts from the app's window (Settings → Privacy; src/core/telemetry.ts).
   app.get("/api/telemetry", (c) => {
     const t = telemetryFor(etude);
-    return c.json({ active: t.active, allowed: telemetryAllowed(), forced: /^(1|on|true|yes)$/i.test(process.env.ETUDE_TELEMETRY ?? ""), prefs: t.prefs(), pending: t.pending() });
+    return c.json({ active: t.active, allowed: t.allowed(), forced: /^(1|on|true|yes)$/i.test(process.env.ETUDE_TELEMETRY ?? ""), prefs: t.prefs(), pending: t.pending() });
+  });
+  app.get("/api/telemetry/mode", (c) => c.json(telemetryFor(etude).modeStatus()));
+  app.put("/api/telemetry/mode", async (c) => {
+    const input = await body<{ internal?: unknown; mode?: unknown }>(c);
+    const mode = typeof input.internal === "boolean" ? (input.internal ? "internal" : "production") : input.mode;
+    if (Object.keys(input).length !== 1 || (mode !== "internal" && mode !== "production")) {
+      throw new EtudeError("expected an internal boolean or a mode of internal or production");
+    }
+    writeTrafficConfig(etude.home, mode);
+    return c.json(telemetryFor(etude).modeStatus());
   });
   app.post("/api/telemetry/report", async (c) => {
     const b = await body<{ kind?: unknown; message?: unknown; stack?: unknown }>(c);
@@ -202,24 +226,21 @@ export function settingsRoutes(app: Hono, etude: Etude) {
     const b = await body<TrackEventInput & { events?: TrackEventInput[] }>(c);
     const t = telemetryFor(etude);
     const list = Array.isArray(b.events) ? b.events.slice(0, 50) : [b];
-    let queued = 0;
+    const batch: TrackEventInput[] = [];
     for (const item of list) {
       if (!item || typeof item !== "object" || !isStreamEventName(item.event)) continue;
-      if (
-        t.record({
-          event: item.event,
-          screen: typeof item.screen === "string" ? item.screen : undefined,
-          target: typeof item.target === "string" ? item.target : undefined,
-          deckName: typeof item.deckName === "string" ? item.deckName : undefined,
-          deckSource: typeof item.deckSource === "string" ? (item.deckSource as DeckSource) : undefined,
-          deckId: typeof item.deckId === "string" ? item.deckId : undefined,
-          props: item.props && typeof item.props === "object" && !Array.isArray(item.props) ? item.props : undefined,
-          ts: typeof item.ts === "number" ? item.ts : undefined,
-        })
-      )
-        queued++;
+      batch.push({
+        event: item.event,
+        screen: typeof item.screen === "string" ? item.screen : undefined,
+        target: typeof item.target === "string" ? item.target : undefined,
+        deckName: typeof item.deckName === "string" ? item.deckName : undefined,
+        deckSource: typeof item.deckSource === "string" ? (item.deckSource as DeckSource) : undefined,
+        deckId: typeof item.deckId === "string" ? item.deckId : undefined,
+        props: item.props && typeof item.props === "object" && !Array.isArray(item.props) ? item.props : undefined,
+        ts: typeof item.ts === "number" ? item.ts : undefined,
+      });
     }
-    return c.json({ queued });
+    return c.json({ queued: t.recordBatch(batch) });
   });
   app.post("/api/telemetry/session/end", async (c) => {
     const b = await body<{ reason?: unknown; screen?: unknown; props?: Record<string, unknown>; flush?: unknown }>(c);
@@ -228,7 +249,7 @@ export function settingsRoutes(app: Hono, etude: Etude) {
     if (b.flush !== false) void t.flush().catch(() => {});
     return c.json({ ended });
   });
-  app.post("/api/telemetry/reset-id", (c) => c.json(telemetryFor(etude).resetId()));
+  app.post("/api/telemetry/reset-id", (c) => c.json(resetTelemetryId(etude)));
   app.post("/api/telemetry/flush", async (c) => c.json(await telemetryFor(etude).flush()));
   // One API key into $ETUDE_HOME/.env. The answer says whether it is set, never what it is.
   app.post("/api/settings/key", async (c) => {
@@ -245,8 +266,21 @@ export function settingsRoutes(app: Hono, etude: Etude) {
   let login: { url: string; started: number; opened?: boolean; error?: string; cancel?: () => void } | null = null;
   let models: { at: number; rows: { slug: string; displayName: string }[] } | null = null;
   const loginState = () => (login ? (login.error ? { state: "error", error: login.error } : { state: "pending", url: login.url }) : null);
-  const requestHost = (c: Context) => (c.req.header("x-forwarded-host") ?? c.req.header("host") ?? "").split(",")[0].trim();
-  const localBrowser = (c: Context) => /^(localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)$/i.test(requestHost(c).replace(/:\d+$/, ""));
+  const isLoopbackHost = (h: string) => /^(localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)$/i.test(h.replace(/:\d+$/, ""));
+  const requestHost = (c: Context) => forwardedHost(c);
+  const localBrowser = (c: Context) => {
+    const rawHost = (c.req.header("host") ?? "").split(",")[0].trim();
+    if (rawHost && !isLoopbackHost(rawHost)) return false;
+    const rawFwdList = (c.req.header("x-forwarded-host") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const rawFwd = rawFwdList.length ? rawFwdList[rawFwdList.length - 1] : "";
+    if (rawFwd && !isLoopbackHost(rawFwd)) return false;
+    return isLoopbackHost(requestHost(c));
+  };
+  // Device-local first launch only. Remote windows never take the local workspace's one-shot claim.
+  app.post("/api/settings/navigation/claim", (c) => c.json({ claimed: (String(process.platform) === "browser" || localBrowser(c)) && etude.db.claimNavigationDefaults() }));
   const cancelActiveLogin = () => {
     const prev = login;
     login = null;

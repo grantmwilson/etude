@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import type { VaultKeys } from "./crypto.ts";
@@ -31,6 +31,7 @@ export type SnapshotPointer = {v:1;id:string;seq:number;parts:string[];size:numb
 const VALID = /^[\w:.-]{1,128}$/;
 /** An event's file name: its id with "~" for ":", which Windows doesn't allow in file names. */
 const eventFile = (id: string) => id.replaceAll(":", "~") + ".json";
+const keyVersion = (body: string) => createHash("sha256").update(body).digest("hex");
 /** Tries per request while the server answers 429 Too Many Requests. */
 const RATE_LIMIT_ATTEMPTS = 30;
 export class FolderTransport implements Transport {
@@ -39,15 +40,23 @@ export class FolderTransport implements Transport {
   constructor(folder:string,device:string) { this.folder=folder;this.device=device;mkdirSync(folder,{recursive:true}); }
   async keys() {
     const file=join(this.folder,"keys.json");
-    return existsSync(file) ? {keys:JSON.parse(readFileSync(file,"utf8")),etag:"1"} : null;
+    if (!existsSync(file)) return null;
+    const body=readFileSync(file,"utf8");
+    return {keys:JSON.parse(body),etag:keyVersion(body)};
   }
   /** A new vault's keys are written once (wx); with the etag from keys(), they replace the old ones in one rename (a new password). */
   async putKeys(keys:VaultKeys,etag?:string) {
     const file=join(this.folder,"keys.json");
     if (!etag) return writeFileSync(file,JSON.stringify(keys),{flag:"wx",mode:0o600});
-    const tmp=`${file}.${this.device}.tmp`;
-    writeFileSync(tmp,JSON.stringify(keys),{mode:0o600});
-    renameSync(tmp,file);
+    const tmp=`${file}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+      writeFileSync(tmp,JSON.stringify(keys),{mode:0o600});
+      if (!existsSync(file) || keyVersion(readFileSync(file,"utf8"))!==etag) throw new Error("the vault keys changed; try again");
+      renameSync(tmp,file);
+    } catch(err) {
+      rmSync(tmp,{force:true});
+      throw err;
+    }
   }
   async push(events:WireEvent[]) {
     const dir=join(this.folder,"events",this.device);
@@ -73,9 +82,13 @@ export class FolderTransport implements Transport {
   async pull(_cursor:string,seen:(id:string)=>boolean=()=>false) {
     const events:WireEvent[]=[];
     const root=join(this.folder,"events");
-    if (existsSync(root)) for (const dev of readdirSync(root)) if (VALID.test(dev)) for (const file of readdirSync(join(root,dev))) {
-      const id=file.slice(0,-5).replaceAll("~",":");
-      if (file.endsWith(".json") && VALID.test(id) && !seen(id)) events.push(JSON.parse(readFileSync(join(root,dev,file),"utf8")));
+    if (existsSync(root)) for (const dev of readdirSync(root,{withFileTypes:true})) {
+      if (!dev.isDirectory() || !VALID.test(dev.name)) continue;
+      for (const file of readdirSync(join(root,dev.name),{withFileTypes:true})) {
+        if (!file.isFile() || !file.name.endsWith(".json")) continue;
+        const id=file.name.slice(0,-5).replaceAll("~",":");
+        if (VALID.test(id) && !seen(id)) events.push(JSON.parse(readFileSync(join(root,dev.name,file.name),"utf8")));
+      }
     }
     return {events,cursor:"",more:false};
   }

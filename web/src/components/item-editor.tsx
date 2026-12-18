@@ -1,5 +1,5 @@
 // The card list rows, bulk actions and item editor shared by Browse and the deck page's Cards tab.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { Archive, ArchiveRestore, ArrowLeft, Check, ChevronLeft, Copy, Dices, FolderInput, Loader2, MoreHorizontal, Pause, Play, RotateCcw, Tag, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,15 +8,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { TagInput } from "./tag-input";
 import { FieldEditor } from "@/components/field-editor";
 import { ItemAiEdit } from "@/components/item-ai-edit";
+import { EtudeLoadingScreen } from "@/components/etude-logo-fold";
 import { ItemPreview } from "@/components/item-preview";
 import { HistoryPanel, MemoryPanel } from "@/components/item-memory";
-import { builtinTypeDesc, builtinTypeName, renderRich } from "@/components/type-editor/starter";
-import { api, humanInterval, relative, type CardType, type ItemDetail, type SearchRow, type TypeSummary } from "@/lib/api";
+import { builtinTypeName, renderRich } from "@/components/type-editor/starter";
+import { editable, itemEditBase, mergeItemEdit, type ItemEdit, type ItemEditBase } from "../../../src/core/item-edit.ts";
+import { api, humanInterval, relative, type CardType, type ItemDetail, type SearchRow } from "@/lib/api";
 import { useFunMode } from "@/lib/fun";
 import { t, useI18n } from "@/lib/i18n";
-import { navigate } from "@/lib/router";
+import { addNavigationGuard, LocationContext, navigate } from "@/lib/router";
+import { useScreenRefresh } from "@/lib/screen-refresh";
+import { guardScreenTab, ScreenTabContext } from "@/lib/screen-tabs";
 import { cn } from "@/lib/utils";
 import { useLongPress, usePhone } from "@/lib/phone";
 
@@ -229,8 +234,16 @@ function occlusionProblem(def: CardType | null, fields: Record<string, unknown>)
   return null;
 }
 
-type Draft = { deck: string; fields: Record<string, unknown>; tags: string[]; source: string; notes: string };
-const draftOf = (it: ItemDetail): Draft => ({ deck: it.deck, fields: it.fields, tags: it.tags, source: it.source, notes: it.notes });
+type Draft = ItemEdit & { editBase: ItemEditBase };
+const draftOf = (it: ItemDetail): Draft => ({ ...editable(it), editBase: itemEditBase(it) });
+
+// Reapply changes made during a save or a bulk action to the returned item.
+// Keep the original base on a conflict so a later save cannot silently overwrite it.
+function rebaseDraft(previous: ItemEdit, current: Draft, latest: ItemDetail): Draft {
+  if (current.editBase.type !== latest.type || current.editBase.created !== latest.created) return current;
+  const merged = mergeItemEdit(previous, current, latest);
+  return merged ? { ...merged, editBase: itemEditBase(latest) } : current;
+}
 
 /** "Countries › Africa": the top deck and the leaf, with the full path on hover. */
 export function DeckCrumb({ deck, leafOnly, className }: { deck: string; leafOnly?: boolean; className?: string }) {
@@ -240,7 +253,7 @@ export function DeckCrumb({ deck, leafOnly, className }: { deck: string; leafOnl
     <span className={cn("flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium text-muted-foreground", className)} title={parts.join(" › ")}>
       {leafOnly && leaf ? <b className="truncate font-semibold text-foreground">{leaf}</b> : (
         <>
-          <b className="shrink-0 truncate font-semibold text-foreground max-w-[60%]">{top}</b>
+          <b className={cn("shrink-0 truncate font-semibold text-foreground", leaf ? "max-w-[60%]" : "max-w-full")}>{top}</b>
           {leaf && <><span className="text-muted-foreground/60">{parts.length > 2 ? "› … ›" : "›"}</span><span className="truncate">{leaf}</span></>}
         </>
       )}
@@ -251,6 +264,19 @@ export function DeckCrumb({ deck, leafOnly, className }: { deck: string; leafOnl
 const TABS = [["edit", "editor.item.tabEdit"], ["memory", "editor.item.tabMemory"], ["history", "editor.item.tabHistory"]] as const;
 type Tab = (typeof TABS)[number][0];
 
+type RequestExit = (leave: () => void) => void;
+type EditorHandle = { requestExit: RequestExit; refresh(ids: string[]): void };
+
+// The parent owns row selection and the sheet. Only the current editor knows if it can leave.
+export function useItemEditor() {
+  const editorRef = useRef<EditorHandle>(null);
+  const requestExit = useCallback<RequestExit>((leave) => {
+    if (editorRef.current) editorRef.current.requestExit(leave);
+    else leave();
+  }, []);
+  return { editorRef, requestExit };
+}
+
 /**
  * The item inspector: header, a live preview that flips, and Edit / Memory / History.
  * `closeAlways` shows the back control at every size (for editors opened in a sheet); Browse only needs it on phones.
@@ -258,66 +284,131 @@ type Tab = (typeof TABS)[number][0];
  * `closeX` puts a close button after the actions (for a drawer beside a table) instead of a back arrow;
  * it also lets the inspector fill a wide drawer instead of stopping at 760px.
  */
-export function ItemEditor({ id, decks, tags, onSaved, onDeleted, onDuplicate, onBack, closeAlways, closeX, gutter, onDirtyChange }: { id: string; decks: string[]; tags: string[]; onSaved(): void; onDeleted(): void; onDuplicate(id: string): void; onBack(): void; closeAlways?: boolean; closeX?: boolean; gutter?: boolean; onDirtyChange?(dirty: boolean): void }) {
+export function ItemEditor({ ref, id, decks, tags, onSaved, onDeleted, onDuplicate, onBack, closeAlways, closeX, gutter, onDirtyChange }: { ref?: Ref<EditorHandle>; id: string; decks: string[]; tags: string[]; onSaved(): void; onDeleted(): void; onDuplicate(id: string): void; onBack(): void; closeAlways?: boolean; closeX?: boolean; gutter?: boolean; onDirtyChange?(dirty: boolean): void }) {
   const { t, fmtNumber } = useI18n();
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [type, setType] = useState<CardType | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const inspector = useRef<HTMLDivElement>(null);
+  const loadId = useRef(0);
+  const savePending = useRef(false);
   const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [mediaPending, setMediaPending] = useState(false);
-  const [version, setVersion] = useState(0);
   const [tab, setTab] = useState<Tab>("edit");
   const [flipped, setFlipped] = useState(false);
   const [confirm, setConfirm] = useState<null | "delete" | "forget">(null);
   const phone = usePhone();
   const fun = useFunMode();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (previous?: ItemDetail | null) => {
+    const request = ++loadId.current;
+    setRefreshing(true);
+    setLoadError(null);
     try {
       const it = await api.item(id);
+      if (request !== loadId.current) return;
+      const def = await api.type(it.type);
+      if (request !== loadId.current) return;
       setItem(it);
-      setDraft(draftOf(it));
-      setType(await api.type(it.type));
+      setDraft((current) => previous && current ? rebaseDraft(current.editBase, current, it) : draftOf(it));
+      setType(def);
     } catch (e) {
-      toast.error((e as Error).message);
+      if (request === loadId.current) setLoadError((e as Error).message);
+    } finally {
+      if (request === loadId.current) setRefreshing(false);
     }
   }, [id]);
   useEffect(() => {
     load();
+    return () => { loadId.current++; };
   }, [load]);
 
-  const dirty = !!item && !!draft && JSON.stringify(draftOf(item)) !== JSON.stringify(draft);
-  useEffect(() => onDirtyChange?.(dirty), [dirty]);
+  useScreenRefresh(() => {
+    if (!savePending.current) void load(item);
+  });
 
+  const dirty = !!item && !!draft && JSON.stringify(editable(item)) !== JSON.stringify(editable(draft));
+  useEffect(() => onDirtyChange?.(dirty), [dirty]);
+  const [pendingExit, setPendingExit] = useState<(() => void) | null>(null);
+  const requestExit: RequestExit = (leave) => {
+    if (savePending.current) return;
+    if (dirty || mediaPending) setPendingExit(() => leave);
+    else leave();
+  };
+  useImperativeHandle(ref, () => ({
+    requestExit,
+    refresh(ids) { if (ids.includes(id)) void load(item); },
+  }));
+  const unsaved = dirty || mediaPending || saving;
+  const paneRoute = useContext(LocationContext);
+  const screenTab = useContext(ScreenTabContext);
+  useEffect(() => {
+    if (!unsaved || !screenTab) return;
+    return guardScreenTab(screenTab, (leave) => {
+      if (!savePending.current) setPendingExit(() => leave);
+    });
+  }, [screenTab, unsaved]);
+  useEffect(() => {
+    if (!unsaved || paneRoute !== null) return;
+    const stop = addNavigationGuard((to, from, resume) => {
+      const current = new URL(from, location.origin);
+      if (current.searchParams.get("item") !== id) return false;
+      const next = new URL(to, location.origin);
+      if (next.pathname === current.pathname && next.searchParams.get("item") === id && next.searchParams.get("name") === current.searchParams.get("name")) return false;
+      if (!savePending.current) setPendingExit(() => () => { stop(); resume(); });
+      return true;
+    });
+    return stop;
+  }, [unsaved, paneRoute, id]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+
+  const saveBlocked = refreshing || loadError !== null || mediaPending || saving;
   const save = useCallback(async () => {
-    if (!item || !draft || mediaPending) return;
+    if (!item || !draft || saveBlocked || savePending.current) return;
     const problem = occlusionProblem(type, draft.fields);
     if (problem) return void toast.error(problem);
+    savePending.current = true;
     setSaving(true);
     try {
       const r = await api.saveItem(item.id, { type: item.type, ...draft, archived: item.archived });
       setItem(r.item);
-      setDraft(draftOf(r.item));
-      setVersion((v) => v + 1);
+      setDraft((current) => current && current !== draft ? rebaseDraft(draft, current, r.item) : draftOf(r.item));
       toast.success(t("editor.common.saved"));
       onSaved();
     } catch (e) {
-      toast.error(t("editor.common.couldNotSave"), { description: (e as Error).message });
+      if ((e as { status?: number }).status === 409) setConflict(true);
+      else toast.error(t("editor.common.couldNotSave"), { description: (e as Error).message });
     } finally {
+      savePending.current = false;
       setSaving(false);
     }
-  }, [item, draft, onSaved, mediaPending, type, t]);
+  }, [item, draft, onSaved, saveBlocked, type, t]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      const root = inspector.current;
+      if (e.defaultPrevented || e.isComposing || !root || root.closest("[inert], [aria-hidden=true], .notes-split.is-multi .note-pane:not(.is-focus)")) return;
+      const t = e.target instanceof Element ? e.target : null;
+      if (t && t !== document.body && !root.contains(t)) return;
+      if (document.querySelector('[role=alertdialog], [role=menu], [role=listbox], [role=dialog]:not(:has(.item-inspector))')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (dirty) save();
+        if (dirty && !e.repeat) save();
         return;
       }
       // Space flips the preview, unless you're typing or a dialog is open.
-      const t = e.target as HTMLElement | null;
-      if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey && !t?.closest("input, textarea, select, button, [contenteditable=true], [role=dialog], [role=menu], .cm-editor")) {
+      if (e.key === " " && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !t?.closest("input, textarea, select, button, [contenteditable=true], .cm-editor")) {
         e.preventDefault();
         setFlipped((f) => !f);
       }
@@ -326,62 +417,69 @@ export function ItemEditor({ id, decks, tags, onSaved, onDeleted, onDuplicate, o
     return () => window.removeEventListener("keydown", h);
   }, [dirty, save]);
 
-  if (!item || !draft || !type) return <div className="flex h-full min-h-60 items-center justify-center text-muted-foreground"><Loader2 className="animate-spin" /></div>;
+  if (!item || !draft || !type) return loadError != null ? (
+    <div role="alert" className="flex flex-col items-center gap-3 p-6">
+      <p className="text-destructive">{loadError}</p>
+      <Button onClick={() => load(item)}>{t("compose.retry")}</Button>
+      <Button variant="outline" onClick={onBack}>{t("editor.common.close")}</Button>
+    </div>
+  ) : <EtudeLoadingScreen size={88} className="h-full min-h-[60dvh]" />;
 
+  const action = (run: () => Promise<void>) => () => run().catch((e) => { toast.error((e as Error).message); });
+  const copyId = action(async () => {
+    await navigator.clipboard.writeText(item.id);
+    toast(t("editor.item.copiedIdToast"));
+  });
   const allSuspended = item.cards.every((c) => c.suspended);
-  const archive = async () => {
+  const archive = action(async () => {
     await api.bulkItems(item.archived ? "unarchive" : "archive", [item.id]);
-    await load();
+    await load(item);
     onSaved();
     toast(item.archived ? t("editor.item.unarchivedToast") : t("editor.item.archivedToast"), {
-      action: { label: t("editor.common.undo"), onClick: async () => { await api.bulkItems(item.archived ? "archive" : "unarchive", [item.id]); load(); onSaved(); } },
+      action: { label: t("editor.common.undo"), onClick: action(async () => { await api.bulkItems(item.archived ? "archive" : "unarchive", [item.id]); await load(item); onSaved(); }) },
     });
-  };
-  const suspend = async () => {
-    const ids = item.cards.map((c) => c.id);
+  });
+  const suspend = action(async () => {
+    const ids = item.cards.filter((c) => Boolean(c.suspended) === allSuspended).map((c) => c.id);
     await api.bulkCards(allSuspended ? "unsuspend" : "suspend", ids);
-    await load();
+    await load(item);
     onSaved();
     toast(allSuspended ? t("editor.item.unsuspendedToast") : t("editor.item.suspendedToast"), {
-      action: { label: t("editor.common.undo"), onClick: async () => { await api.bulkCards(allSuspended ? "suspend" : "unsuspend", ids); load(); onSaved(); } },
+      action: { label: t("editor.common.undo"), onClick: action(async () => { await api.bulkCards(allSuspended ? "suspend" : "unsuspend", ids); await load(item); onSaved(); }) },
     });
-  };
-  const forget = async () => {
+  });
+  const forget = action(async () => {
     await api.bulkCards("reset", item.cards.map((c) => c.id));
-    await load();
+    await load(item);
     onSaved();
     toast(t("editor.item.resetToast"));
-  };
-  const duplicate = async () => {
+  });
+  const duplicate = action(async () => {
     const existing = new Set((await api.search(`id:${item.id}*`, { limit: 1000 })).rows.map((r) => r.itemId));
     let n = 2;
     while (existing.has(`${item.id}-${n}`)) n++;
     const newId = `${item.id}-${n}`;
-    try {
-      await api.saveItem(newId, { type: item.type, ...draft });
-      toast.success(t("editor.item.duplicatedToast"));
-      onDuplicate(newId);
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-  const del = async () => {
+    await api.createItem(newId, { type: item.type, ...editable(draft) });
+    toast.success(t("editor.item.duplicatedToast"));
+    onDuplicate(newId);
+  });
+  const del = action(async () => {
     await api.bulkItems("delete", [item.id]);
     toast.success(t("editor.common.deleted"));
     onDeleted();
-  };
+  });
   const practice = () => navigate(`/study?card=${item.cards[0]?.id}&deck=${encodeURIComponent(item.deck)}`);
   const count = item.reviews.length + item.attempts.length;
 
   const actions = (
     <>
-      <Button variant="secondary" className="h-9 gap-2 rounded-[10px] px-3.5 font-semibold" onClick={practice}><Play className="size-3 fill-current text-muted-foreground" />{t("editor.item.practice")}</Button>
+      <Button data-touch-target variant="secondary" className="min-h-11 min-w-11 gap-2 rounded-full px-4 font-medium" onClick={practice} aria-label={t("editor.item.practice")}><Play className="size-3 fill-current" /><span className="@max-[21rem]:hidden">{t("editor.item.practice")}</span></Button>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="size-9 text-muted-foreground" aria-label={t("editor.common.more")}><MoreHorizontal className="size-5" /></Button></DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild><Button data-touch-target size="icon" variant="ghost" className="size-9 text-muted-foreground" aria-label={t("editor.common.more")}><MoreHorizontal className="size-5" /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem disabled={mediaPending} onClick={duplicate}><Copy />{t("editor.common.duplicate")}</DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate(`/types/${encodeURIComponent(item.type)}`)}><Dices />{t("editor.item.editCardType")}</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => { navigator.clipboard.writeText(item.id); toast(t("editor.item.copiedIdToast")); }}><Copy />{t("editor.item.copyId")}</DropdownMenuItem>
+          <DropdownMenuItem onClick={copyId}><Copy />{t("editor.item.copyId")}</DropdownMenuItem>
           <DropdownMenuItem onClick={() => setConfirm("forget")}><RotateCcw />{t("editor.common.startOver")}</DropdownMenuItem>
           <DropdownMenuItem onClick={suspend}><Pause />{allSuspended ? t("editor.common.unsuspend") : t("editor.common.suspend")}</DropdownMenuItem>
           <DropdownMenuItem onClick={archive}>{item.archived ? <ArchiveRestore /> : <Archive />}{item.archived ? t("editor.common.unarchive") : t("editor.common.archive")}</DropdownMenuItem>
@@ -393,40 +491,41 @@ export function ItemEditor({ id, decks, tags, onSaved, onDeleted, onDuplicate, o
   );
   const badges = (
     <>
-      {item.archived && <span className="shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold text-muted-foreground shadow-[inset_0_0_0_1.2px_var(--border)]">{t("editor.item.archivedBadge")}</span>}
-      {allSuspended && <span className="shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold text-muted-foreground shadow-[inset_0_0_0_1.2px_var(--border)]">{t("editor.stateLower.suspended")}</span>}
+      {item.archived && <span className="shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold text-muted-foreground border">{t("editor.item.archivedBadge")}</span>}
+      {allSuspended && <span className="shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold text-muted-foreground border">{t("editor.stateLower.suspended")}</span>}
     </>
   );
   const back = closeAlways || phone;
 
   return (
-    <div className="@container/insp min-h-full w-full">
+    <div ref={inspector} className="item-inspector @container/insp min-h-full w-full">
+    {loadError != null && <div role="alert" className="p-3 text-destructive">{loadError} <Button variant="outline" onClick={() => load(item)}>{t("compose.retry")}</Button></div>}
     <div className={cn("@container mx-auto flex min-h-full w-full flex-col px-[34px] pt-[22px] @max-[44rem]/insp:px-6 @max-[44rem]/insp:pt-[18px] phone:px-5! phone:pt-[calc(0.5rem+env(safe-area-inset-top))]!", closeX ? "max-w-[1100px]" : "max-w-[760px]", phone && !closeAlways && "browse-slide")}>
       {phone && !closeAlways ? (
         <>
           <div className="-mx-2 mb-1 flex h-12 items-center gap-1">
-            <button className="flex items-center gap-0.5 py-1.5 pr-2 pl-0.5 text-base font-semibold" onClick={onBack} aria-label={t("editor.item.backToListAria")}><ChevronLeft className="size-6" />{t("editor.browse.title")}</button>
+            <button data-touch-target className="flex items-center gap-0.5 py-1.5 pr-2 pl-0.5 text-base font-semibold" onClick={onBack} aria-label={t("editor.item.backToListAria")}><ChevronLeft className="size-6" />{t("editor.browse.title")}</button>
             <div className="flex-1" />
             {actions}
           </div>
-          <div className="mb-3 flex items-center gap-2"><DeckCrumb deck={item.deck} />{badges}</div>
+          <div className="mb-3 flex items-center gap-2"><DeckCrumb deck={item.deck} className="flex-1" />{badges}</div>
         </>
       ) : (
-        <div className="mb-3.5 flex min-h-10 items-center gap-2">
-          {back && <Button size="icon" variant="ghost" className="-ml-2 size-9" onClick={onBack} aria-label={t("editor.item.backToListAria")}><ArrowLeft className="size-4" /></Button>}
+        <div className="mb-4 flex min-h-11 items-center gap-1.5">
+          {back && <Button data-touch-target size="icon" variant="ghost" className="-ml-2 size-9" onClick={onBack} aria-label={t("editor.item.backToListAria")}><ArrowLeft className="size-4" /></Button>}
           <DeckCrumb deck={item.deck} className="flex-1 @max-[36rem]:hidden" />
           <DeckCrumb deck={item.deck} leafOnly className="hidden flex-1 @max-[36rem]:flex" />
           {badges}
           {actions}
-          {closeX && <Button size="icon" variant="ghost" className="-mr-2 size-9 text-muted-foreground" onClick={onBack} aria-label={t("editor.common.close")} title={t("editor.item.closeTitle")}><X className="size-5" /></Button>}
+          {closeX && <Button data-touch-target size="icon" variant="ghost" className="-mr-2 size-9 text-muted-foreground" onClick={onBack} aria-label={t("editor.common.close")} title={t("editor.item.closeTitle")}><X className="size-5" /></Button>}
         </div>
       )}
 
-      <ItemPreview item={item} type={type} fields={draft.fields} dirty={dirty} version={version} flipped={flipped} onFlip={() => setFlipped((f) => !f)} />
+      <ItemPreview item={item} type={type} fields={draft.fields} dirty={dirty} flipped={flipped} onFlip={() => setFlipped((f) => !f)} />
 
-      <div role="tablist" className="mt-[22px] mb-[18px] flex w-max max-w-full gap-1 rounded-[11px] bg-secondary p-[3px] max-md:grid max-md:w-auto max-md:grid-cols-3">
+      <div role="tablist" className="stats-tabs mt-3 mb-5">
         {TABS.map(([k, labelKey]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("inline-flex items-center justify-center gap-1.5 rounded-[9px] px-3.5 py-[7px] text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground", tab === k && "bg-background text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08),inset_0_0_0_1px_var(--border)] dark:bg-[color-mix(in_oklab,var(--foreground)_14%,var(--card))] dark:shadow-none")}>
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5">
             {t(labelKey)}{k === "history" && count > 0 && <small className="text-xs tabular text-muted-foreground/70">{fmtNumber(count)}</small>}
           </button>
         ))}
@@ -435,11 +534,11 @@ export function ItemEditor({ id, decks, tags, onSaved, onDeleted, onDuplicate, o
       {tab === "edit" && (
         <div className="flex flex-col gap-4 pb-6">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-[14.5px] font-semibold">{t("editor.item.contentHeading")}</h3>
+            <h3 className="text-base font-[550] tracking-[-.02em]">{t("editor.item.contentHeading")}</h3>
             <ItemAiEdit key={item.id} id={item.id} fields={draft.fields} specs={type.fields} onApply={(fields) => setDraft((current) => current && { ...current, fields })} />
           </div>
           <div className="browse-fields">
-            <FieldEditor key={item.id} fields={type.fields} value={draft.fields} onChange={(fields) => setDraft((current) => current && { ...current, fields })} onMediaPendingChange={setMediaPending} />
+            <FieldEditor key={item.id} type={type} fields={type.fields} value={draft.fields} onChange={(fields) => setDraft((current) => current && { ...current, fields })} onMediaPendingChange={setMediaPending} />
           </div>
           <div className="mt-1 grid gap-3.5 @xl:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -464,7 +563,7 @@ export function ItemEditor({ id, decks, tags, onSaved, onDeleted, onDuplicate, o
           <div className="text-[13px] text-muted-foreground">
             {renderRich(t, "editor.item.metaLine", { when: relative(item.created) }, {
               type: <button className="font-semibold text-foreground underline-offset-2 hover:underline" onClick={() => navigate(`/types/${encodeURIComponent(item.type)}`)}>{builtinTypeName(type, t)}</button>,
-              id: <button className="font-mono text-xs hover:text-foreground" title={t("editor.item.copyId")} onClick={() => { navigator.clipboard.writeText(item.id); toast(t("editor.item.copiedIdToast")); }}>{item.id}</button>,
+              id: <button className="font-mono text-xs hover:text-foreground" title={t("editor.item.copyId")} onClick={copyId}>{item.id}</button>,
             })}
           </div>
         </div>
@@ -474,6 +573,7 @@ export function ItemEditor({ id, decks, tags, onSaved, onDeleted, onDuplicate, o
 
       <div
         data-savebar
+        inert={!dirty && !mediaPending}
         className={cn(
           "browse-savebar sticky bottom-0 z-[3] -mx-[34px] mt-auto flex items-center gap-2.5 px-[34px] pt-3.5 pb-[18px] transition-[opacity,transform] duration-200 @max-[44rem]/insp:-mx-6 @max-[44rem]/insp:px-6 phone:-mx-5! phone:px-5!",
           gutter && (fun ? "desktop:pr-[112px]!" : "desktop:pr-[84px]!"),
@@ -482,10 +582,34 @@ export function ItemEditor({ id, decks, tags, onSaved, onDeleted, onDuplicate, o
       >
         <span className="text-[13.5px] font-medium text-muted-foreground">{mediaPending ? t("editor.item.copyingMedia") : t("editor.common.unsavedChanges")}</span>
         <div className="flex-1" />
-        <Button variant="outline" className="h-10 rounded-[11px] px-4" disabled={mediaPending} onClick={() => setDraft(draftOf(item))}>{t("editor.common.discard")}</Button>
-        <Button className="h-10 gap-1.5 rounded-[11px] px-[18px] font-semibold" onClick={save} disabled={saving || mediaPending}>{saving && <Loader2 className="size-4 animate-spin" />}{t("editor.common.save")} <kbd className="hidden text-[10px] opacity-70 sm:inline">{navigator.platform.startsWith("Mac") ? "⌘S" : "Ctrl S"}</kbd></Button>
+        <Button variant="outline" className="h-10 rounded-[11px] px-4" disabled={saving || mediaPending} onClick={() => setDraft(draftOf(item))}>{t("editor.common.discard")}</Button>
+        <Button className="h-10 gap-1.5 rounded-[11px] px-[18px] font-semibold" onClick={save} disabled={saveBlocked}>{saving && <Loader2 className="size-4 animate-spin" />}{t("editor.common.save")}</Button>
       </div>
 
+      <AlertDialog open={conflict} onOpenChange={setConflict}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("editor.common.couldNotSave")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("error.conflict")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("editor.typeEditor.keepEditing")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setDraft(null); void load(); }}>{t("editor.common.discard")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={!!pendingExit} onOpenChange={(open) => !open && setPendingExit(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("editor.common.unsavedChanges")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("editor.typeEditor.leaveTitle")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("editor.typeEditor.keepEditing")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => pendingExit?.()}>{t("editor.common.discard")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -514,120 +638,9 @@ export function DeckInput({ value, decks, onChange }: { value: string; decks: st
   );
 }
 
-export function TagInput({ value, known, onChange }: { value: string[]; known: string[]; onChange(v: string[]): void }) {
-  const { t } = useI18n();
-  const [text, setText] = useState("");
-  const id = useMemo(() => `tags-${Math.random().toString(36).slice(2)}`, []);
-  const add = (tagText: string) => {
-    const tag = tagText.trim().replace(/\s+/g, "-");
-    if (tag && !value.includes(tag)) onChange([...value, tag]);
-    setText("");
-  };
-  return (
-    <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border bg-transparent px-2 py-1.5 focus-within:border-ring">
-      {value.map((tag) => (
-        <span key={tag} className="flex items-center gap-1 rounded bg-secondary px-1.5 py-0.5 font-mono text-xs">
-          {tag}
-          <button onClick={() => onChange(value.filter((x) => x !== tag))} className="text-muted-foreground hover:text-foreground" aria-label={t("editor.tagInput.removeAria", { tag })}><X className="size-3" /></button>
-        </span>
-      ))}
-      <input
-        list={id}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === "," || e.key === " ") {
-            e.preventDefault();
-            add(text);
-          } else if (e.key === "Backspace" && !text && value.length) onChange(value.slice(0, -1));
-        }}
-        onBlur={() => text && add(text)}
-        className="min-w-24 flex-1 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground"
-        placeholder={value.length ? "" : t("editor.tagInput.placeholder")}
-      />
-      <datalist id={id}>{known.map((tag) => <option key={tag} value={tag} />)}</datalist>
-    </div>
-  );
-}
-
-export function NewItemDialog({ open, onOpenChange, decks, types, onCreated, defaultDeck }: { open: boolean; onOpenChange(o: boolean): void; decks: string[]; types: TypeSummary[]; onCreated(id: string): void; defaultDeck?: string }) {
-  const { t } = useI18n();
-  const [type, setType] = useState("basic");
-  const [deck, setDeck] = useState("");
-  const [id, setId] = useState("");
-  const [def, setDef] = useState<CardType | null>(null);
-  const [fields, setFields] = useState<Record<string, unknown>>({});
-  const [mediaPending, setMediaPending] = useState(false);
-  const [tags, setTags] = useState<string[]>([]);
-  useEffect(() => {
-    if (open) api.type(type).then(setDef);
-  }, [type, open]);
-  useEffect(() => {
-    if (open && !deck && (defaultDeck || decks.length)) setDeck(defaultDeck || decks[0]);
-  }, [open, decks]);
-  const occlusion = !!def?.fields.some((f) => f.editor === "occlusion");
-  const create = async () => {
-    if (mediaPending) return;
-    const problem = occlusionProblem(def, fields);
-    if (problem) return toast.error(problem);
-    const slug = deck.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "card";
-    const itemId = id.trim() || `${slug}.${Date.now().toString(36)}`;
-    try {
-      await api.saveItem(itemId, { type, deck, fields, tags });
-      onOpenChange(false);
-      setFields({});
-      setId("");
-      onCreated(itemId);
-      toast.success(t("editor.newItem.addedToast"));
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-  const desc = def ? builtinTypeDesc(def, t) : "";
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("max-h-[90dvh] overflow-y-auto", occlusion ? "sm:max-w-[min(72rem,calc(100vw-2rem))]" : "sm:max-w-2xl")}>
-        <DialogHeader><DialogTitle>{t("editor.newItem.title")}</DialogTitle></DialogHeader>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium">{t("editor.common.type")}</label>
-            <Select value={type} disabled={mediaPending} onValueChange={(v) => { setType(v); setFields({}); }}>
-              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>{types.map((item) => <SelectItem key={item.id} value={item.id}>{builtinTypeName(item, t)}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium">{t("editor.common.deck")}</label>
-            <DeckInput value={deck} decks={decks} onChange={setDeck} />
-          </div>
-        </div>
-        {desc && <p className="-mt-1 text-xs text-muted-foreground">{desc}</p>}
-        {/* An image occlusion note starts on the image: tags come after the boxes. */}
-        {!occlusion && (
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium">{t("editor.common.tags")}</label>
-            <TagInput value={tags} known={[]} onChange={setTags} />
-          </div>
-        )}
-        {def && def.id === type && <div className="border-t pt-4"><FieldEditor key={type} fields={def.fields} value={fields} onChange={setFields} onMediaPendingChange={setMediaPending} /></div>}
-        {occlusion && (
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-medium">{t("editor.common.tags")}</label>
-            <TagInput value={tags} known={[]} onChange={setTags} />
-          </div>
-        )}
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium">{t("editor.newItem.idLabel")} <span className="font-normal text-muted-foreground">{t("editor.newItem.idHint")}</span></label>
-          <Input value={id} onChange={(e) => setId(e.target.value)} placeholder={t("editor.newItem.idPlaceholder")} className="font-mono text-[13px]" />
-        </div>
-        <DialogFooter className={cn(occlusion && "sticky -bottom-6 -mx-6 -mb-6 border-t bg-background px-6 py-3")}>
-          {occlusion && <span className="mr-auto self-center text-xs text-muted-foreground">{Array.isArray(fields.boxes) && fields.boxes.length ? t("editor.newItem.occlusionReady") : t("editor.newItem.occlusionEmpty")}</span>}
-          <Button disabled={mediaPending} onClick={create} className="gap-1.5"><Check className="size-4" />{t("editor.newItem.addButton")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
+export { TagInput };
+export { NewItemDialog, CompactComposer, BatchReceipt } from "./card-composer";
+export type { CompactComposerProps, ComposerHandle } from "./card-composer";
 
 export function MoveDialog({ open, onOpenChange, decks, onMove }: { open: boolean; onOpenChange(o: boolean): void; decks: string[]; onMove(d: string): void }) {
   const { t } = useI18n();

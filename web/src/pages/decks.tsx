@@ -1,8 +1,8 @@
+import { Action, PageTitle } from "@/components/ui/workspace";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUpLeft, ArrowUpToLine, BarChart3, CalendarClock, ChevronRight, FastForward, FolderInput, GripVertical, Pencil, Play, Plus, Search, SlidersHorizontal, Smile, Upload, Eye } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { api, relative, type DeckNode } from "@/lib/api";
+import { relative, type DeckNode } from "@/lib/api";
 import { safeJsonParse } from "@/lib/http";
 import { CoursesSection } from "@/components/library-courses";
 import { navigate } from "@/lib/router";
@@ -16,14 +16,13 @@ import { PhoneDecks } from "@/components/phone-decks";
 import { DeckContextMenu, type DeckMenuEntry, useDeckActions } from "@/components/deck-actions";
 import { ChangeIconDialog, DeckBadge } from "@/components/deck-icon";
 import { DonePanel, SessionCard, StreakCelebration, useMilestone } from "@/components/library-session";
-import { HomeCoverShelf } from "@/components/home-primitives";
-import { announceDataChange } from "@/components/agent-panel";
-import type { HomeSummary } from "@/lib/home";
 import { ArchivePage } from "@/pages/archive";
-import { ArchiveLink, useArchiveCount } from "@/components/archive-link";
 import { FINDER_KEY, openDeckFinder } from "@/components/deck-finder";
-import { DeckCounts, ImportButton, NewDeckDialog, todayKicker, useImportPicker, useLibrary } from "@/pages/deck-helpers";
+import { DeckCounts, EmptyDecks, NewDeckDialog, useDeckComposer, useImportPicker, useLibrary } from "@/pages/deck-helpers";
 import { useI18n } from "@/lib/i18n";
+import { useDeckWindow, WindowedDeck } from "./decks-window";
+import { FlashcardsSubpageStrip } from "@/components/flashcards-subpages";
+import { studyRemainingCounts } from "@/lib/study-counts";
 
 export { DeckCounts, ImportButton, NewDeckDialog, todayKicker, useImportPicker, useLibrary } from "@/pages/deck-helpers";
 
@@ -31,7 +30,7 @@ export { DeckCounts, ImportButton, NewDeckDialog, todayKicker, useImportPicker, 
 type Drop = { kind: "line" | "into"; parent: string; index: number | undefined; y: number; depth: number };
 
 const enc = encodeURIComponent;
-const work = (d: DeckNode) => d.new + d.learning + d.review;
+const work = (d: DeckNode) => studyRemainingCounts(d).total;
 const ROW_INDENT = 20;
 
 function rich(template: string, node: React.ReactNode) {
@@ -47,14 +46,12 @@ function ancestorsOf(name: string) {
 
 export function DecksPage({ archived = false }: { archived?: boolean }) {
   const phone = usePhone();
-  if (archived) return <ArchivePage />;
-  return phone ? <PhoneDecks /> : <DesktopDecks />;
+  return phone ? <PhoneDecks archiveOpen={archived} /> : <DesktopDecks archiveOpen={archived} />;
 }
 
-function DesktopDecks() {
+function DesktopDecks({ archiveOpen }: { archiveOpen: boolean }) {
   const { t, fmtNumber } = useI18n();
-  const archived = useArchiveCount();
-  const { decks, courses, stats, reload } = useLibrary();
+  const { decks, courses, stats, reload, afterSave } = useLibrary();
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
       const parsed = safeJsonParse<unknown>(localStorage.getItem("etude.collapsed"));
@@ -67,6 +64,7 @@ function DesktopDecks() {
   const [iconFor, setIconFor] = useState<DeckNode | null>(null);
   const deckActions = useDeckActions(reload);
   const pickImport = useImportPicker(reload);
+  const { composer, start } = useDeckComposer(afterSave);
 
   const toggle = (name: string) => {
     const next = new Set(collapsed);
@@ -93,6 +91,12 @@ function DesktopDecks() {
       .map((d) => ({ ...d, kids: kids.get(d.name) ?? 0, hasChildren: (kids.get(d.name) ?? 0) > 0 }));
   }, [withDepth, collapsed]);
 
+  // Reserve only the space needed for each mark and its widest visible count.
+  const countTracks = useMemo(() => (["new", "learning", "review"] as const).map((key) => {
+    const max = visible.reduce((n, d) => d.mode === "watch" ? n : Math.max(n, studyRemainingCounts(d)[key]), 0);
+    return `calc(0.75rem + ${fmtNumber(max).length}ch)`;
+  }).join(" "), [visible, fmtNumber]);
+
   const top = withDepth.filter((d) => d.displayDepth === 0);
   const due = top.filter((d) => d.mode !== "watch").reduce((a, d) => a + work(d), 0);
   const totalCards = top.reduce((a, d) => a + d.cards, 0);
@@ -105,11 +109,25 @@ function DesktopDecks() {
   // drag; a line or a highlight shows where it will land. Arrow keys reorder among siblings,
   // Alt+← takes it out one level, Alt+→ puts it inside the deck above.
   const rows = useRef(new Map<string, HTMLDivElement>());
+  const observe = useDeckWindow(visible.length);
   const listRef = useRef<HTMLDivElement>(null);
-  const expandTimer = useRef<{ name: string; t: number } | null>(null);
-  const [drag, setDrag] = useState<{ name: string; x: number; y: number; drop: Drop | null } | null>(null);
+  const dragPillRef = useRef<HTMLDivElement>(null);
+  const dragPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const [drag, setDrag] = useState<{ name: string; drop: Drop | null } | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const all = decks ?? [];
+
+  const sameDrop = (a: Drop | null, b: Drop | null) =>
+    a === b ||
+    (!!a &&
+      !!b &&
+      a.kind === b.kind &&
+      a.parent === b.parent &&
+      a.index === b.index &&
+      a.depth === b.depth &&
+      Math.round(a.y) === Math.round(b.y));
 
   const after = (focus?: string) => {
     reload().then(() => focus && requestAnimationFrame(() => rows.current.get(focus)?.querySelector<HTMLElement>("[data-grip]")?.focus()));
@@ -120,22 +138,27 @@ function DesktopDecks() {
     await moveDeck(all, name, parent, index, (n) => after(focus ? n : undefined));
   };
 
-  /** Where a drop at y would put `name`, or null for "nowhere new". */
-  const dropAt = (name: string, y: number): Drop | null => {
-    const others = visible.filter((d) => !(d.name === name || d.name.startsWith(name + "::")));
+  /** Where a drop at y would put `name`, using pre-captured row rects so hit-testing triggers zero DOM reads per move. */
+  const dropAtCached = (
+    name: string,
+    y: number,
+    others: typeof visible,
+    rects: { top: number; bottom: number }[],
+  ): Drop | null => {
     if (!others.length) return null;
     const indexAmong = (parent: string, before: string | null) => {
       const sibs = childrenOf(all, parent).filter((n) => n !== name);
       return before === null ? sibs.length : Math.max(0, sibs.indexOf(before));
     };
-    const box = (n: string) => rows.current.get(n)!.getBoundingClientRect();
-    const last = others[others.length - 1];
-    if (y > box(last.name).bottom) return { kind: "line", parent: "", index: indexAmong("", null), y: box(last.name).bottom, depth: 0 };
+    const lastRect = rects[rects.length - 1];
+    if (y > lastRect.bottom) return { kind: "line", parent: "", index: indexAmong("", null), y: lastRect.bottom, depth: 0 };
     for (let i = 0; i < others.length; i++) {
-      const d = others[i], r = box(d.name);
+      const d = others[i];
+      const r = rects[i];
       if (y < r.top && i > 0) continue;
       if (y > r.bottom) continue;
-      const h = r.bottom - r.top, edge = Math.min(14, h * 0.28);
+      const h = r.bottom - r.top;
+      const edge = Math.min(14, h * 0.28);
       if (y < r.top + edge) return { kind: "line", parent: parentOf(d.name), index: indexAmong(parentOf(d.name), d.name), y: r.top, depth: d.depth };
       if (y > r.bottom - edge) {
         // Below an open deck with children: first inside it. Otherwise right after it.
@@ -153,54 +176,159 @@ function DesktopDecks() {
     return drop.kind === "into" || drop.index === childrenOf(all, drop.parent).indexOf(name);
   };
   const blocked = (name: string, drop: Drop) => drop.parent !== parentOf(name) && clashes(all, name, drop.parent);
+  const dragActions = { dropAtCached, isNoop, blocked, place };
+  const actionsRef = useRef(dragActions);
+  actionsRef.current = dragActions;
   const dragStatus = drag?.drop && !isNoop(drag.name, drag.drop) ? { name: drag.name, drop: drag.drop } : null;
   const dragStatusPresence = usePresence(Boolean(dragStatus), EXIT_MS.bar);
   const shownDragStatus = useRetainedValue(dragStatus, dragStatusPresence.mounted);
 
   const dragCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => dragCleanup.current?.(), []);
+  const hover = drag?.drop?.kind === "into" ? drag.drop.parent : null;
+  useEffect(() => {
+    if (!hover || !collapsed.has(hover)) return;
+    const timer = setTimeout(() => toggle(hover), 650);
+    return () => clearTimeout(timer);
+  }, [hover, collapsed]);
 
   const startDrag = (name: string, e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
     dragCleanup.current?.();
     const y0 = e.clientY;
+    const x0 = e.clientX;
     const grip = e.currentTarget as HTMLElement;
     grip.setPointerCapture(e.pointerId);
+    const previousSelection = document.body.style.userSelect;
     document.body.style.userSelect = "none";
-    let drop: Drop | null = null, lastY = y0, lastX = e.clientX;
-    const update = (y: number, x = lastX) => {
-      lastY = y;
-      lastX = x;
-      drop = dropAt(name, y);
-      // Hovering on a closed deck opens it after a moment, so you can drop deeper.
-      if (drop?.kind === "into" && collapsed.has(drop.parent)) {
-        if (expandTimer.current?.name !== drop.parent) expandTimer.current = { name: drop.parent, t: performance.now() };
-        else if (performance.now() - expandTimer.current.t > 650) { toggle(drop.parent); expandTimer.current = null; }
-      } else expandTimer.current = null;
-      setDrag({ name, x, y, drop });
+
+    const list = listRef.current!;
+    let scroller = list.parentElement;
+    while (scroller && !/^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const scrollTop = () => window.scrollY + (scroller?.scrollTop ?? 0);
+    let zoom = cssZoom(list);
+    let bounds = list.getBoundingClientRect();
+    let startScrollTop = scrollTop();
+    let captured = visible;
+    let others: typeof visible = [];
+    let sourceTop = 0, sourceBottom = 0;
+    let rects: { top: number; bottom: number }[] = [];
+    const captureRects = () => {
+      captured = visibleRef.current;
+      others = [];
+      rects = [];
+      for (const d of captured) {
+        const rect = rows.current.get(d.name)?.getBoundingClientRect();
+        if (!rect) continue;
+        if (d.name === name || d.name.startsWith(name + "::")) {
+          if (d.name === name) sourceTop = rect.top;
+          sourceBottom = rect.bottom;
+        } else {
+          others.push(d);
+          rects.push(rect);
+        }
+      }
     };
-    const move = (ev: PointerEvent) => update(ev.clientY, ev.clientX);
+    captureRects();
+    // Translate the pointer into the captured coordinate system. The list also tracks outer pane scrolls.
+    let windowScrolled = false;
+    let layerOffset = 0;
+    const hitTest = (y: number) => {
+      const live = list.getBoundingClientRect();
+      const next = visibleRef.current;
+      const changed = captured !== next && (captured.length !== next.length ||
+        captured.some((d, i) => d.name !== next[i].name || d.id !== next[i].id));
+      captured = next;
+      if (changed || live.width !== bounds.width || live.height !== bounds.height) {
+        bounds = live;
+        zoom = cssZoom(list);
+        startScrollTop = scrollTop();
+        captureRects();
+        layerOffset = 0;
+      }
+      const delta = bounds.top - live.top || (scrollTop() - startScrollTop) * zoom || layerOffset;
+      const point = y + delta;
+      if (point >= sourceTop && point <= sourceBottom) return null;
+      const hit = actionsRef.current.dropAtCached(name, point, others, rects);
+      return hit && { ...hit, y: hit.y - delta };
+    };
+
+    let drop: Drop | null = null;
+    let lastY = y0;
+    let lastX = x0;
+    let rafId = 0;
+
+    dragPosRef.current = { x: x0 / zoom, y: y0 / zoom };
+
+    const flush = () => {
+      rafId = 0;
+      // A boxless list has no viewport origin. Anchor it to the lifted subtree on outer scroll.
+      if (windowScrolled && !bounds.height && scrollTop() === startScrollTop) {
+        layerOffset = sourceTop - (rows.current.get(name)?.getBoundingClientRect().top ?? sourceTop);
+      }
+      windowScrolled = false;
+      const nextDrop = hitTest(lastY);
+      const pill = dragPillRef.current;
+      if (pill) {
+        pill.style.left = `${lastX / zoom}px`;
+        pill.style.top = `${lastY / zoom}px`;
+      }
+      dragPosRef.current = { x: lastX / zoom, y: lastY / zoom };
+      if (!sameDrop(drop, nextDrop)) {
+        drop = nextDrop;
+        setDrag((prev) => (prev ? { name: prev.name, drop: nextDrop } : prev));
+      }
+    };
+
+    const schedule = () => {
+      if (rafId === 0) rafId = requestAnimationFrame(flush);
+    };
+
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      lastY = ev.clientY;
+      lastX = ev.clientX;
+      schedule();
+    };
+    const onScroll = (ev: Event) => {
+      windowScrolled ||= ev.target === window;
+      schedule();
+    };
     // Near the top or bottom edge the page scrolls, so a deck can travel the whole list.
     const auto = setInterval(() => {
       const edge = 72, h = innerHeight;
       const v = lastY < edge ? -Math.ceil((edge - lastY) / 4) : lastY > h - edge ? Math.ceil((lastY - (h - edge)) / 4) : 0;
-      if (v) { scrollBy(0, v); update(lastY); }
+      if (v) {
+        if (scroller) scroller.scrollTop += v;
+        else window.scrollBy(0, v);
+        schedule();
+      }
     }, 16);
     const cleanup = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       clearInterval(auto);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("blur", cancel);
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", end);
       grip.removeEventListener("pointercancel", cancel);
-      document.body.style.userSelect = "";
-      expandTimer.current = null;
+      grip.removeEventListener("lostpointercapture", cancel);
+      document.body.style.userSelect = previousSelection;
       if (dragCleanup.current === cleanup) dragCleanup.current = null;
     };
-    const end = () => {
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       cleanup();
+      // Pointerup can precede the scheduled frame or follow a hover expansion.
+      drop = hitTest(ev.clientY);
       setDrag(null);
-      if (drop && !isNoop(name, drop) && !blocked(name, drop)) place(name, drop.parent, drop.index);
-      else if (drop && blocked(name, drop)) {
+      const actions = actionsRef.current;
+      if (drop && !actions.isNoop(name, drop) && !actions.blocked(name, drop)) actions.place(name, drop.parent, drop.index);
+      else if (drop && actions.blocked(name, drop)) {
         toast.error(
           drop.parent
             ? t("decks.list.clashInParentToast", { parent: leafOf(drop.parent), name: leafOf(name) })
@@ -208,15 +336,19 @@ function DesktopDecks() {
         );
       }
     };
-    const cancel = () => {
+    const cancel = (ev: Event) => {
+      if ("pointerId" in ev && ev.pointerId !== e.pointerId) return;
       cleanup();
       setDrag(null);
     };
     dragCleanup.current = cleanup;
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("blur", cancel);
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", end);
     grip.addEventListener("pointercancel", cancel);
-    setDrag({ name, x: e.clientX, y: y0, drop: null });
+    grip.addEventListener("lostpointercapture", cancel);
+    setDrag({ name, drop: null });
   };
   const keyMove = (name: string, e: React.KeyboardEvent) => {
     const parent = parentOf(name);
@@ -260,17 +392,16 @@ function DesktopDecks() {
   ];
 
   return (
-    <Page className="flex max-w-[52rem] flex-col min-h-[calc(100dvh-3rem)]">
+    <Page className="ui-page flex max-w-[52rem] @container flex-col min-h-[calc(100dvh-3rem)]">
       <LibraryHeader onImport={reload} onNew={() => setCreating(true)} hasDecks={!!decks?.length} />
-
-      {decks && decks.length === 0 && courses.length === 0 && (
-        <EmptyLibraryLaunchpad onImport={pickImport} onNewDeck={() => setCreating(true)} onChanged={reload} />
-      )}
-      {!decks && <div className="et-shimmer h-56 rounded-[24px]" />}
+      <FlashcardsSubpageStrip />
+      {composer}
+      {decks?.length === 0 && <EmptyDecks onMake={() => start()} onNew={() => setCreating(true)} onImport={pickImport} />}
+      {!decks && <div className="et-shimmer h-36 rounded-xl" />}
 
       {decks && decks.length > 0 && (
         <div className="@container" data-loaded-fade>
-          {allDone ? <DonePanel decks={decks} stats={stats} /> : due > 0 ? <SessionCard decks={decks} stats={stats} /> : null}
+          {allDone ? <DonePanel decks={decks} stats={stats} /> : due > 0 ? <SessionCard decks={top} stats={stats} /> : null}
         </div>
       )}
 
@@ -285,6 +416,10 @@ function DesktopDecks() {
               })}
             </span>
           </div>
+          <DeckContextMenu disabled={deckActions.busy} menuFor={(name) => {
+            const deck = visible.find((d) => d.name === name);
+            return deck && { name, onArchive: () => deckActions.archive(name, true), onDelete: () => deckActions.requestDelete(name), extra: menuFor(deck) };
+          }}>
           <div ref={listRef} className="relative">
             {visible.map((d, idx) => {
               const name = leafOf(d.name);
@@ -305,12 +440,11 @@ function DesktopDecks() {
                 : sub && !watch
                   ? t("decks.common.cardsCount", { count: d.cards, n: fmtNumber(d.cards) })
                   : undefined;
-              const menu = { name: d.name, archived: false, disabled: deckActions.busy, onArchive: () => deckActions.archive(d.name, true), onDelete: () => deckActions.requestDelete(d.name), extra: menuFor(d) };
               const hasBadge = !sub && d.icon !== "none";
               return (
-                <DeckContextMenu key={d.id} {...menu}>
+                <WindowedDeck key={d.id} index={idx} name={d.name} rows={rows} observe={observe}>{(near, ref) => (
                   <div
-                    ref={(el) => { if (el) rows.current.set(d.name, el); else rows.current.delete(d.name); }}
+                    ref={ref}
                     data-deck={d.name}
                     className={cn(
                       "lib-row group relative -mx-3 flex cursor-pointer items-center gap-2.5 rounded-[14px] pr-3 select-none",
@@ -338,7 +472,7 @@ function DesktopDecks() {
                       aria-label={t("decks.list.gripAria", { name })}
                       title={t("decks.list.gripTitle")}
                     >
-                      <GripVertical className="size-4" />
+                      {near && <GripVertical className="size-4" />}
                     </button>
                     {anyKids && (
                       <button
@@ -347,10 +481,10 @@ function DesktopDecks() {
                         aria-label={open ? t("decks.list.collapseAria", { name }) : t("decks.list.expandAria", { name })}
                         aria-expanded={open}
                       >
-                        <ChevronRight className={cn("size-4 transition-transform duration-200", open && "rotate-90")} />
+                        {near && d.hasChildren && <ChevronRight className={cn("size-4 transition-transform duration-200", open && "rotate-90")} />}
                       </button>
                     )}
-                    {!sub && <DeckBadge icon={d.icon} d={d} size={40} />}
+                    {hasBadge && (near ? <DeckBadge icon={d.icon} d={d} size={40} /> : <span className="lib-art size-[40px] shrink-0" />)}
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <button
                         data-deck-name
@@ -370,19 +504,20 @@ function DesktopDecks() {
                     </div>
                     <div className="ml-auto flex shrink-0 items-center gap-3.5">
                       {note && <span className="hidden text-[12px] whitespace-nowrap text-muted-foreground/75 tabular sm:inline">{note}</span>}
-                      <DeckCounts d={d} className="shrink-0 justify-end" />
-                      <button
-                        className={cn("lib-play flex size-[34px] shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] active:scale-90 disabled:opacity-40", !w && !(watch && d.cards) && "dim")}
-                        disabled={!d.cards}
-                        onClick={study}
-                        title={!watch && !w && d.cards ? t("decks.list.practiceAheadTitle") : undefined}
-                        aria-label={watch ? t("decks.list.watchDeckAria", { name }) : w || !d.cards ? t("decks.list.practiceDeckAria", { name }) : t("decks.list.practiceAheadDeckAria", { name })}
-                      >
-                        {watch ? <Eye className="size-3.5" /> : w || !d.cards ? <Play className="size-3 translate-x-px fill-current" /> : <FastForward className="size-3.5" />}
-                      </button>
+                      {near && <DeckCounts d={d} tracks={countTracks} className="shrink-0 justify-end" />}
+                      {d.cards > 0 ? (
+                        <button
+                          className={cn("lib-play flex size-[34px] shrink-0 items-center justify-center rounded-full transition-[transform,background-color,color] active:scale-90", !w && !watch && "dim")}
+                          onClick={study}
+                          title={!watch && !w ? t("decks.list.practiceAheadTitle") : undefined}
+                          aria-label={watch ? t("decks.list.watchDeckAria", { name }) : w ? t("decks.list.practiceDeckAria", { name }) : t("decks.list.practiceAheadDeckAria", { name })}
+                        >
+                          {near && (watch ? <Eye className="size-3.5" /> : w ? <Play className="size-3 translate-x-px fill-current" /> : <FastForward className="size-3.5" />)}
+                        </button>
+                      ) : <ChevronRight aria-hidden className="mx-[9px] size-4 text-muted-foreground" />}
                     </div>
                   </div>
-                </DeckContextMenu>
+                )}</WindowedDeck>
               );
             })}
             {drag?.drop && !isNoop(drag.name, drag.drop) && drag.drop.kind === "line" && (
@@ -395,16 +530,18 @@ function DesktopDecks() {
               </div>
             )}
           </div>
+          </DeckContextMenu>
         </section>
       )}
       <CoursesSection courses={courses} onChanged={reload} />
-      {decks && (decks.length > 0 || courses.length > 0) && <ArchiveLink count={archived} className="mt-auto pt-10" />}
+      {decks && <ArchivePage initiallyOpen={archiveOpen} decks={decks} onChanged={reload} hideIfEmpty={!decks.length && !courses.length} className="mt-auto pt-8" />}
       {deckActions.deleteDialog}
       {drag && (
         <div
+          ref={dragPillRef}
           aria-hidden
           className="et-glass-pill pointer-events-none fixed z-50 flex h-9 max-w-64 -translate-x-[17px] -translate-y-1/2 cursor-grabbing items-center gap-1.5 rounded-full pr-3.5 pl-2.5 text-sm font-medium"
-          style={{ left: drag.x / zoomOf(), top: drag.y / zoomOf() }}
+          style={{ left: dragPosRef.current.x, top: dragPosRef.current.y }}
         >
           <GripVertical className="size-4 shrink-0 text-muted-foreground" />
           <span className="truncate">{leafOf(drag.name)}</span>
@@ -438,121 +575,21 @@ function DesktopDecks() {
   );
 }
 
-/** Focused, zero-dead-end Deck Launchpad when the user has 0 decks and 0 courses (Spec §6.2). */
-const EMPTY_FREE_PICKS: HomeSummary["discovery"]["freeMarketDecks"] = [
-  { slug: "countries-of-the-world", title: "Countries of the World", hook: "Interactive map", artKey: "countries", coverUrl: null, installed: false },
-  { slug: "periodic-table", title: "Periodic Table", hook: "Symbols and groups", artKey: "periodic", coverUrl: null, installed: false },
-  { slug: "morse-code-letters", title: "Morse Code", hook: "Listen and tap", artKey: "morse", coverUrl: null, installed: false },
-];
-
-function EmptyLibraryLaunchpad({ onImport, onNewDeck, onChanged }: { onImport(): void; onNewDeck(): void; onChanged(): void }) {
-  const { t } = useI18n();
-  const [installingSlug, setInstallingSlug] = useState<string | null>(null);
-  const [tourBusy, setTourBusy] = useState(false);
-
-  const installPick = async (deck: HomeSummary["discovery"]["freeMarketDecks"][number]) => {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      toast.info(t("home.market.offlineNotice"));
-      return;
-    }
-    setInstallingSlug(deck.slug);
-    try {
-      const res = await api.marketInstall(deck.slug, "deck");
-      announceDataChange();
-      onChanged();
-      const installedName = res.ids?.[0] ?? deck.title;
-      toast.success(t("home.market.installedToast", { title: deck.title }), {
-        action: { label: t("home.market.open"), onClick: () => navigate(`/deck?name=${enc(installedName)}`) },
-      });
-    } catch (e) {
-      toast.error(t("home.market.installFailed"), { description: e instanceof Error ? e.message : undefined });
-    } finally {
-      setInstallingSlug(null);
-    }
-  };
-
-  const launchShowcase = async () => {
-    if (tourBusy) return;
-    setTourBusy(true);
-    try {
-      const pack = JSON.parse((await import("../../../examples/showcase.pack.json?raw")).default);
-      await api.importPack(pack);
-      announceDataChange();
-      onChanged();
-      navigate(`/watch?deck=${enc("Etude Showcase")}`);
-    } catch (e) {
-      toast.error(t("settings.onboarding.showcaseFailed"), { description: e instanceof Error ? e.message.slice(0, 240) : undefined });
-    } finally {
-      setTourBusy(false);
-    }
-  };
-
-  return (
-    <section className="py-6" aria-labelledby="decks-empty-heading" data-loaded-fade>
-      <h2 id="decks-empty-heading" className="text-[24px] leading-[1.2] font-semibold tracking-[-0.025em] text-foreground">
-        {t("decks.empty.title")}
-      </h2>
-      <p className="mt-2 max-w-[36rem] text-[15px] leading-relaxed text-muted-foreground">
-        {t("decks.empty.body")}
-      </p>
-
-      <div className="mt-7">
-        <HomeCoverShelf
-          decks={EMPTY_FREE_PICKS}
-          installingSlug={installingSlug}
-          onSelect={(d) => void installPick(d)}
-          columns={3}
-        />
-      </div>
-
-      <div className="mt-7 flex flex-wrap items-center gap-2.5">
-        <Button onClick={() => navigate("/market?kind=deck&filter=free")} className="rounded-full px-5">
-          {t("decks.empty.exploreFreeMarket")}
-        </Button>
-        <Button variant="outline" onClick={onImport} className="gap-2 rounded-full px-4">
-          <Upload className="size-4" />
-          {t("decks.empty.importAnki")}
-        </Button>
-        <Button variant="ghost" onClick={onNewDeck} className="gap-1.5 rounded-full px-4">
-          <Plus className="size-4" />
-          {t("decks.empty.newBlankDeck")}
-        </Button>
-      </div>
-
-      <div className="mt-4">
-        <button
-          type="button"
-          disabled={tourBusy}
-          onClick={() => void launchShowcase()}
-          className="text-[13.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-        >
-          {t("decks.empty.tryShowcase")}
-        </button>
-      </div>
-    </section>
-  );
-}
-
-/** Date, title, and the page's actions: search the decks, import, new deck. */
 function LibraryHeader({ onImport, onNew, hasDecks }: { onImport(): void; onNew(): void; hasDecks: boolean }) {
   const { t } = useI18n();
   const pick = useImportPicker(onImport);
   return (
-    <header className="mb-7 flex flex-wrap items-end gap-x-4 gap-y-3">
-      {/* Keeps its width: on a narrow window the buttons go under the title instead of squeezing it. */}
-      <div className="min-w-[11rem] flex-1">
-        <div className="score-kicker font-semibold whitespace-nowrap">{todayKicker()}</div>
-        <h1 className="lib-title mt-1.5 text-[2rem] leading-[1.1] font-semibold">{t("decks.common.library")}</h1>
-      </div>
-      <div className="flex items-center gap-2">
-        {hasDecks && (
-          <button className="flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" onClick={() => openDeckFinder()} aria-label={t("decks.finder.findDeckAria")} title={t("decks.list.findDeckTitle", { shortcut: FINDER_KEY })}>
-            <Search className="size-[18px]" />
-          </button>
-        )}
-        <button onClick={pick} className="lib-raised inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold"><Upload className="size-4" />{t("decks.common.import")}</button>
-        <button onClick={onNew} className="lib-raised inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold"><Plus className="size-4" />{t("decks.common.newDeck")}</button>
-      </div>
+    <header className="mb-2.5 flex flex-wrap items-center justify-between gap-3">
+      <PageTitle>{t("decks.common.decks")}</PageTitle>
+      {hasDecks && (
+        <div className="flex items-center gap-1">
+          <Action variant="ghost" icon onClick={() => openDeckFinder()} aria-label={t("decks.finder.findDeckAria")} title={t("decks.list.findDeckTitle", { shortcut: FINDER_KEY })}>
+            <Search className="size-4" />
+          </Action>
+          <Action onClick={pick} variant="ghost" title={t("decks.common.import")}><Upload className="size-4" /><span className="sr-only @md:not-sr-only">{t("decks.common.import")}</span></Action>
+          <Action onClick={onNew} variant="outline" className="ml-1" title={t("decks.common.newDeck")}><Plus className="size-4" /><span className="sr-only @xs:not-sr-only">{t("decks.common.newDeck")}</span></Action>
+        </div>
+      )}
     </header>
   );
 }

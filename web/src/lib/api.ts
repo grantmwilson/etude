@@ -1,17 +1,34 @@
 // Typed client for the Etude API.
+import type { InboxNotification, NotificationInput } from "../../../src/core/notifications.ts";
+import type { ConnectLocalAgent, Settings, SettingsPatch, SettingsResponse } from "../../../src/core/settings-contract.ts";
+import type { ResetTelemetryIdResult } from "../../../src/core/traffic-core.ts";
+import type { ProfilesState } from "./agent-profiles";
+import { settingsApi, settingsCache, type ReadCache, type ReadSlot, type SettingsReads, type SettingsRequest } from "./api/settings";
+import type { CardRow } from "../../../src/core/model.ts";
+export type { AiConsentStatus } from "./api/settings";
+import type { DatabaseDoc, DatabaseStarter } from "../../../src/core/database.ts";
+import type { queryDatabase } from "../../../src/core/database-query.ts";
+import type { NotionImportResult, NotionPreview } from "../../../src/core/notion-types.ts";
+import type { ItemReceipt } from "./composer";
+import type { ItemEditBase } from "../../../src/core/item-edit.ts";
 import { jsonFetch } from "./http";
+import { refreshQueueBadge } from "./home";
 import { withBase } from "./router";
 import { apiToken, withApiToken } from "./transport";
 import type { NoteShare } from "./share";
 import { fmtNumber, t, translateApiError } from "./i18n";
 import { localizedKanbanBoard } from "./kanban-template";
 
+export type { NotionImportResult, NotionPreview };
 export type Rating = 1 | 2 | 3 | 4;
 export type Verdict = "correct" | "partial" | "incorrect" | "ungraded";
 
 export interface Grade {
   score: number | null;
   verdict: Verdict;
+  /** Compare the submitted response with the key and ask the learner to rate it. */
+  selfReview?: true;
+  noAi?: true;
   feedback?: string;
   details?: unknown;
   suggested: Rating | null;
@@ -194,6 +211,7 @@ export interface DeckHomeSubdeck {
   unseen: number;
   new: number;
   learning: number;
+  learningSoon?: number;
   review: number;
   doneToday: number;
 }
@@ -240,10 +258,12 @@ export interface DeckHomeData {
 }
 
 export interface DeckNode {
+  /** Contains bundled example cards. Never infer this from a translated deck name. */
+  examples?: boolean;
   id: number;
   name: string;
   presetId: string | null;
-  config: Partial<PresetConfig>;
+  config: Partial<PresetConfig> & { skin?: string | null };
   description: string;
   instructions: string;
   position: number | null;
@@ -504,14 +524,14 @@ export interface ItemDetail {
   archived: boolean;
   created: string;
   updated: string;
-  cards: (Record<string, any> & { id: number; face: string; state: number; due: string; retrievability: number | null })[];
+  cards: (CardRow & { retrievability: number | null })[];
   reviews: { id: number; card_id: number; ts: string; rating: number; state: number; due_after: string; duration_ms: number | null; score: number | null; practice: number }[];
   attempts: { id: number; card_id: number; ts: string; answer: unknown; grade: Grade; practice: number }[];
 }
 
 export type AgendaItem =
   | { kind: "exam"; /** Local day, YYYY-MM-DD. */ date: string; at: string; title: string; deck: string; cards: number; unseen: number }
-  | { kind: "task"; date: string; title: string; noteId: string; board: string; column: string; cardId: string };
+  | { kind: "task"; date: string; title: string; noteId: string; board: string; column: string; cardId: string; propertyId?: string };
 export interface Agenda {
   today: string;
   items: AgendaItem[];
@@ -592,6 +612,8 @@ export interface CalendarImportResult {
   updated: number;
   skipped: number;
 }
+
+export type LibraryStats = Pick<Stats, "today" | "days" | "streak" | "forecast">;
 
 export interface Stats {
   cards: { total: number; new: number; learning: number; review: number; mature: number };
@@ -699,22 +721,26 @@ export type ViewCommand =
   | { action: "pages"; open: boolean }
   | { action: "panel"; open: boolean }
   | { action: "go"; route: string }
-  | { action: "sidebar-items"; show?: string[]; hide?: string[]; only?: string[]; reset?: boolean }
-  | { action: "workspace"; preset: "study" | "agents" | "calendar" | "flashcards" | "notes"; go?: boolean };
+  | { action: "sidebar-items"; show?: string[]; hide?: string[]; only?: string[]; reset?: boolean; compactNavigation?: boolean; showAllTools?: boolean }
+  | { action: "workspace"; preset: "study" | "agents" | "calendar" | "flashcards" | "notes"; go?: boolean }
+  | { action: "workspace-home"; home: string; go?: boolean };
 export type ViewShell = {
   sidebar: "open" | "rail" | "none";
   pages: boolean;
   panel: boolean;
   sidebarHidden?: string[];
+  compactNavigation?: boolean;
+  showAllTools?: boolean;
   workspaceMode?: "study" | "agents" | "calendar" | "flashcards" | "notes" | "custom";
   workspaceHome?: string;
 };
 
 async function call<T>(method: string, path: string, body?: unknown, raw?: Blob, signal?: AbortSignal): Promise<T> {
-  const { res, data } = await jsonFetch<any>(method, path, body, raw || signal ? { ...(raw ? { raw } : {}), ...(signal ? { signal } : {}) } : undefined);
+  const { res, data } = await jsonFetch<T>(method, path, body, raw || signal ? { ...(raw ? { raw } : {}), ...(signal ? { signal } : {}) } : undefined);
   if (!res.ok) {
-    const message = typeof data?.error === "string" ? data.error : data?.error?.message ?? (res.statusText || t("error.requestFailed", { status: res.status }));
-    const code = typeof data?.code === "string" ? data.code : typeof data?.error?.code === "string" ? data.error.code : undefined;
+    const failure = data as { error?: string | { message?: string; code?: string }; code?: string } | null;
+    const message = typeof failure?.error === "string" ? failure.error : failure?.error?.message ?? (res.statusText || t("error.requestFailed", { status: res.status }));
+    const code = typeof failure?.code === "string" ? failure.code : typeof failure?.error === "object" && typeof failure.error?.code === "string" ? failure.error.code : undefined;
     throw new ApiError(message, res.status, code);
   }
   return data as T;
@@ -728,7 +754,7 @@ const qs = (o: Record<string, string | number | undefined | null>) => {
 };
 
 /** Activity (src/core/activity.ts): counts per hour and note id or screen; never text. */
-export type ActivityKind = "page" | "file" | "pdf" | "canvas" | "kanban" | "web" | "chat" | "screen";
+export type ActivityKind = "page" | "file" | "pdf" | "canvas" | "kanban" | "database" | "web" | "chat" | "screen";
 export interface ActivityEntry { kind: ActivityKind; ref: string; hour: number; ms: number; typed: number; pasted: number; deleted: number; words: number }
 export interface ActivityStatus { on: boolean; keepDays: number; rows: number; since: string | null }
 export interface ActivitySummary {
@@ -741,6 +767,17 @@ export interface ActivitySummary {
   screens: { screen: string; ms: number }[];
   hours: { hour: number; ms: number; typed: number }[];
   top: { kind: ActivityKind; ref: string; title: string; path?: string; missing?: boolean; ms: number; typed: number; words: number; pasted: number; last: string }[];
+}
+
+interface PackImportReport {
+  items: AnkiImportReport["items"];
+  types: AnkiImportReport["types"];
+  schedulers: AnkiImportReport["types"];
+  assets: AnkiImportReport["types"] & { files: number; bytes: number; removed: number };
+  presets: number;
+  decks: number;
+  tags: number;
+  errors: string[];
 }
 
 export interface AnkiImportReport {
@@ -759,6 +796,8 @@ export interface AnkiImportReport {
 }
 
 export interface Scope {
+  /** Only these cards from the normal queue. An empty list means none. */
+  allowedCardIds?: number[];
   deck?: string;
   q?: string;
   /** Study ahead: nothing has to be due. */
@@ -795,7 +834,7 @@ export interface OptimizeResult {
 export interface CanvasScene {
   type: "excalidraw";
   version: 2;
-  elements: Record<string, any>[];
+  elements: Record<string, unknown>[];
   appState: { viewBackgroundColor?: string; gridSize?: number | null; gridModeEnabled?: boolean };
   files: Record<string, { mimeType: string; media: string; created?: number }>;
 }
@@ -803,7 +842,7 @@ export interface NoteSummary {
   /** A page you write in, a canvas you draw on, or a folder of pages. */
   id: string;
   /** A folder only holds pages; it has no body of its own. */
-  kind?: "page" | "folder" | "canvas" | "pdf" | "file" | "web" | "kanban";
+  kind?: "page" | "folder" | "canvas" | "pdf" | "file" | "web" | "kanban" | "database";
   parentId: string | null;
   title: string;
   icon: string | null;
@@ -852,8 +891,7 @@ export interface FolderLink extends SyncedFolder { id: string; path: string; isH
 /** A folder on this computer that the Notebook shows. */
 export interface LocalFolder { id: string; name: string; path: string; trash: string; hidden: boolean; created: string; missing: boolean; elsewhere: boolean }
 export interface FolderStamps { roots: string; dirs: Record<string, string>; /** Changes when a folder's own order does. */ order?: string; /** The synced folders here, as ids. */ synced?: string; /** Removals Sync is holding back, with why. */ held?: { syncId: string; name: string; why: string }[] }
-/** True for the id of a file or folder on this computer. */
-export const isFsId = (id: string | null | undefined): id is string => !!id && id.startsWith("fs:");
+export { isFsId } from "./note-revision";
 /** What a start-page card shows: a page's first blocks or a file's first lines (canvases and PDFs draw themselves). */
 export interface NotePreview { id: string; kind: NonNullable<NoteSummary["kind"]>; blocks: NoteDoc[]; head: string | null }
 export interface NoteLook {
@@ -867,10 +905,10 @@ export interface NoteLook {
 export interface NoteDoc { type: string; attrs?: Record<string, unknown>; content?: NoteDoc[]; text?: string; marks?: { type: string; attrs?: Record<string, unknown> }[] }
 /** Notes as a graph: pages (and ghosts for links to pages that don't exist yet) and the lines between them. */
 export interface NoteGraph {
-  nodes: { id: string; kind: "page" | "folder" | "canvas" | "pdf" | "file" | "web" | "kanban" | "ghost"; title: string; icon: string | null; parentId: string | null; links: number; created: string | null; tags: string[] }[];
+  nodes: { id: string; kind: "page" | "folder" | "canvas" | "pdf" | "file" | "web" | "kanban" | "database" | "ghost"; title: string; icon: string | null; parentId: string | null; links: number; created: string | null; tags: string[] }[];
   links: { from: string; to: string; kind: "link" | "parent" }[];
 }
-export interface Note extends NoteSummary { /** A file on this computer: where its bytes are served from. */ src?: string | null; doc: NoteDoc; text: string; scene: CanvasScene | null; /** A PDF note's file in the media (files/<sha>.pdf). */ file: string | null; content: string | null; /** A kanban board's columns and cards. */ board?: KanbanBoard | null }
+export interface Note extends NoteSummary { /** A file on this computer: where its bytes are served from. */ src?: string | null; doc: NoteDoc; text: string; scene: CanvasScene | null; /** A PDF note's file in the media (files/<sha>.pdf). */ file: string | null; content: string | null; /** A kanban board's columns and cards. */ database?: DatabaseDoc; board?: KanbanBoard | null }
 export type KanbanColor = "grey" | "red" | "orange" | "gold" | "green" | "teal" | "blue" | "purple" | "pink";
 export const KANBAN_COLORS: KanbanColor[] = ["grey", "red", "orange", "gold", "green", "teal", "blue", "purple", "pink"];
 export interface KanbanLabel { id: string; name: string; color: KanbanColor }
@@ -881,45 +919,77 @@ export interface KanbanBoard { type: "kanban"; version: 1; columns: KanbanColumn
 /** The catalog index the Market last read (its `generated` time), for the cover URLs. */
 let marketRev = "";
 
-/** Short-lived in-flight dedup & cache for hot read-only endpoints (Settings, Themes, Plugins, etc.). */
-const getInflight = new Map<string, Promise<unknown>>();
-const getCache = new Map<string, { at: number; value: unknown }>();
-let lastSettingsSnapshot: any = null;
+interface CachedReads extends SettingsReads {
+  themes: { selected: string; themes: (ThemeData & { builtin: boolean; selected: boolean })[] };
+  plugins: { plugins: InstalledPluginInfo[]; bundled: BundledPluginInfo[] };
+}
 
-function dedupeGet<T>(key: string, ttlMs: number, loader: () => Promise<T>, fresh = false): Promise<T> {
+const cache: ReadCache<CachedReads> = settingsCache;
+
+function read<K extends keyof CachedReads>(key: K, ttl: number, path: string, fresh = false): Promise<CachedReads[K]> {
+  const slot: ReadSlot<CachedReads[K]> = cache[key] ??= {};
   if (!fresh) {
-    const hit = getCache.get(key);
-    if (hit && Date.now() - hit.at < ttlMs) return Promise.resolve(hit.value as T);
+    if (slot.hit && Date.now() - slot.hit.at < ttl) return Promise.resolve(slot.hit.value);
+    if (slot.pending) return slot.pending;
   }
-  const existing = getInflight.get(key);
-  if (existing && !fresh) return existing as Promise<T>;
-  const p = loader()
+  const pending = call<CachedReads[K]>("GET", path)
     .then((value) => {
-      getCache.set(key, { at: Date.now(), value });
-      if (key === "settings") lastSettingsSnapshot = value;
+      // Invalidation detaches this slot. Only the newest refresh may publish a result.
+      if (slot.pending === pending) slot.hit = { at: Date.now(), value };
       return value;
     })
     .finally(() => {
-      if (getInflight.get(key) === p) getInflight.delete(key);
+      if (slot.pending === pending) delete slot.pending;
     });
-  getInflight.set(key, p);
-  return p;
+  slot.pending = pending;
+  return pending;
 }
 
 export function invalidateApiCache(...keys: string[]) {
-  if (!keys.length) {
-    getCache.clear();
-    return;
+  for (const key of Object.keys(cache) as (keyof CachedReads)[]) {
+    if (!keys.length || keys.includes(key)) delete cache[key];
   }
-  for (const k of keys) getCache.delete(k);
 }
 
-/** Most recently fetched `/api/settings` payload (for instant Settings render while revalidating). */
-export function peekSettings<T = any>(): T | null {
-  return (lastSettingsSnapshot as T) ?? null;
+/** Keep the last snapshot available while Settings revalidates. */
+export function peekSettings<T = SettingsResponse>(): (SettingsResponse extends T ? T : SettingsResponse) | null;
+export function peekSettings(): SettingsResponse | null {
+  return cache.settings?.hit?.value ?? null;
 }
 
+function saveSettings(patch: ConnectLocalAgent): Promise<ProfilesState>;
+function saveSettings(patch: SettingsPatch): Promise<Settings>;
+async function saveSettings(patch: SettingsPatch | ConnectLocalAgent) {
+  const next = await call<Settings | ProfilesState>("PATCH", "/api/settings", patch);
+  invalidateApiCache("settings", "telemetry");
+  window.dispatchEvent(new Event("etude:ai-settings-changed"));
+  return next;
+}
+
+type ItemWrite = { type: string; deck: string; fields: Record<string, unknown>; tags?: string[]; source?: string; notes?: string; archived?: boolean; editBase?: ItemEditBase };
+export type { ItemReceipt };
+
+function createItem(id: string, item: ItemWrite & { expectedDeckId?: number | null }) {
+  return call<ItemReceipt>("POST", "/api/items", { ...item, id, createOnly: true });
+}
+
+function saveItem(id: string, item: ItemWrite & { createOnly: true }): Promise<ItemReceipt>;
+function saveItem(id: string, item: ItemWrite & { tags: string[]; createOnly?: false }): Promise<{ result: string; item: ItemDetail }>;
+function saveItem(id: string, item: ItemWrite & { createOnly?: boolean }) {
+  return item.createOnly ? createItem(id, item) : call<{ result: string; item: ItemDetail }>("PUT", `/api/items/${encodeURIComponent(id)}`, item);
+}
+
+type InboxUpdate = { ok: true; unread: number };
 export const api = {
+  notifications: {
+    list: () => call<{ notifications: InboxNotification[]; unread: number }>("GET", "/api/notifications?limit=200"),
+    send: (input: NotificationInput) => call<{ notification: InboxNotification; unread: number }>("POST", "/api/notifications", input),
+    read: (id: string) => call<InboxUpdate>("POST", `/api/notifications/${encodeURIComponent(id)}/read`),
+    readAll: () => call<InboxUpdate>("POST", "/api/notifications/read-all"),
+    dismiss: (id: string) => call<InboxUpdate>("DELETE", `/api/notifications/${encodeURIComponent(id)}`),
+    clear: () => call<InboxUpdate>("POST", "/api/notifications/clear"),
+  },
+  databases: () => call<NoteSummary[]>("GET", "/api/notes?kind=database"),
   notes: (archived = false, opts?: { signal?: AbortSignal }) => call<NoteSummary[]>("GET", `/api/notes${qs({ archived: archived ? 1 : undefined })}`, undefined, undefined, opts?.signal),
   viewCommands: (after?: number, opts?: { wait?: number; signal?: AbortSignal }) =>
     call<{ seq: number; commands: (ViewCommand & { seq: number })[]; owner?: string | null }>(
@@ -933,10 +1003,14 @@ export const api = {
   viewOwner: (who: string) => call<{ owner: string }>("PUT", "/api/view/owner", { who }),
   viewState: (state: { route: string; panes: unknown[]; applied?: number; shell?: ViewShell; failed?: { seq: number; error: string } }) => call<{ ok: true }>("PUT", "/api/view/state", state),
   note: (id: string, opts?: { signal?: AbortSignal }) => call<Note>("GET", `/api/notes/${encodeURIComponent(id)}`, undefined, undefined, opts?.signal),
-  searchNotes: (q: string, limit = 20) => call<(NoteSummary & { snippet: string })[]>("GET", `/api/notes/search${qs({ q, limit })}`),
-  createNote: (input: { /** In a folder on this computer: a name already taken gets a number instead of an error. */ unique?: boolean; title?: string; parentId?: string | null; doc?: NoteDoc; icon?: string | null; after?: string | null; kind?: "page" | "folder" | "canvas" | "pdf" | "file" | "web" | "kanban"; scene?: CanvasScene; file?: string; content?: string; board?: KanbanBoard; template?: "basic" | "week" | "empty" }) => call<Note>("POST", "/api/notes", input.kind === "kanban" && input.board === undefined ? { ...input, board: localizedKanbanBoard(input.template ?? "basic", t) } : input),
+  searchNotes: (q: string, limit = 20, scope?: "files") => call<(NoteSummary & { snippet: string })[]>("GET", `/api/notes/search${qs({ q, limit, scope })}`),
+  createNote: (input: { /** In a folder on this computer: a name already taken gets a number instead of an error. */ unique?: boolean; title?: string; parentId?: string | null; doc?: NoteDoc; icon?: string | null; after?: string | null; kind?: "page" | "folder" | "canvas" | "pdf" | "file" | "web" | "kanban" | "database"; scene?: CanvasScene; file?: string; content?: string; database?: DatabaseDoc; board?: KanbanBoard; template?: DatabaseStarter | "basic" | "week" | "empty" }) => call<Note>("POST", "/api/notes", input.kind === "kanban" && input.board === undefined ? { ...input, board: localizedKanbanBoard(input.template === "week" || input.template === "empty" ? input.template : "basic", t) } : input),
   /** With `base` (the `updated` it last read), a body change refuses with 409 when the page was saved somewhere else since. */
-  updateNote: (id: string, patch: { title?: string; pageTitle?: string | null; doc?: NoteDoc; icon?: string | null; look?: NoteLook; kind?: "page" | "folder"; scene?: CanvasScene; content?: string; board?: KanbanBoard; base?: string }) => call<Note>("PATCH", `/api/notes/${encodeURIComponent(id)}`, patch),
+  databaseQuery: (id: string, query: Parameters<typeof queryDatabase>[1] = {}) => call<ReturnType<typeof queryDatabase>>("POST", `/api/notes/${encodeURIComponent(id)}/database/query`, query),
+  databaseChange: (id: string, part: "rows" | "properties" | "views", action: "POST" | "PATCH" | "DELETE", data?: unknown, key?: string) =>
+    call<Note>(action, `/api/notes/${encodeURIComponent(id)}/database/${part}${key ? "/" + encodeURIComponent(key) : ""}`, data),
+  databaseImport: (id: string, csv: string) => call<Note>("POST", `/api/notes/${encodeURIComponent(id)}/database/import-csv`, { csv }),
+  updateNote: (id: string, patch: { title?: string; pageTitle?: string | null; doc?: NoteDoc; icon?: string | null; look?: NoteLook; kind?: "page" | "folder"; scene?: CanvasScene; content?: string; database?: DatabaseDoc; board?: KanbanBoard; base?: string }) => call<Note>("PATCH", `/api/notes/${encodeURIComponent(id)}`, patch),
   noteStamp: (id: string) => call<{ updated: string }>("GET", `/api/notes/${encodeURIComponent(id)}/stamp`),
   /** The web app build the server hands out now (its entry script), to notice a new one. */
   notesTreeStamp: () => call<{ stamp: string }>("GET", "/api/notes/tree-stamp"),
@@ -951,14 +1025,16 @@ export const api = {
   noteBacklinks: (id: string) => call<(NoteSummary & { snippet: string })[]>("GET", `/api/notes/${encodeURIComponent(id)}/backlinks`),
   importNotes: (files: { path: string; text: string }[], media: Record<string, string>, parentId: string | null = null, pdfs: { path: string; file: string }[] = []) =>
     call<{ pages: number; folders: number; files?: number; links: number; unresolved: number; pdfs: number; root: string | null; ids: string[] }>("POST", "/api/notes/import", { files, media, parentId, pdfs }),
+  previewNotionZip: (file: File) => call<NotionPreview>("POST", "/api/notes/import/notion?preview=1", undefined, file),
+  importNotionZip: (file: File, parentId?: string | null) => call<NotionImportResult>("POST", `/api/notes/import/notion${qs({ parentId })}`, undefined, file),
   noteExportUrl: (id: string, format: "md" | "html") => withApiToken(`/api/notes/${encodeURIComponent(id)}/export?format=${format}`),
   pinNote: (id: string, pinned: boolean) => call<NoteSummary>("POST", `/api/notes/${encodeURIComponent(id)}/pin`, { pinned }),
   noteOpened: (id: string) => call<NoteSummary>("POST", `/api/notes/${encodeURIComponent(id)}/opened`),
   /** What's pinned and what was opened last: the collection's notes and the files of folders on this computer. */
   pinnedNotes: () => call<NoteSummary[]>("GET", "/api/notes/pinned"),
   recentNotes: (limit = 10) => call<NoteSummary[]>("GET", `/api/notes/recent${qs({ limit })}`),
-  notePreviews: (ids: string[]) => call<NotePreview[]>("GET", `/api/notes/previews${qs({ ids: ids.join(",") })}`),
-  notesTutorial: (ifNew = false) => call<{ added: boolean; reason?: "seen" | "exists"; root: string | null; start: string | null; notes: number; items: number }>("POST", "/api/notes/tutorial", { ifNew }),
+  notePreviews: (ids: string[]) => call<NotePreview[]>("GET", `/api/notes/previews?${new URLSearchParams(ids.map((id) => ["id", id]))}`),
+  notesTutorial: () => call<{ added: boolean; reason?: "exists"; root: string | null; start: string | null; notes: number; items: number }>("POST", "/api/notes/tutorial", {}),
   deleteNote: (id: string) => call<{ ids: string[] }>("DELETE", `/api/notes/${encodeURIComponent(id)}`),
   // Folders on this computer, open in the Notebook (the desktop app and `etude serve`).
   folders: (opts?: { signal?: AbortSignal }) => call<{ available: boolean; folders: LocalFolder[] }>("GET", "/api/folders", undefined, undefined, opts?.signal),
@@ -994,18 +1070,19 @@ export const api = {
   decks: (archived = false, opts?: { signal?: AbortSignal }) => call<DeckNode[]>("GET", `/api/decks${qs({ archived: archived ? 1 : undefined })}`, undefined, undefined, opts?.signal),
   archive: () => call<ArchivedDeck[]>("GET", "/api/decks/archive"),
   deckUsage: (name: string) => call<{ items: number; cards: number }>("GET", `/api/deck/usage${qs({ name })}`),
-  setDeckArchived: (name: string, archived: boolean) => call<{ decks: string[]; archived: boolean }>("POST", `/api/deck/archive${qs({ name })}`, { archived, subdecks: true }),
+  setDeckArchived: (name: string, archived: boolean) => call<{ decks: string[]; archived: boolean }>("POST", `/api/deck/archive${qs({ name })}`, { archived, subdecks: true }).then(refreshQueueBadge),
   deck: (name: string) => call<DeckDetail>("GET", `/api/deck${qs({ name })}`),
   deckHome: (name: string) => call<DeckHomeData>("GET", `/api/decks/${encodeURIComponent(name)}/home`),
+  deckTags: (deck: string) => call<{ tags: string[] }>("GET", `/api/decks/${encodeURIComponent(deck)}/tags`),
   /** The faces of the cards in a deck and its subdecks, with the types that make each and how many are new. */
   deckFaces: (name: string) => call<DeckFace[]>("GET", `/api/deck/faces${qs({ name })}`),
-  createDeck: (name: string) => call("POST", "/api/decks", { name }),
+  createDeck: (name: string, createOnly = false) => call<DeckDetail>("POST", "/api/decks", { name, createOnly }),
   reorderDecks: (parent: string, order: string[]) => call<{ order: string[] }>("POST", "/api/decks/order", { parent, order }),
   moveDeck: (name: string, parent: string, index?: number) => call<DeckNode>("POST", "/api/decks/move", { name, parent, index }),
-  updateDeck: (name: string, patch: Partial<{ name: string; presetId: string | null; config: Partial<PresetConfig>; description: string; instructions: string; archived: boolean; icon: string | null }>) =>
+  updateDeck: (name: string, patch: Partial<{ name: string; presetId: string | null; config: DeckNode["config"]; description: string; instructions: string; archived: boolean; icon: string | null; skin: string | null }>) =>
     call<DeckNode & { resolved: PresetConfig }>("PATCH", `/api/deck${qs({ name })}`, patch),
   // Mutations must be JSON (the server refuses anything else), so body-less deletes send {}.
-  deleteDeck: (name: string, items = false) => call("DELETE", `/api/deck${qs({ name })}`, { items }),
+  deleteDeck: (name: string, items = false) => call("DELETE", `/api/deck${qs({ name })}`, { items }).then(refreshQueueBadge),
   presets: () => call<{ id: string; name: string; config: Partial<PresetConfig> }[]>("GET", "/api/presets"),
   savePreset: (id: string, name: string, config: Partial<PresetConfig>) => call<Preset>("PUT", `/api/presets/${encodeURIComponent(id)}`, { name, config }),
   deletePreset: (id: string) => call<{ ok: true }>("DELETE", `/api/presets/${encodeURIComponent(id)}`, {}),
@@ -1038,18 +1115,19 @@ export const api = {
 
   search: (q: string, opts: { limit?: number; offset?: number; order?: string; reverse?: boolean } = {}) => call<{ total: number; rows: SearchRow[] }>("GET", `/api/items${qs({ q, ...opts, reverse: opts.reverse ? 1 : undefined })}`),
   item: (id: string) => call<ItemDetail>("GET", `/api/items/${encodeURIComponent(id)}`),
-  saveItem: (id: string, item: { type: string; deck: string; fields: Record<string, unknown>; tags: string[]; source?: string; notes?: string; archived?: boolean }) =>
-    call<{ result: string; item: ItemDetail }>("PUT", `/api/items/${encodeURIComponent(id)}`, item),
+  createItem,
+  saveItem,
   suggestItemEdit: (id: string, instruction: string, fields: Record<string, unknown>) => call<ItemEditProposal>("POST", `/api/items/${encodeURIComponent(id)}/ai-edit`, { instruction, fields }),
   previewItem: (id: string, seed: number, face = "main") => call<{ view: Record<string, unknown>; key: Record<string, unknown>; seed: number }>("POST", `/api/items/${encodeURIComponent(id)}/preview`, { seed, face }),
-  bulkItems: (action: string, ids: string[], extra: Record<string, unknown> = {}) => call("POST", "/api/items-bulk", { action, ids, ...extra }),
-  bulkCards: (action: string, cardIds: number[]) => call("POST", "/api/cards-bulk", { action, cardIds }),
+  bulkItems: (action: string, ids: string[], extra: Record<string, unknown> = {}) => call("POST", "/api/items-bulk", { action, ids, ...extra }).then(refreshQueueBadge),
+  bulkCards: (action: string, cardIds: number[]) => call("POST", "/api/cards-bulk", { action, cardIds }).then(refreshQueueBadge),
   /** Buries cards or whole notes; returns only newly buried ids so Undo preserves existing burials. */
   buryCards: (cardIds: number[], note: boolean) => call<{ count: number; cardIds: number[] }>("POST", "/api/cards-bulk", { action: note ? "bury-note" : "bury", cardIds }),
   suspendCards: (cardIds: number[], note: boolean) => call<{ count: number; cardIds: number[] }>("POST", "/api/cards-bulk", { action: note ? "suspend-note" : "suspend", cardIds }),
 
-  counts: (s: Scope) =>
-    call<Counts>(
+  counts: (s: Scope) => s.allowedCardIds !== undefined
+    ? call<Counts>("POST", "/api/study/counts", s)
+    : call<Counts>(
       "GET",
       `/api/study/counts${qs({
         deck: s.deck,
@@ -1061,8 +1139,9 @@ export const api = {
         order: s.order,
       })}`,
     ),
-  next: (s: Scope, exclude?: number) =>
-    call<{ card: StudyCard | null; counts: Counts }>(
+  next: (s: Scope, exclude?: number) => s.allowedCardIds !== undefined
+    ? call<{ card: StudyCard | null; counts: Counts }>("POST", "/api/study/next", { ...s, exclude })
+    : call<{ card: StudyCard | null; counts: Counts }>(
       "GET",
       `/api/study/next${qs({
         deck: s.deck,
@@ -1077,20 +1156,22 @@ export const api = {
       })}`,
     ),
   card: (cardId: number, seed?: number) => call<StudyCard>("GET", `/api/study/card/${cardId}${qs({ seed })}`),
-  submit: (card: Pick<StudyCard, "cardId" | "seed" | "asOf" | "placement">, answer: unknown, practice = false) =>
+  submit: (card: Pick<StudyCard, "cardId" | "seed" | "asOf" | "placement">, answer: unknown, practice = false, noAi = false) =>
     call<{ attemptId: number | null; grade: Grade; key: Record<string, unknown>; wantsFeedback: boolean; retry: { hint: string; view: Record<string, unknown> } | null }>("POST", "/api/study/submit", {
       cardId: card.cardId,
       seed: card.seed,
       answer,
       practice,
+      noAi,
       asOf: card.asOf,
       placement: card.placement,
     }),
-  recordRun: (cardId: number, seed: number, answer: unknown, opts: { durationMs?: number; practice?: boolean; asOf?: string } = {}) =>
-    call<{ attemptId: number | null; reviewId: number | null; grade: Grade; progress: unknown; due: string; state: number }>("POST", "/api/study/record", {
+  recordRun: (cardId: number, seed: number, answer: unknown, opts: { durationMs?: number; practice?: boolean; asOf?: string; noAi?: boolean } = {}) =>
+    call<{ attemptId: number | null; reviewId: number | null; grade: Grade; key?: Record<string, unknown>; progress: unknown; due: string; state: number }>("POST", "/api/study/record", {
       cardId,
       seed,
       answer,
+      noAi: opts.noAi,
       durationMs: opts.durationMs,
       practice: !!opts.practice,
       asOf: opts.asOf,
@@ -1101,7 +1182,7 @@ export const api = {
   watchList: (s: Scope) => call<{ cards: WatchEntry[] }>("GET", `/api/watch/list${qs({ deck: s.deck, q: s.q })}`),
   watchCard: (cardId: number, seed?: number) => call<{ card: StudyCard; demo: { answer: unknown; grade: Grade | null } }>("GET", `/api/watch/card/${cardId}${qs({ seed })}`),
   watchGrade: (cardId: number, seed: number, answer: unknown) => call<{ grade: Grade; key: Record<string, unknown> }>("POST", "/api/watch/grade", { cardId, seed, answer }),
-  undo: () => call<{ cardId: number; itemId: string } | null>("POST", "/api/study/undo", {}),
+  undo: (expectedReviewId?: number) => call<{ cardId: number; itemId: string } | null>("POST", "/api/study/undo", { expectedReviewId }),
   reschedule: (s: { deck?: string; query?: string }) => call<{ rescheduled: number }>("POST", "/api/reschedule", s),
   optimizeWeights: (deck: string) => call<OptimizeResult>("POST", "/api/optimize", { deck }),
 
@@ -1132,12 +1213,13 @@ export const api = {
     call<CalendarImportResult>("POST", "/api/calendar/import", input),
   calendarExportIcsUrl: (calendarId?: string) => `/api/calendar/export.ics${qs({ calendarId })}`,
   stats: (s: Scope, days = 30) => call<Stats>("GET", `/api/stats${qs({ deck: s.deck, q: s.q, days })}`),
+  libraryStats: (days = 14) => call<LibraryStats>("GET", `/api/stats/library${qs({ days })}`),
   skills: (deck: string) => call<LearnerSummary>("GET", `/api/stats/skills${qs({ deck })}`),
   concepts: (deck: string) => call<ConceptMap>("GET", `/api/stats/concepts${qs({ deck })}`),
   tags: () => call<{ tag: string; items: number; instructions: string | null; description: string | null }[]>("GET", "/api/tags"),
   saveTag: (tag: string, instructions: string, description = "") => call("PUT", "/api/tags", { tag, instructions, description }),
   renameTag: (from: string, to: string) => call("POST", "/api/tags/rename", { from, to }),
-  importPack: (pack: unknown, dryRun = false) => call<any>("POST", `/api/import${dryRun ? "?dryRun=1" : ""}`, pack),
+  importPack: (pack: unknown, dryRun = false) => call<PackImportReport>("POST", `/api/import${dryRun ? "?dryRun=1" : ""}`, pack),
   /** The package is the request body; the flags ride in the query. */
   importAnki: (pkg: Blob, opts: { dryRun?: boolean; scheduling?: boolean; deckPrefix?: string } = {}) =>
     call<AnkiImportReport>(
@@ -1147,14 +1229,9 @@ export const api = {
       pkg,
     ),
   exportUrl: (s: Scope) => withApiToken(`/api/export${qs({ deck: s.deck, q: s.q })}`),
-  settings: (opts?: { fresh?: boolean }) => dedupeGet<any>("settings", 2500, () => call<any>("GET", "/api/settings"), !!opts?.fresh),
-  /** Anonymous error reports and usage telemetry (Settings → Privacy): whether this app sends them, and what waits. */
-  telemetry: () =>
-    dedupeGet<{ active: boolean; allowed: boolean; forced: boolean; prefs: { errorReports: boolean; usageStats: boolean }; pending: { errors: number; counters: number; events: number } }>(
-      "telemetry",
-      2000,
-      () => call("GET", "/api/telemetry"),
-    ),
+  ...settingsApi({ call, read, invalidate: invalidateApiCache }),
+  settings: (opts?: { fresh?: boolean }): SettingsRequest => read("settings", 2500, "/api/settings", opts?.fresh),
+  saveSettings,
   telemetryReport: (r: { kind: string; message: string; stack?: string }) => call<{ queued: boolean }>("POST", "/api/telemetry/report", r),
   /** Reports to the Etude team: what would be sent, and sending it. */
   feedbackPreview: (input: FeedbackInput) => call<{ sent: FeedbackPayload }>("POST", "/api/feedback", { ...input, preview: true }),
@@ -1164,7 +1241,11 @@ export const api = {
     call<{ queued: number }>("POST", "/api/telemetry/track", ev),
   telemetryEndSession: (body: { reason?: string; screen?: string; props?: Record<string, unknown>; flush?: boolean }) =>
     call<{ ended: boolean }>("POST", "/api/telemetry/session/end", body),
-  telemetryResetId: () => call<{ installId: string }>("POST", "/api/telemetry/reset-id", {}),
+  telemetryResetId: async () => {
+    const result = await call<ResetTelemetryIdResult>("POST", "/api/telemetry/reset-id", {});
+    invalidateApiCache("settings", "telemetry");
+    return result;
+  },
   /** Your own activity for Stats (Settings → Privacy → Activity): off unless turned on, kept on this device only. */
   activity: () => call<ActivityStatus>("GET", "/api/activity"),
   saveActivity: (p: { on?: boolean; keepDays?: number; deleteAll?: boolean }) => call<{ on: boolean; keepDays: number }>("PATCH", "/api/activity", p),
@@ -1173,45 +1254,7 @@ export const api = {
   activitySummary: (days = 30) => call<ActivitySummary>("GET", `/api/activity/summary${qs({ days })}`),
   defaults: () => call<PresetConfig>("GET", "/api/defaults"),
   schedulers: () => call<SchedulerSummary[]>("GET", "/api/schedulers"),
-  testAi: () => call<any>("POST", "/api/ai/test", {}),
-  detectLocalAi: (url?: string) =>
-    call<{ servers: { id: string; label: string; chatUrl: string; modelsUrl: string; reachable: boolean; models: string[] }[] }>(
-      "GET",
-      `/api/ai/local/detect${qs({ url: url?.trim() || undefined })}`,
-    ),
-  /** Your OK for each AI provider: grading sends nothing to one you haven't agreed to. */
-  aiConsent: () => call<AiConsentStatus>("GET", "/api/ai/consent"),
-  agreeToAi: (provider: string) => call<AiConsentStatus>("POST", "/api/ai/consent", { provider }),
-  withdrawAiConsent: (provider: string) => call<AiConsentStatus>("POST", "/api/ai/consent/withdraw", { provider }),
-  saveSettings: (patch: unknown) =>
-    call<any>("PATCH", "/api/settings", patch).then((r) => {
-      invalidateApiCache("settings", "telemetry");
-      return r;
-    }),
-  /** Writes one API key to $ETUDE_HOME/.env on the server; the reply never carries the key. Empty removes it. */
-  saveKey: (name: string, value: string) =>
-    call<{ name: string; set: boolean }>("POST", "/api/settings/key", { name, value }).then((r) => {
-      invalidateApiCache("settings");
-      return r;
-    }),
-  onboarding: () => call<{ done: boolean; level: "simple" | "standard" | "tinker"; show: boolean; decks: number }>("GET", "/api/onboarding"),
-  chatgptStatus: () => dedupeGet<any>("chatgptStatus", 2000, () => call<any>("GET", "/api/chatgpt/status")),
-  chatgptLogin: (opts?: { restart?: boolean }) =>
-    call<any>("POST", "/api/chatgpt/login", opts ?? {}).then((r) => {
-      invalidateApiCache("chatgptStatus", "settings");
-      return r;
-    }),
-  chatgptCancel: () =>
-    call<any>("POST", "/api/chatgpt/cancel", {}).then((r) => {
-      invalidateApiCache("chatgptStatus");
-      return r;
-    }),
-  chatgptLogout: () =>
-    call<any>("POST", "/api/chatgpt/logout", {}).then((r) => {
-      invalidateApiCache("chatgptStatus", "settings");
-      return r;
-    }),
-  themes: () => dedupeGet<{ selected: string; themes: (ThemeData & { builtin: boolean; selected: boolean })[] }>("themes", 2000, () => call("GET", "/api/themes")),
+  themes: () => read("themes", 2000, "/api/themes"),
   saveTheme: (t: ThemeData) =>
     call<{ theme: ThemeData; removed: string[]; created: boolean }>("PUT", `/api/themes/${encodeURIComponent(t.id)}`, t).then((r) => {
       invalidateApiCache("themes", "settings");
@@ -1234,7 +1277,11 @@ export const api = {
   market: (refresh = false) => call<MarketListing>("GET", `/api/market${refresh ? "?refresh=1" : ""}`).then((d) => ((marketRev = d.generated || marketRev), d)),
   marketEntry: (kind: MarketKind, id: string) => call<MarketFile>("GET", `/api/market/entry/${kind}/${encodeURIComponent(id)}`),
   marketInstall: (id: string, kind: MarketKind, opts: { use?: boolean; dryRun?: boolean } = {}) =>
-    call<{ entry: MarketMeta; result: "created" | "updated" | "unchanged"; ids: string[]; report: any }>("POST", "/api/market/install", { id, kind, ...opts }),
+    call<{ entry: MarketMeta; result: "created" | "updated" | "unchanged"; ids: string[]; report: any }>("POST", "/api/market/install", { id, kind, ...opts }).then((r) => {
+      if (!opts.dryRun && kind === "theme") invalidateApiCache("themes", "settings");
+      if (!opts.dryRun && kind === "plugin") invalidateApiCache("plugins");
+      return r;
+    }),
   /** An <img> can't send the bearer token, so it rides in the query. */
   /** `v` is when the catalog's index was built, so a new cover shows at once instead of a cached old one. */
   marketCoverUrl: (kind: MarketKind, id: string) => `/api/market/cover/${kind}/${encodeURIComponent(id)}${qs({ v: marketRev || undefined, token: apiToken() || undefined })}`,
@@ -1251,7 +1298,7 @@ export const api = {
   publishStatus: () => call<{ ok: boolean; login?: string; reason?: string; repo: string }>("GET", "/api/market/publish/status"),
   publish: (input: PublishInput & { dryRun?: boolean; full?: boolean }) => call<PublishResult>("POST", "/api/market/publish", input),
 
-  plugins: () => dedupeGet<{ plugins: InstalledPluginInfo[]; bundled: BundledPluginInfo[] }>("plugins", 1500, () => call("GET", "/api/plugins")),
+  plugins: () => read("plugins", 1500, "/api/plugins"),
   installBundledPlugin: (id: string, grant?: string[]) =>
     call<{ plugin: InstalledPluginInfo; status: string; pausedForPermissions: boolean }>("POST", "/api/plugins/install-bundled", { id, ...(grant ? { grant } : {}) }).then((r) => {
       invalidateApiCache("plugins");
@@ -1436,15 +1483,6 @@ export interface MarketListing {
   hiddenAuthors?: string[];
 }
 
-/** Who AI grading and Ask send to with the saved settings, and when you agreed to each (src/core/engine.ts aiConsentStatus). */
-export interface AiConsentStatus {
-  /** Whether this engine holds grading back until you agree: only in the iPhone app. */
-  required: boolean;
-  /** `for`: what uses the provider now (grading, the assistant's default profile). One OK covers both. `ready`: it can send now (key set, ChatGPT signed in). */
-  providers: { id: string; name: string; for: ("grading" | "assistant")[]; ready: boolean; agreed: string | null }[];
-  agreed: Record<string, string>;
-}
-
 /** A deck on the Coming soon shelf: pictures and words, nothing to install or buy (src/core/market.ts). */
 export interface ComingSoonEntry {
   id: string;
@@ -1461,7 +1499,7 @@ export interface ComingSoonEntry {
 
 export interface MarketFile extends MarketMeta {
   etudeMarket: 1;
-  content: any;
+  content: Record<string, unknown> & { types?: CardType[]; items?: { type: string; fields: Record<string, unknown> }[] };
 }
 
 export interface PublishInput {

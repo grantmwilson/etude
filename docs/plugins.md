@@ -85,7 +85,7 @@ When a plugin update requests additional permissions, Etude pauses it (`enabled 
   - `fontSans`, `fontSerif`, `fontMono`: strictly whitelisted font-family stacks
   - `tokens`: up to 64 `--[a-z0-9-]+` CSS custom property overrides (safe values only)
   - `hideChrome`: `{ groupLabels?, updateBar?, profileName?, deckIcons?, tabBar? }`
-  - `navOrder`: array of built-in routes (`"/"`, `"/notes"`, `"/agents"`, `"/browse"`, `"/stats"`, `"/agenda"`, `"/archive"`, `"/types"`, `"/market"`)
+  - `navOrder`: array of built-in routes (`"/"`, `"/notes"`, `"/agents"` (Etudex), `"/agenda"`, `"/market"`)
   - `homeScreen`: `{ view, title? }` (requires `ui.screen`; only used when the user explicitly opts in under **Settings -> Plugins**)
 - `screens`: optional array (max 16) of `{ id, title, view, replaceHome? }` referencing keys in `manifest.views`. Requires `ui.screen`.
 
@@ -94,7 +94,7 @@ When a plugin update requests additional permissions, Etude pauses it (`enabled 
 - `etude.ui.setStyle(css)` / `etude.ui.clearStyle()` / `etude.ui.getStyle()` (`ui.style`) — returns `{ css, warnings }` after sanitizing.
 - `etude.ui.setLayout(layout)` / `etude.ui.clearLayout()` / `etude.ui.getLayout()` (`ui.layout`) — returns `{ layout, warnings }` after validating.
 - `etude.ui.openScreen(screenId)` (`ui.screen`) — navigates to `/plugin/<id>/<screenId>`.
-- `etude.ui.navigate(route)` (requires a UI permission) — navigates to an allowlisted in-app route (`/`, `/notes`, `/agents`, `/browse`, `/stats`, `/agenda`, `/archive`, `/types`, `/market`, `/settings`, `/study`, `/watch`, `/deck?...`, `/home?...`, `/plugin/:id/:screen`).
+- `etude.ui.navigate(route)` (requires a UI permission) — navigates to an allowlisted in-app route (`/`, `/notes`, `/agents` (Etudex), `/browse`, `/stats`, `/agenda`, `/types`, `/market`, `/settings`, `/study`, `/watch`, `/deck?...`, `/home?...`, `/plugin/:id/:screen`).
 - `etude.onUiReset(fn)` — called when the user clicks **Reset all interface styles** in **Settings -> Plugins**.
 
 Runtime style and layout overrides are persisted per plugin when `storage` is also granted and are removed automatically when a plugin is disabled, uninstalled, or loses permission.
@@ -123,9 +123,9 @@ If a plugin stylesheet or layout ever makes Etude hard to use, pause every inter
 
 While Safe Mode is active, all plugin `<style>` tags, `data-etude-ui-*` layout attributes, and custom home-screen redirects are suspended, and a persistent recovery bar stays pinned at the bottom of the window with **Open Plugins** and **Exit Safe Mode** actions. You can also clear all runtime overrides at once with **Reset all interface styles**.
 
-### Bundled starter: Interface Studio
+### Pre-installed starter: Interface Studio
 
-Etude ships a free bundled **Interface Studio** plugin (`examples/plugins/interface-studio/`), installable from **Settings -> Plugins** (never auto-enabled):
+Etude ships a free bundled **Interface Studio** plugin (`examples/plugins/interface-studio/`) that is pre-installed and enabled by default once per new collection (and stays disabled or uninstalled if you turn it off or remove it in **Settings -> Plugins**):
 
 - **Presets**: 6 one-click visual presets (*Default Etude*, *Minimal Focus*, *Right Sidebar*, *Brutalist Sharp*, *Editorial Paper*, *Compact Power*) with wireframe thumbnails.
 - **Layout**: sidebar side and width, density, corner radii, surface treatment, `Aa` font-pairing tiles, and quiet chrome visibility toggles.

@@ -3,17 +3,18 @@
 // point to pull it, drag the background to pan, scroll to zoom, hover to light up a page's neighbours, click to open it.
 // The gear opens settings (arrows, colours by folder or #tag, names, forces); ▶ replays the graph growing page by
 // page in the order you made them.
+import { SearchField } from "@/components/ui/workspace";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Pause, Play, Search, Settings2, X } from "lucide-react";
+import { Pause, Play, Settings2, X } from "lucide-react";
 import { api, type NoteGraph } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { fmtDate, t, useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { EXIT_MS, prefersReducedMotion, usePresence } from "@/lib/motion-presence";
 
-export const NOTE_GRAPH_EVENT = "etude:note-graph";
-export const openNoteGraph = () => window.dispatchEvent(new Event(NOTE_GRAPH_EVENT));
+import { NOTE_GRAPH_EVENT, openNoteGraph } from "@/lib/note-graph-event";
+export { NOTE_GRAPH_EVENT, openNoteGraph };
 
 type GNode = NoteGraph["nodes"][number];
 interface P {
@@ -90,8 +91,8 @@ function groupsOf(nodes: GNode[], by: ColorBy): Map<string, string | null> {
   return out;
 }
 
-export function NoteGraphHost() {
-  const [open, setOpen] = useState(false);
+export function NoteGraphHost({ initialOpen = false }: { initialOpen?: boolean } = {}) {
+  const [open, setOpen] = useState(initialOpen);
   useEffect(() => {
     const on = () => setOpen(true);
     window.addEventListener(NOTE_GRAPH_EVENT, on);
@@ -189,7 +190,9 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
   useEffect(() => {
     if (!playing || !total) return;
     const step = Math.max(60, Math.min(350, 20000 / total));
-    const t = setInterval(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const advance = () => {
+      if (document.hidden) return;
       setShown((s) => {
         const next = (s ?? 0) + 1;
         if (next >= total) {
@@ -198,8 +201,20 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
         }
         return next;
       });
-    }, step);
-    return () => clearInterval(t);
+    };
+    // Keep playing as the user's intent. Hiding the tab only suspends the clock.
+    const sync = () => {
+      if (document.hidden) {
+        clearInterval(timer);
+        timer = undefined;
+      } else if (timer === undefined) timer = setInterval(advance, step);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      clearInterval(timer);
+    };
   }, [playing, total]);
   const play = () => {
     if (playing) return setPlaying(false);
@@ -267,7 +282,7 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
     let raf = 0;
     let disposed = false;
     const wake = () => {
-      if (!disposed && !raf) raf = requestAnimationFrame(frame);
+      if (!disposed && !document.hidden && !raf) raf = requestAnimationFrame(frame);
     };
     const ro = new ResizeObserver(() => {
       fit();
@@ -328,23 +343,62 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
         p.born = 0;
       }
       for (const p of all) if (!visible(p)) arrived.delete(p.id);
+      // Uniform spatial hash grid with cell size = repulsion cutoff (500px):
+      // every pair within sqrt(250000) is guaranteed to live in the same or 8 adjacent cells (O(N) expected).
+      const CELL = 500;
+      const INV_CELL = 1 / CELL;
+      const MAX_D2 = 250000;
+      const grid = new Map<number, number[]>();
+      const cellKey = (cx: number, cy: number) => ((cx + 32768) << 16) | ((cy + 32768) & 0xffff);
+      for (let i = 0; i < vis.length; i++) {
+        const p = vis[i];
+        const k = cellKey(Math.floor(p.x * INV_CELL), Math.floor(p.y * INV_CELL));
+        let bucket = grid.get(k);
+        if (!bucket) {
+          bucket = [];
+          grid.set(k, bucket);
+        }
+        bucket.push(i);
+      }
+      const forceBase = 2600 * repel * alpha;
+      // Soft cap per-node checks inside densely overlapping initial clusters so 1,000 stacked nodes stay interactive.
+      const maxChecks = vis.length > 300 ? 64 : vis.length;
+      const offsets = [
+        [0, 0],
+        [1, 0],
+        [-1, 1],
+        [0, 1],
+        [1, 1],
+      ];
       for (let i = 0; i < vis.length; i++) {
         const a = vis[i];
-        for (let j = i + 1; j < vis.length; j++) {
-          const b = vis[j];
-          let dx = b.x - a.x, dy = b.y - a.y;
-          let d2 = dx * dx + dy * dy;
-          if (d2 < 0.01) {
-            dx = Math.random() - 0.5;
-            dy = Math.random() - 0.5;
-            d2 = 0.25;
+        const cx = Math.floor(a.x * INV_CELL);
+        const cy = Math.floor(a.y * INV_CELL);
+        let checks = 0;
+        for (let o = 0; o < offsets.length && checks < maxChecks; o++) {
+          const bucket = grid.get(cellKey(cx + offsets[o][0], cy + offsets[o][1]));
+          if (!bucket) continue;
+          const sameCell = o === 0;
+          const step = bucket.length > maxChecks ? Math.ceil(bucket.length / maxChecks) : 1;
+          for (let bi = 0; bi < bucket.length && checks < maxChecks; bi += step) {
+            const j = bucket[bi];
+            if (sameCell && j <= i) continue;
+            checks++;
+            const b = vis[j];
+            let dx = b.x - a.x, dy = b.y - a.y;
+            let d2 = dx * dx + dy * dy;
+            if (d2 < 0.01) {
+              dx = Math.random() - 0.5;
+              dy = Math.random() - 0.5;
+              d2 = 0.25;
+            }
+            if (d2 > MAX_D2) continue;
+            const f = (forceBase * step) / d2;
+            const d = Math.sqrt(d2);
+            const fx = (dx / d) * f, fy = (dy / d) * f;
+            a.vx -= fx; a.vy -= fy;
+            b.vx += fx; b.vy += fy;
           }
-          if (d2 > 250000) continue;
-          const f = (2600 * repel * alpha) / d2;
-          const d = Math.sqrt(d2);
-          const fx = (dx / d) * f, fy = (dy / d) * f;
-          a.vx -= fx; a.vy -= fy;
-          b.vx += fx; b.vy += fy;
         }
       }
       for (const l of lines) {
@@ -372,8 +426,13 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
       }
       alpha = Math.max(0.02, alpha * 0.985);
     };
-    if (reduce) {
-      for (let i = 0; i < 300; i++) tick();
+    const settle = () => {
+      const maxTicks = all.length > 400 ? 60 : all.length > 150 ? 120 : 220;
+      const t0 = performance.now();
+      for (let i = 0; i < maxTicks; i++) {
+        tick();
+        if (performance.now() - t0 > 60) break;
+      }
       autoFit(1);
     }
 
@@ -519,6 +578,7 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
     };
     const frame = () => {
       raf = 0;
+      if (disposed || document.hidden) return;
       const { st, q, groups: grp, legend: leg } = live.current;
       const colorOf = new Map(leg.map((g) => [g.name, g.color]));
       const simulating = alpha > 0.03;
@@ -638,13 +698,26 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
       }
       ctx.restore();
       // Pause animation once simulation, camera auto-fit, pop-ins, and hover glow settle.
-      if (!disposed && (simulating || camMoving || bornAnimating || glowAnimating || drag)) {
-        raf = requestAnimationFrame(frame);
-      }
+      if (simulating || camMoving || bornAnimating || glowAnimating || drag) wake();
     };
-    wake();
+    let settleOnShow = reduce;
+    const visibility = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+        return;
+      }
+      if (settleOnShow) {
+        settleOnShow = false;
+        settle();
+      }
+      wake();
+    };
+    document.addEventListener("visibilitychange", visibility);
+    visibility();
     return () => {
       disposed = true;
+      document.removeEventListener("visibilitychange", visibility);
       cancelAnimationFrame(raf);
       ro.disconnect();
       cv.removeEventListener("pointerdown", down);
@@ -683,10 +756,9 @@ function NoteGraphView({ onClose }: { onClose(): void }) {
                   : t("notes.graph.loading")}
             </div>
           </div>
-          <label className="ml-auto flex h-9 min-w-0 flex-1 items-center sm:max-w-[260px] gap-2 rounded-full bg-muted/60 px-3 text-[13px] focus-within:ring-2 focus-within:ring-ring">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={narrow ? t("notes.graph.findShort") : t("notes.graph.findPlaceholder")} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
-          </label>
+          <SearchField containerClassName="ml-auto flex-1 sm:max-w-[260px]" value={q} onChange={(e) => setQ(e.target.value)}
+            aria-label={t("notes.graph.findPlaceholder")} placeholder={narrow ? t("notes.graph.findShort") : t("notes.graph.findPlaceholder")}
+            clear={q ? { label: t("editor.common.clearSearch"), run: () => setQ("") } : undefined} />
           <button type="button" onClick={() => setPanel(!panel)} aria-label={t("notes.graph.settingsAria")} aria-pressed={panel} className={cn("ng-gear grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", panel && "bg-muted text-foreground")}>
             <Settings2 className="size-4" />
           </button>

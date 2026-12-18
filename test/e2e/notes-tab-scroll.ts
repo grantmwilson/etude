@@ -133,8 +133,7 @@ try {
   await page.locator("[data-pane] .ProseMirror h2").first().waitFor();
 
   // Dock the Notes drawer so we can open tabs from the sidebar tree like a user.
-  await page.locator('[data-sidebar-flyout-trigger="notes"]').first().hover();
-  await page.locator('button[aria-label="Pin Notebook sidebar"]').first().click({ timeout: 5000 });
+  if (!await row(ids.beta).isVisible()) await page.locator('[data-drawer-expand="notes"]').first().click();
   await row(ids.beta).waitFor({ timeout: 5000 });
   await row(ids.beta).click({ modifiers: ["Control"] });
   await tab(ids.beta).waitFor();
@@ -167,15 +166,15 @@ try {
   await sleep(150);
   assert.equal(await page.evaluate(() => window.scrollY), 0, "unseen Beta tab starts at top");
 
-  // Record every animation frame's scrollY while switching back to Alpha to verify zero flash to top.
-  await page.evaluate(() => {
+  // Begin at the click, excluding the time Playwright spends waiting on the short Beta note.
+  await tab(ids.alpha).evaluate((el: HTMLElement) => {
     (window as any).__scrollTrace = [] as number[];
     let frames = 0;
     const tick = () => {
       (window as any).__scrollTrace.push(Math.round(window.scrollY));
       if (++frames < 20) requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    el.addEventListener("click", () => requestAnimationFrame(tick), { once: true, capture: true });
   });
   await tab(ids.alpha).click();
   await page.locator("[data-pane] .ProseMirror h2", { hasText: "Alpha Section 32" }).first().waitFor();
@@ -194,12 +193,13 @@ try {
   const nonZeroTrace = afterBeta.trace.filter((y: number) => y > 0);
   assert.ok(nonZeroTrace.length > 0 && Math.min(...afterBeta.trace.slice(2)) > 1000, `Expected no flash to top after switch; trace=${JSON.stringify(afterBeta.trace)}`);
 
-  // 2. Single-pane: Page A -> Ask Chat tab -> Page A.
+  // 2. New chat opens the Etudex workspace. Return to the active note through the sidebar.
   await page.locator(".note-tab-plus").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: /New chat/i }).first().click();
   await page.locator(".note-chat-page:not(.is-hidden)").first().waitFor();
   await sleep(200);
-  await tab(ids.alpha).click();
+  await page.locator('[data-shell-sidebar] button[aria-label="Notes"]').first().click();
+  await tab(ids.alpha).waitFor();
   await page.locator("[data-pane] .ProseMirror h2", { hasText: "Alpha Section 32" }).first().waitFor();
   await sleep(400);
   const afterChatTop = await page.evaluate(() => {
@@ -208,27 +208,22 @@ try {
   });
   assert.ok(Math.abs(afterChatTop - beforeRectTop) <= 4, `Alpha stayed static after Chat tab round-trip: before=${beforeRectTop} after=${afterChatTop}`);
 
-  // 3. Single-pane: Page A -> Screen tab (Settings) -> Page A -> Settings.
+  // 3. Single-pane: Page A -> App Room (Settings) -> Page A.
   await page.locator("[data-shell-profile-button]").first().click();
-  await page.locator("[data-screen='/settings']").first().waitFor();
+  await page.waitForURL(/\/settings/);
   await sleep(300);
   await page.evaluate(() => window.scrollTo({ top: 700, behavior: "instant" as ScrollBehavior }));
   await sleep(250);
   const settingsY = await page.evaluate(() => Math.round(window.scrollY));
   assert.ok(settingsY >= 200, `Settings scrolled down (${settingsY})`);
-  await tab(ids.alpha).click();
+  await page.locator('[data-shell-sidebar] button[aria-label="Notes"]').first().click();
   await page.locator("[data-pane] .ProseMirror h2", { hasText: "Alpha Section 32" }).first().waitFor();
   await sleep(400);
   const afterScreenTop = await page.evaluate(() => {
     const h = [...document.querySelectorAll<HTMLElement>(".note-prose h2")].find((x) => x.textContent?.trim() === "Alpha Section 32");
     return h ? Math.round(h.getBoundingClientRect().top) : -9999;
   });
-  assert.ok(Math.abs(afterScreenTop - beforeRectTop) <= 4, `Alpha stayed static after Screen tab round-trip: before=${beforeRectTop} after=${afterScreenTop}`);
-  await page.locator('.note-tab[data-tab^="screen:"]').first().click();
-  await page.locator("[data-screen='/settings']").first().waitFor();
-  await sleep(350);
-  const settingsBackY = await page.evaluate(() => Math.round(window.scrollY));
-  assert.ok(Math.abs(settingsBackY - settingsY) <= 10, `Settings tab restored scroll: expected=${settingsY} got=${settingsBackY}`);
+  assert.ok(Math.abs(afterScreenTop - beforeRectTop) <= 4, `Alpha stayed static after App Room round-trip: before=${beforeRectTop} after=${afterScreenTop}`);
 
   // 4. Single-pane: Markdown FileView (.cm-scroller) round-trip (verify same line at same screen y).
   await tab(ids.md).click();

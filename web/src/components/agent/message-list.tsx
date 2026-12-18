@@ -1,8 +1,9 @@
 // Leaf message/turn display components for Ask Etude: conversation messages, live streaming view,
 // folded work rows, tool groups/rows, navigation rows, confirmation/permission cards,
 // background tasks bar, empty state, attachment chips, and the model picker.
+import { useVisibleInterval } from "@/lib/use-visible-interval";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Ban, Check, ChevronDown, ChevronRight, Circle, CircleDot, Copy, CornerDownRight, FileText, ImageIcon, Layers, ListChecks, Loader2, Package, Pencil, RotateCcw, Sparkles, Volume2, VolumeX, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, CornerDownRight, FileText, Layers, ListChecks, Loader2, Pencil, RotateCcw, Sparkles, Volume2, VolumeX, X } from "lucide-react";
 import { toast } from "sonner";
 import { PickerSearch, SmoothFold, ThoughtRow } from "@/components/agent-controls";
 import { ReadAloudDialog } from "@/components/voice-dictation-dialog";
@@ -21,41 +22,43 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useI18n } from "@/lib/i18n";
 import { agentProfileNote } from "@/lib/agent-profile-note";
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
-import { citations, RichBlock, RichContext, RichMarkdown, SourceList, Zoom, richSegments } from "@/components/agent-rich";
+import { citations, RichBlock, RichContext, RichMarkdown, SourceList, richSegments } from "@/components/agent-rich";
 import { Markdown } from "@/components/markdown";
 import { formatQuotedMessage, splitQuotedMessage } from "@/lib/selection-text";
 import { Logo } from "@/components/logo";
+import { EtudexOruBrand } from "@/components/etudex-oru-brand";
+import { WinterOruBrand } from "@/components/winter-oru-logo";
+import { useComposerSnow } from "@/lib/winter";
 import { useMinimiFace } from "@/lib/minimi-face";
-import { useAskWelcome } from "@/lib/use-ask-welcome";
-import { agentApi, type AssistantContent, type Attachment, type BackgroundTask, type FileDiff, type Item, type Message, type ModelGroup, type PlanEntry, type ToolItem, type UserContent } from "@/lib/agent";
+import { agentApi, type AssistantContent, type BackgroundTask, type Item, type Message, type ModelGroup, type ToolItem, type UserContent } from "@/lib/agent";
 import { navigate } from "@/lib/router";
 import { EtudeImg } from "@/lib/local-url";
 import { THEME_EVENT } from "@/lib/theme";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useFunMode } from "@/lib/fun";
-import { mediaUrl, useAgentProfiles, type ProfileView } from "@/lib/agent-profiles";
-import { AgentAvatar, AgentCoin } from "@/components/agent-avatar";
+import { coinCycleProfiles, mediaUrl, useAgentProfiles, type ProfileView } from "@/lib/agent-profiles";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { ChatGptReauthNotice, isChatGptReauthError } from "@/components/settings-chatgpt";
 import {
   blocks,
-  diffCounts,
-  lineDiff,
-  planProgress,
-  type DiffLine,
-  fmtBytes,
   formatElapsed,
   modelLabel,
   pageLabel,
   previewList,
   splitEmphasis,
-  toolLabel,
-  toolVerb,
   undoSummary,
   type Block,
   type Live,
 } from "./helpers";
 import { foldWorkBlocks, type DisplaySegment } from "./work-fold";
+
+import { AttachmentChip } from "./attachment-chip";
+import { QuestionCard, type AnswerQuestion } from "./question-card";
+import { Chevron, PlanCard, RowShell, ToolGroup } from "./tool-rows";
+
+export { AttachmentChip };
+export { DiffView, PlanBar, PlanCard, ToolGroup, ToolRow } from "./tool-rows";
 
 const readableCache = new Map<string, string>();
 
@@ -146,18 +149,9 @@ export const BackgroundTasksBar = memo(function BackgroundTasksBar({ tasks }: { 
 
   // Elapsed timers are only visible while expanded; pause completely when collapsed, empty, or in a background tab.
   useEffect(() => {
-    if (!open || !hasTasks) return;
-    setNow(Date.now());
-    const tick = () => {
-      if (document.visibilityState === "visible") setNow(Date.now());
-    };
-    const timer = window.setInterval(tick, 1000);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
+    if (open && hasTasks && !document.hidden) setNow(Date.now());
   }, [open, hasTasks]);
+  useVisibleInterval(() => setNow(Date.now()), 1000, open && hasTasks);
 
   useEffect(() => {
     if (!open) return;
@@ -165,7 +159,10 @@ export const BackgroundTasksBar = memo(function BackgroundTasksBar({ tasks }: { 
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+      }
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
@@ -294,15 +291,11 @@ function buildEmptyIdeas(today: AgentToday | null, t: ReturnType<typeof useI18n>
 
 /**
  * Before the first message. An agent with a banner shows just that, in the middle, its edges fading into the page.
- * Otherwise, Quiet Presence: centered orb + avatar and display sans title above the composer, with up to three
- * quiet borderless action links below via EmptyStateLinks.
+ * Otherwise, Quiet Presence: a seamless background-shaded Oru mark and the Etudex lockup above the composer.
  */
 export const EmptyState = memo(function EmptyState({
-  today: todayProp,
-  seedKey,
   onPickProfile,
   flipping = false,
-  onFlipChange,
 }: {
   onPick?(t: string): void;
   onFile?(): void;
@@ -315,17 +308,15 @@ export const EmptyState = memo(function EmptyState({
   const { t } = useI18n();
   const profile = useContext(ProfileContext);
   const { profiles } = useAgentProfiles();
-  const fetched = useAgentToday(todayProp === undefined);
-  const today = todayProp !== undefined ? todayProp : fetched;
-  const welcome = useAskWelcome({ today, seedKey: seedKey ?? null });
   const nextAfterBanner = useMemo(() => {
     if (!profile || !onPickProfile) return null;
-    const avail = profiles.filter((p) => p.available);
-    if (avail.length <= 1) return null;
+    const avail = coinCycleProfiles(profiles);
+    if (!avail.length) return null;
     const idx = avail.findIndex((p) => p.id === profile.id);
     const next = avail[(idx + 1) % avail.length];
     return next && next.id !== profile.id ? next : null;
   }, [profiles, profile, onPickProfile]);
+  const [winterSnow] = useComposerSnow();
   if (profile?.banner && profile.available && !flipping)
     return (
       <div className="my-auto w-full py-3" data-agent-empty>
@@ -346,28 +337,14 @@ export const EmptyState = memo(function EmptyState({
     );
   const unavailable = Boolean(profile && !profile.available);
   return (
-    <div className="mt-auto flex flex-col items-center pb-6 text-center" data-ask-welcome={welcome.id}>
-      <div className="agent-empty-orb">
-        {profile ? (
-          <AgentCoin
-            profile={profile}
-            onPick={onPickProfile}
-            onFlipChange={onFlipChange}
-            size={72}
-            avatarClassName="ring-2 ring-primary/90 ring-offset-[3px] ring-offset-background"
-          />
-        ) : (
-          <Logo tile className="size-16 rounded-[18px] ring-2 ring-primary/85 ring-offset-[3px] ring-offset-background" />
-        )}
-      </div>
-      <h1 className="agent-empty-title mt-4 text-[25px] leading-[1.2] text-foreground phone:text-[22px]">
-        {welcome.title}
-      </h1>
-      <p className="mt-1.5 max-w-[36ch] text-[17px] leading-[1.35] font-normal tracking-[-0.015em] text-muted-foreground phone:text-[15.5px]">
-        {welcome.subtitle}
-      </p>
+    <div className="mt-auto flex w-full flex-col items-center gap-2.5 pb-[24px] text-center" data-ask-welcome="etudex">
+      {winterSnow ? (
+        <WinterOruBrand title={t("shell.nav.agents")} />
+      ) : (
+        <EtudexOruBrand title={t("shell.nav.agents")} />
+      )}
       {unavailable && (
-        <p className="mt-2 max-w-[46ch] text-[13.5px] leading-relaxed text-foreground/75" data-agent-bubble>
+        <p className="mt-0.5 max-w-[46ch] text-[13.5px] leading-relaxed text-foreground/75" data-agent-bubble>
           {t("agent.profileUnavailable", { note: agentProfileNote(profile!.note, t) })}
         </p>
       )}
@@ -406,53 +383,6 @@ export const EmptyStateLinks = memo(function EmptyStateLinks({ onPick, onFile, t
         );
       })}
     </div>
-  );
-});
-
-export const AttachmentChip = memo(function AttachmentChip({ a, conv, onRemove }: { a: Attachment | { uploading: string; key: string }; conv?: string; onRemove?(): void }) {
-  const { t, fmtNumber } = useI18n();
-  const [zoom, setZoom] = useState(false);
-  if ("uploading" in a)
-    return (
-      <span className="flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] px-2.5 text-xs text-muted-foreground">
-        <Loader2 className="size-3 animate-spin" />
-        <span className="truncate">{a.uploading}</span>
-      </span>
-    );
-  const Icon = a.kind === "image" ? ImageIcon : a.kind === "anki" ? Package : FileText;
-  const src = conv ? agentApi.attachmentUrl(conv, a.id) : null;
-  // A picture shows itself: a thumbnail that opens full size, before sending and after.
-  if (a.kind === "image" && src)
-    return (
-      <span data-agent-att="image" className="relative block size-16 shrink-0" title={a.name}>
-        <button type="button" onClick={() => setZoom(true)} aria-label={t("agent.attach.previewAria", { name: a.name })} className="block size-full cursor-zoom-in overflow-hidden rounded-xl border bg-background outline-ring focus-visible:outline-2">
-          <EtudeImg src={src} alt="" className="size-full object-cover" />
-        </button>
-        {onRemove && (
-          <button type="button" onClick={onRemove} aria-label={t("agent.attach.removeAria", { name: a.name })} className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border bg-card text-muted-foreground hover:text-foreground pointer-coarse:size-6">
-            <X className="size-3" />
-          </button>
-        )}
-        <Zoom open={zoom} src={src} alt={a.name} onClose={() => setZoom(false)} />
-      </span>
-    );
-  return (
-    <span className="flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] pr-1.5 pl-2.5 text-xs" title={a.name}>
-      <Icon className="size-3.5 text-muted-foreground" />
-      {a.kind === "pdf" && src ? (
-        <a href={src} target="_blank" rel="noopener noreferrer" className="max-w-40 truncate hover:underline">{a.name}</a>
-      ) : (
-        <span className="max-w-40 truncate">{a.name}</span>
-      )}
-      <span className="text-muted-foreground">{a.pages ? t("agent.attach.pagesShort", { count: a.pages, n: fmtNumber(a.pages) }) : fmtBytes(a.bytes)}</span>
-      {onRemove ? (
-        <button onClick={onRemove} aria-label={t("agent.attach.removeAria", { name: a.name })} className="rounded p-0.5 text-muted-foreground hover:text-foreground">
-          <X className="size-3" />
-        </button>
-      ) : (
-        <span className="w-1" />
-      )}
-    </span>
   );
 });
 
@@ -695,6 +625,8 @@ function ReplyActionsRow({
   const [speakOnSave, setSpeakOnSave] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const speakSeqRef = useRef(0);
+  const speakAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const sync = () => {
@@ -706,7 +638,12 @@ function ReplyActionsRow({
   }, []);
 
   const stopAudio = useCallback(() => {
+    speakSeqRef.current += 1;
+    speakAbortRef.current?.abort();
+    speakAbortRef.current = null;
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
       audioRef.current.src = "";
       audioRef.current = null;
@@ -740,6 +677,7 @@ function ReplyActionsRow({
     async (model: string, voice: string | null) => {
       if (stopActiveSpeech && stopActiveSpeech !== stopAudio) stopActiveSpeech();
       stopAudio();
+      const seq = ++speakSeqRef.current;
       stopActiveSpeech = stopAudio;
       if (model === DEVICE_TTS_ID) {
         if (typeof speechSynthesis === "undefined") {
@@ -747,29 +685,58 @@ function ReplyActionsRow({
           return;
         }
         const u = new SpeechSynthesisUtterance(plain);
-        u.onend = () => setSpeakState("idle");
-        u.onerror = () => setSpeakState("idle");
+        u.onend = () => {
+          if (seq === speakSeqRef.current) setSpeakState("idle");
+        };
+        u.onerror = () => {
+          if (seq === speakSeqRef.current) setSpeakState("idle");
+        };
         setSpeakState("playing");
         speechSynthesis.speak(u);
         return;
       }
+      const ctl = new AbortController();
+      speakAbortRef.current = ctl;
       setSpeakState("loading");
       try {
-        const blob = await synthesizeSpeech({ text: plain, model, voice });
+        const req: Parameters<typeof synthesizeSpeech>[0] & { signal?: AbortSignal } = {
+          text: plain,
+          model,
+          voice,
+          signal: ctl.signal,
+        };
+        const blob = await synthesizeSpeech(req);
+        if (seq !== speakSeqRef.current || ctl.signal.aborted) return;
         const url = URL.createObjectURL(blob);
         audioUrlRef.current = url;
         const audio = new Audio(url);
         audioRef.current = audio;
-        audio.onended = () => stopAudio();
+        audio.onended = () => {
+          if (seq === speakSeqRef.current) stopAudio();
+        };
         audio.onerror = () => {
+          if (seq !== speakSeqRef.current) return;
           stopAudio();
           toast.error("Couldn't play audio");
         };
         setSpeakState("playing");
         await audio.play();
+        if (seq !== speakSeqRef.current) {
+          audio.onended = null;
+          audio.onerror = null;
+          audio.pause();
+          audio.src = "";
+          if (audioRef.current === audio) audioRef.current = null;
+          if (audioUrlRef.current === url) {
+            URL.revokeObjectURL(url);
+            audioUrlRef.current = null;
+          }
+        }
       } catch (e) {
+        if (seq !== speakSeqRef.current || ctl.signal.aborted) return;
         stopAudio();
         const err = e as Error & { needsKey?: boolean };
+        if (err.name === "AbortError") return;
         if (err.needsKey) {
           toast.error("Add your OpenRouter API key for AI voices");
           setSpeakOnSave(true);
@@ -780,6 +747,8 @@ function ReplyActionsRow({
         } else {
           toast.error("Read aloud failed", { description: err.message });
         }
+      } finally {
+        if (speakAbortRef.current === ctl) speakAbortRef.current = null;
       }
     },
     [plain, stopAudio],
@@ -898,7 +867,7 @@ function AssistantMessageView({ m, conv, last, onUndo }: { m: Message; conv: str
           <ReplyActionsRow m={m} c={c} plain={plain} bubble={bubble} last={last} undo={undo} undoLabel={undoLabel} onUndo={onUndo} />
         )}
       >
-        <Items items={c.items} />
+        {c.deferredWork ? <DeferredItems key={`${conv}:${m.id}:${m.created}`} message={m} items={c.items} /> : <Items items={c.items} />}
         <SourceList items={cites} />
         {c.error &&
           (isChatGptReauthError(c.error) ? (
@@ -919,7 +888,9 @@ export const MessageView = memo(function MessageView({ m, conv, last, launch, on
   return <AssistantMessageView m={m} conv={conv} last={last} onUndo={onUndo} />;
 });
 
-export const LiveView = memo(function LiveView({ live, onAnswer }: { live: Live; onAnswer(item: ToolItem, allow: boolean, optionId?: string): void }) {
+type AnswerTool = (item: ToolItem, allow: boolean, optionId?: string) => Promise<boolean>;
+
+export const LiveView = memo(function LiveView({ live, onAnswer, onAnswerQuestion }: { live: Live; onAnswer: AnswerTool; onAnswerQuestion?: AnswerQuestion }) {
   const { t } = useI18n();
   const bubble = useContext(BubbleContext);
   const waiting = live.items.some((i) => i.type === "tool" && i.status === "waiting");
@@ -928,7 +899,7 @@ export const LiveView = memo(function LiveView({ live, onAnswer }: { live: Live;
   return (
     <div className={cn("flex flex-col", bubble ? "gap-2.5" : "gap-1.5")}>
       <Said>
-        <Items items={live.items} onAnswer={onAnswer} live />
+        <Items items={live.items} onAnswer={onAnswer} onAnswerQuestion={onAnswerQuestion} live />
       {live.error &&
         (isChatGptReauthError(live.error) ? (
           <ChatGptReauthNotice message={live.error} bubble={bubble} />
@@ -947,28 +918,96 @@ export const LiveView = memo(function LiveView({ live, onAnswer }: { live: Live;
   );
 });
 
-export const Items = memo(function Items({ items, onAnswer, live = false }: { items: Item[]; onAnswer?(item: ToolItem, allow: boolean, optionId?: string): void; live?: boolean }) {
+/** Memoized rich-text block so completed text runs skip re-segmenting when newer tool/text items stream in. */
+const RichTextBlock = memo(function RichTextBlock({ text, live, bubble }: { text: string; live: boolean; bubble: boolean }) {
+  const segs = useMemo(() => richSegments(text, live), [text, live]);
+  return (
+    <>
+      {segs.map((seg, k) =>
+        seg.kind !== "md" ? (
+          <div key={k} data-agent-rich={seg.kind} className={cn("achat-rich", seg.kind === "sticker" || seg.kind === "media" ? "self-start" : "self-stretch")}>
+            <RichBlock seg={seg} />
+          </div>
+        ) : bubble ? (
+          <div key={k} data-mbub className="mchat-b max-w-[88%] self-start px-[14px] py-[3px]">
+            <RichMarkdown className="agent-prose text-[14.5px]" text={seg.text} live={live && k === segs.length - 1} />
+          </div>
+        ) : (
+          <RichMarkdown key={k} className="agent-prose" text={seg.text} live={live && k === segs.length - 1} />
+        ),
+      )}
+    </>
+  );
+});
+
+/** SmoothFold mounts this only on disclosure, including a lone thought outside a work group. */
+function WorkRequest({ load }: { load(): void }) {
+  const { t } = useI18n();
+  useEffect(load, [load]);
+  return <span role="status" className="text-xs text-muted-foreground">{t("decks.common.loading")}</span>;
+}
+
+function DeferredItems({ message, items }: { message: Message; items: Item[] }) {
+  const { t } = useI18n();
+  const [resolved, setResolved] = useState<Item[] | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+  }, []);
+  const load = useCallback(() => {
+    if (request.current) return;
+    const ctl = request.current = new AbortController();
+    setError(null);
+    agentApi.work(message.conversationId, message.id, message.created, ctl.signal).then((work) => {
+      if (ctl.signal.aborted) return;
+      setResolved(items.map((item, i) => work.items[i] ?? item));
+    }).catch((e: Error) => {
+      if (ctl.signal.aborted) return;
+      request.current = null;
+      setError(e);
+    });
+  }, [message, items]);
+  const pending = error ? (
+    <div role="alert" className="text-xs text-muted-foreground">
+      {error.message} <button type="button" className="underline" onClick={load}>{t("compose.retry")}</button>
+    </div>
+  ) : <WorkRequest load={load} />;
+  return <Items items={resolved ?? items} pending={resolved ? undefined : pending} />;
+}
+
+export const Items = memo(function Items({ items, onAnswer, onAnswerQuestion, live = false, pending }: { items: Item[]; onAnswer?: AnswerTool; onAnswerQuestion?: AnswerQuestion; live?: boolean; pending?: React.ReactNode }) {
   const bubble = useContext(BubbleContext);
   const you = useContext(YouContext) || bubble;
   const rich = useContext(RichContext);
-  const canConfirm = live && !!onAnswer;
-  const { plans, segments } = useMemo(() => {
+  const canConfirm = live && (!!onAnswer || !!onAnswerQuestion);
+  const { plans, segments, lastTextKey } = useMemo(() => {
     // The plan stands apart: above the reply once it's done, and in the bar over the message box while it's written.
     const blocksAll = blocks(items, canConfirm);
     const plans = live ? [] : blocksAll.filter((b) => b.kind === "plan");
     const all = blocksAll.filter((b) => b.kind !== "plan");
+    let lastTextKey: string | null = null;
+    if (live) {
+      for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i].kind === "text") {
+          lastTextKey = all[i].key;
+          break;
+        }
+      }
+    }
     // While streaming, every block renders inline in order. Once finished, each contiguous run of work
     // (thoughts, tool groups, navigation rows) folds into one collapsible row, while every assistant text
     // and user steer stays visible right where it landed.
     const segments: DisplaySegment<Block>[] = live
       ? all.map((block) => ({ kind: "block", block }))
       : foldWorkBlocks(all);
-    return { plans, segments };
+    return { plans, segments, lastTextKey };
   }, [items, canConfirm, live]);
   const render = useCallback(
     (b: Block) =>
         b.kind === "thought" ? (
-          <ThoughtRow key={b.key} text={b.text} ms={b.ms} live={live && b.last} />
+          <ThoughtRow key={b.key} text={b.text} ms={b.ms} live={live && b.last} pending={pending} />
         ) : b.kind === "plan" ? (
           bubble ? (
             <div key={b.key} data-mbub className="mchat-b max-w-[88%] self-start px-3 py-2">
@@ -979,19 +1018,7 @@ export const Items = memo(function Items({ items, onAnswer, live = false }: { it
           )
         ) : b.kind === "text" ? (
           // Text in balloons; a widget, chart, picture or voice note the reply shows stands between them.
-          richSegments(b.text, live).map((seg, k) =>
-            seg.kind !== "md" ? (
-              <div key={`${b.key}.${k}`} data-agent-rich={seg.kind} className={cn("achat-rich", seg.kind === "sticker" || seg.kind === "media" ? "self-start" : "self-stretch")}>
-                <RichBlock seg={seg} />
-              </div>
-            ) : bubble ? (
-              <div key={`${b.key}.${k}`} data-mbub className="mchat-b max-w-[88%] self-start px-[14px] py-[3px]">
-                <RichMarkdown className="agent-prose text-[14.5px]" text={seg.text} />
-              </div>
-            ) : (
-              <RichMarkdown key={`${b.key}.${k}`} className="agent-prose" text={seg.text} />
-            ),
-          )
+          <RichTextBlock key={b.key} text={b.text} live={live && b.key === lastTextKey} bubble={bubble} />
         ) : b.kind === "steer" ? (
           // What the user sent mid-reply, where it landed: their own balloon, on their side.
           <SteerBubble key={b.key} b={b} conv={rich.conv} live={live} you={you} />
@@ -1006,26 +1033,32 @@ export const Items = memo(function Items({ items, onAnswer, live = false }: { it
         ) : b.kind === "confirm" ? (
           bubble ? (
             <div key={b.key} data-mbub className="mchat-b self-stretch">
-              {b.item.options ? <PermissionCard item={b.item} onAnswer={onAnswer!} /> : <ConfirmCard item={b.item} onAnswer={onAnswer!} />}
+              {b.item.question && onAnswerQuestion ? (
+                <QuestionCard item={b.item} onAnswer={onAnswerQuestion} bubble />
+              ) : b.item.options ? (
+                <PermissionCard item={b.item} onAnswer={onAnswer!} />
+              ) : (
+                <ConfirmCard item={b.item} onAnswer={onAnswer!} />
+              )}
             </div>
+          ) : b.item.question && onAnswerQuestion ? (
+            <QuestionCard key={b.key} item={b.item} onAnswer={onAnswerQuestion} />
+          ) : b.item.options ? (
+            <PermissionCard key={b.key} item={b.item} onAnswer={onAnswer!} />
           ) : (
-            b.item.options ? <PermissionCard key={b.key} item={b.item} onAnswer={onAnswer!} /> : <ConfirmCard key={b.key} item={b.item} onAnswer={onAnswer!} />
+            <ConfirmCard key={b.key} item={b.item} onAnswer={onAnswer!} />
           )
-        ) : bubble ? (
-          <div key={b.key} data-mbub className="mchat-b max-w-[88%] self-start px-3 py-1">
-            <ToolGroup tools={b.tools} live={live} />
-          </div>
         ) : (
           <ToolGroup key={b.key} tools={b.tools} live={live} />
         ),
-    [live, bubble, you, rich.conv, onAnswer],
+    [live, lastTextKey, bubble, you, rich.conv, onAnswer, onAnswerQuestion, pending],
   );
   return (
     <>
       {plans.map(render)}
       {segments.map((seg) =>
         seg.kind === "work" ? (
-          <WorkFold key={seg.key} blocks={seg.blocks} render={render} />
+          <WorkFold key={seg.key} blocks={seg.blocks} render={render} pending={pending} />
         ) : (
           render(seg.block)
         ),
@@ -1035,10 +1068,9 @@ export const Items = memo(function Items({ items, onAnswer, live = false }: { it
 });
 
 /** The work behind a finished answer, folded: one row that opens to every thought and step. */
-export const WorkFold = memo(function WorkFold({ blocks: work, render }: { blocks: Block[]; render(b: Block): React.ReactNode }) {
+export const WorkFold = memo(function WorkFold({ blocks: work, render, pending }: { blocks: Block[]; render(b: Block): React.ReactNode; pending?: React.ReactNode }) {
   const { t, fmtNumber } = useI18n();
   const [open, setOpen] = useState(false);
-  const bubble = useContext(BubbleContext);
   const tools = work.flatMap((b) => (b.kind === "tools" ? b.tools : b.kind === "confirm" ? [b.item] : []));
   const thoughts = work.filter((b) => b.kind === "thought");
   const ms = thoughts.reduce((n, b) => n + (b.kind === "thought" ? b.ms : 0), 0);
@@ -1047,267 +1079,20 @@ export const WorkFold = memo(function WorkFold({ blocks: work, render }: { block
     : ms >= 1000
       ? t("agent.work.workedThoughtsSeconds", { count: thoughts.length, n: fmtNumber(thoughts.length), seconds: fmtNumber(Math.round(ms / 1000)) })
       : t("agent.work.workedThoughts", { count: thoughts.length, n: fmtNumber(thoughts.length) });
-  const row = (
-    <RowShell onClick={() => setOpen((o) => !o)} expanded={open}>
-      <span className="truncate" data-agent-work>
-        {summary}
-      </span>
-      <Chevron open={open} />
-    </RowShell>
-  );
   return (
-    <div className="flex flex-col">
-      {bubble ? <div data-mbub className="mchat-b max-w-[88%] self-start px-3 py-1">{row}</div> : row}
+    <div className="achat-thought-row">
+      <button type="button" data-agent-work aria-expanded={open} onClick={() => setOpen((o) => !o)} className="achat-thought-toggle outline-ring focus-visible:outline-2">
+        {summary}
+        <ChevronRight className={cn("size-3 transition-transform duration-200 ease-[var(--et-liquid-spring)]", open && "rotate-90")} />
+      </button>
       <SmoothFold open={open}>
-        {() => <div className="mt-0.5 ml-[0.45rem] flex flex-col gap-1.5 border-l pl-2.5">{work.map(render)}</div>}
+        {() => <div className="mt-0.5 ml-[0.45rem] flex flex-col gap-1.5 border-l pl-2.5">{pending ?? work.map(render)}</div>}
       </SmoothFold>
     </div>
   );
 });
 
 /** One leading-icon row: the shape tool groups and navigation rows share. */
-function RowShell({ icon, children, trailing, onClick, expanded }: { icon?: React.ReactNode; children: React.ReactNode; trailing?: React.ReactNode; onClick?(): void; expanded?: boolean }) {
-  const inner = (
-    <>
-      {icon && <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>}
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
-      {trailing}
-    </>
-  );
-  const cls = "-ml-1.5 flex h-7 w-[calc(100%+0.375rem)] min-w-0 items-center gap-2 rounded-[10px] px-1.5 text-left text-[13px] text-muted-foreground";
-  return onClick ? (
-    <button type="button" onClick={onClick} aria-expanded={expanded} className={cn(cls, "transition-colors hover:bg-accent/60 hover:text-foreground")}>
-      {inner}
-    </button>
-  ) : (
-    <div className={cls}>{inner}</div>
-  );
-}
-
-const Chevron = ({ open }: { open: boolean }) => <ChevronRight className={cn("size-3.5 shrink-0 transition-transform duration-200 ease-[var(--et-liquid-spring)]", open && "rotate-90")} />;
-
-export const ToolGroup = memo(
-  function ToolGroup({ tools, live }: { tools: ToolItem[]; live: boolean }) {
-    const { t, fmtNumber } = useI18n();
-    const [open, setOpen] = useState(false);
-    const current = tools.find((t) => t.status === "running");
-    if (current && live) {
-      return (
-        <RowShell icon={<Loader2 className="size-3.5 animate-spin" />}>
-          <span className="shrink-0">{toolVerb(current, true)}</span>
-          <code className="min-w-0 truncate font-mono text-xs text-foreground/75">{toolLabel(current)}</code>
-          <span className="shrink-0">…</span>
-        </RowShell>
-      );
-    }
-    if (tools.length === 1) return <ToolRow item={tools[0]} />;
-    const failed = tools.filter((t) => t.status === "error").length;
-    const denied = tools.filter((t) => t.status === "denied").length;
-    const icon = failed ? <X className="size-3.5 text-destructive" /> : <Check className="size-3.5" />;
-    return (
-      <div>
-        <RowShell icon={icon} onClick={() => setOpen((o) => !o)} expanded={open} trailing={<Chevron open={open} />}>
-          <span className="truncate">
-            {t("agent.tools.steps", { count: tools.length, n: fmtNumber(tools.length) })}
-            {failed ? <span className="text-destructive"> · {t("agent.tools.failed", { count: failed, n: fmtNumber(failed) })}</span> : null}
-            {denied ? ` · ${t("agent.tools.notRun", { count: denied, n: fmtNumber(denied) })}` : null}
-          </span>
-        </RowShell>
-        <SmoothFold open={open}>
-          {() => (
-            <div className="mt-0.5 ml-[0.45rem] flex flex-col border-l pl-2.5">
-              {tools.map((tool) => (
-                <ToolRow key={tool.id} item={tool} />
-              ))}
-            </div>
-          )}
-        </SmoothFold>
-      </div>
-    );
-  },
-  (prev, next) => prev.live === next.live && prev.tools.length === next.tools.length && prev.tools.every((t, i) => t === next.tools[i]),
-);
-
-export const ToolRow = memo(function ToolRow({ item }: { item: ToolItem }) {
-  useI18n();
-  const [open, setOpen] = useState(false);
-  const Icon = item.status === "running" ? Loader2 : item.status === "denied" ? Ban : item.status === "error" ? X : Check;
-  const icon = <Icon className={cn("size-3.5", item.status === "running" && "animate-spin", item.status === "error" && "text-destructive")} />;
-  const body = (
-    <>
-      <span className="shrink-0">{toolVerb(item)}</span>
-      <code className="min-w-0 truncate font-mono text-xs text-foreground/75">{toolLabel(item)}</code>
-    </>
-  );
-  const diffs = item.diffs ?? [];
-  const diffEntries = useMemo(() => diffs.map((d) => ({ diff: d, lines: lineDiff(d.oldText, d.newText, 3, d.startLine ?? 1) })), [diffs]);
-  const extraOutput = useMemo(() => {
-    if (!item.output) return "";
-    if (!diffs.length) return item.output;
-    const placeholders = new Set(diffs.map((d) => `${d.path} changed`));
-    return item.output.split("\n").filter((l) => !placeholders.has(l)).join("\n").trim();
-  }, [item.output, diffs]);
-  if (!item.output && !diffs.length) return <RowShell icon={icon}>{body}</RowShell>;
-  return (
-    <div>
-      <RowShell icon={icon} onClick={() => setOpen((o) => !o)} expanded={open} trailing={<>{diffEntries.length > 0 && <DiffCount entries={diffEntries} />}<Chevron open={open} /></>}>
-        {body}
-      </RowShell>
-      <SmoothFold open={open}>
-        {() =>
-          diffEntries.length ? (
-            <div className="mt-1 mb-1 flex flex-col gap-1.5">
-              {diffEntries.map(({ diff, lines }, i) => (
-                <DiffView key={`${diff.path}.${i}`} diff={diff} lines={lines} />
-              ))}
-              {extraOutput && (
-                <pre className="max-h-64 overflow-auto rounded-[14px] border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] px-3 py-2 font-mono text-[11.5px] whitespace-pre-wrap">{extraOutput}</pre>
-              )}
-            </div>
-          ) : (
-            <pre className="mt-1 mb-1 max-h-64 overflow-auto rounded-[14px] border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] px-3 py-2 font-mono text-[11.5px] whitespace-pre-wrap">{item.output}</pre>
-          )
-        }
-      </SmoothFold>
-    </div>
-  );
-});
-
-/** "+12 −3" for the files a step changed. */
-function DiffCount({ entries }: { entries: { diff: FileDiff; lines: DiffLine[] }[] }) {
-  const { added, removed } = useMemo(
-    () =>
-      entries.reduce(
-        (n, { lines }) => {
-          const c = diffCounts(lines);
-          return { added: n.added + c.added, removed: n.removed + c.removed };
-        },
-        { added: 0, removed: 0 },
-      ),
-    [entries],
-  );
-  return (
-    <span className="shrink-0 font-mono text-[11px] tabular-nums" data-agent-diff-count>
-      <span className="text-[var(--diff-add,oklch(0.6_0.15_150))]">+{added}</span> <span className="text-destructive">−{removed}</span>
-    </span>
-  );
-}
-
-/** One changed file: its path, then the changed lines with a little context, as a unified diff. */
-export function DiffView({ diff, lines: precomputed }: { diff: FileDiff; lines?: DiffLine[] }) {
-  const { t, fmtNumber } = useI18n();
-  const lines = useMemo(() => precomputed ?? lineDiff(diff.oldText, diff.newText, 3, diff.startLine ?? 1), [precomputed, diff.oldText, diff.newText, diff.startLine]);
-  const slash = Math.max(diff.path.lastIndexOf("/"), diff.path.lastIndexOf("\\"));
-  const counts = diffCounts(lines);
-  return (
-    <div className="overflow-hidden rounded-[14px] border border-[var(--et-tile-border)]" data-agent-diff={diff.path}>
-      <div className="flex min-w-0 items-center gap-2 border-b border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] px-2.5 py-1 text-[12px]" title={diff.path}>
-        <span className="min-w-0 flex-1 truncate">
-          {slash >= 0 && <span className="text-muted-foreground">{diff.path.slice(0, slash + 1)}</span>}
-          <span className="font-medium text-foreground">{diff.path.slice(slash + 1)}</span>
-        </span>
-        {diff.oldText === null && <span className="shrink-0 text-[11px] text-muted-foreground">{t("agent.diff.newFile")}</span>}
-        <span className="shrink-0 font-mono text-[11px] tabular-nums">
-          <span className="text-[var(--diff-add,oklch(0.6_0.15_150))]">+{counts.added}</span> <span className="text-destructive">−{counts.removed}</span>
-        </span>
-      </div>
-      <div className="max-h-80 overflow-auto font-mono text-[11.5px] leading-[1.5]">
-        {lines.length === 0 ? (
-          <div className="px-2.5 py-1.5 text-muted-foreground">{t("agent.diff.noChanges")}</div>
-        ) : (
-          lines.map((l, i) =>
-            l.kind === "gap" ? (
-              <div key={i} className="bg-muted/60 px-2.5 py-0.5 text-[11px] text-muted-foreground select-none">
-                {t("agent.diff.unchanged", { count: Number(l.text), n: fmtNumber(Number(l.text)) })}
-              </div>
-            ) : (
-              <div
-                key={i}
-                data-diff-line={l.kind}
-                className={cn(
-                  "flex min-w-max whitespace-pre",
-                  l.kind === "add" && "bg-[color-mix(in_oklab,var(--background),oklch(0.65_0.17_150)_16%)]",
-                  l.kind === "del" && "bg-[color-mix(in_oklab,var(--background),var(--destructive)_14%)]",
-                )}
-              >
-                <span className="w-10 shrink-0 pr-1.5 text-right text-muted-foreground/70 select-none">{l.kind === "add" ? l.b : l.a}</span>
-                <span className="w-4 shrink-0 text-center text-muted-foreground select-none">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
-                <span className="pr-3">{l.text || " "}</span>
-              </div>
-            ),
-          )
-        )}
-        {diff.cut && <div className="px-2.5 py-1 text-[11px] text-muted-foreground">{t("agent.diff.cut")}</div>}
-      </div>
-    </div>
-  );
-}
-
-function PlanStep({ e, live }: { e: PlanEntry; live?: boolean }) {
-  const Icon = e.status === "completed" ? Check : e.status === "in_progress" ? (live ? Loader2 : CircleDot) : Circle;
-  return (
-    <li className="flex items-start gap-2" data-plan-step={e.status}>
-      <Icon className={cn("mt-[3px] size-3.5 shrink-0", e.status === "completed" ? "text-muted-foreground" : e.status === "in_progress" ? "text-primary" : "text-muted-foreground/60", e.status === "in_progress" && live && "animate-spin")} />
-      <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", e.status === "completed" ? "text-muted-foreground line-through decoration-muted-foreground/40" : e.status === "in_progress" ? "font-medium text-foreground" : "text-foreground/85")}>{e.content}</span>
-    </li>
-  );
-}
-
-/** A reply's plan, done: every step with how it ended. */
-export function PlanCard({ entries }: { entries: PlanEntry[] }) {
-  const { t, fmtNumber } = useI18n();
-  const { done, total } = planProgress(entries);
-  return (
-    <div className="agent-rise rounded-[14px] border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] px-3 py-2 text-[13px]" data-agent-plan>
-      <div className="mb-1.5 flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-        <ListChecks className="size-3.5" />
-        <span>{t("agent.plan.title")}</span>
-        <span className="tabular-nums">· {t("agent.plan.progress", { done: fmtNumber(done), total: fmtNumber(total) })}</span>
-      </div>
-      <ol className="flex flex-col gap-1">
-        {entries.map((e, i) => (
-          <PlanStep key={i} e={e} />
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-/** The plan of the reply being written, pinned over the message box: how far it got and the step it's on; opens to the whole list. */
-export function PlanBar({ entries }: { entries: PlanEntry[] }) {
-  const { t, fmtNumber } = useI18n();
-  const [open, setOpen] = useState(false);
-  const { done, total, current } = planProgress(entries);
-  return (
-    <div data-agent-plan-bar className="mb-2 overflow-hidden rounded-2xl border border-border/80 bg-card/85 text-[12.5px] text-muted-foreground shadow-xs backdrop-blur-sm">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-accent/50">
-        <ListChecks className="size-3.5 shrink-0 text-primary" aria-hidden />
-        <span className="shrink-0 font-medium text-foreground/90">{t("agent.plan.title")}</span>
-        <span className="shrink-0 tabular-nums">{t("agent.plan.progress", { done: fmtNumber(done), total: fmtNumber(total) })}</span>
-        {current && !open ? (
-          <>
-            <span aria-hidden className="opacity-45">·</span>
-            <span className="min-w-0 flex-1 truncate text-foreground/80">{current.content}</span>
-          </>
-        ) : (
-          <span className="min-w-0 flex-1" />
-        )}
-        <ChevronDown className={cn("size-3.5 shrink-0 opacity-60 transition-transform", open && "rotate-180")} aria-hidden />
-      </button>
-      <div className="h-0.5 bg-border/50">
-        <div className="h-full bg-primary/70 transition-[width] duration-300" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
-      </div>
-      <UiSmoothFold open={open} unmountWhenClosed>
-        <ol className="flex max-h-56 flex-col gap-1 overflow-auto px-3 py-2 text-[12.5px]">
-          {entries.map((e, i) => (
-            <PlanStep key={i} e={e} live />
-          ))}
-        </ol>
-      </UiSmoothFold>
-    </div>
-  );
-}
-
 export const NavRow = memo(function NavRow({ path }: { path: string }) {
   useI18n();
   const { verb, name } = pageLabel(path);
@@ -1339,9 +1124,18 @@ function useDangerText() {
   return useReadableOn("--destructive");
 }
 
-export function ConfirmCard({ item, onAnswer }: { item: ToolItem; onAnswer(item: ToolItem, allow: boolean): void }) {
-  const { t } = useI18n();
+function useToolAnswer(item: ToolItem, onAnswer: AnswerTool) {
   const [sent, setSent] = useState(false);
+  const answer = async (allow: boolean, optionId?: string) => {
+    setSent(true);
+    if (!(await onAnswer(item, allow, optionId))) setSent(false);
+  };
+  return { sent, answer };
+}
+
+export function ConfirmCard({ item, onAnswer }: { item: ToolItem; onAnswer: AnswerTool }) {
+  const { t } = useI18n();
+  const { sent, answer } = useToolAnswer(item, onAnswer);
   const dangerText = useDangerText();
   const [open, setOpen] = useState(true);
   const label = item.label.replace(/^etude /, "").replace(/ --yes\b/, "");
@@ -1378,10 +1172,10 @@ export function ConfirmCard({ item, onAnswer }: { item: ToolItem; onAnswer(item:
         </div>
       </UiSmoothFold>
       <div className="mt-3 flex justify-end gap-2">
-        <Button size="sm" variant="ghost" disabled={sent} onClick={() => (setSent(true), onAnswer(item, false))}>
+        <Button size="sm" variant="ghost" disabled={sent} onClick={() => answer(false)}>
           {t("agent.confirm.cancel")}
         </Button>
-        <Button size="sm" variant="destructive" disabled={sent} className="bg-destructive hover:bg-destructive/90 dark:bg-destructive" style={{ color: dangerText }} onClick={() => (setSent(true), onAnswer(item, true))}>
+        <Button size="sm" variant="destructive" disabled={sent} className="bg-destructive hover:bg-destructive/90 dark:bg-destructive" style={{ color: dangerText }} onClick={() => answer(true)}>
           {item.action ?? t("agent.confirm.run")}
         </Button>
       </div>
@@ -1390,13 +1184,13 @@ export function ConfirmCard({ item, onAnswer }: { item: ToolItem; onAnswer(item:
 }
 
 /** An external agent asking before a step: what it wants to do, and its own options as buttons. */
-export function PermissionCard({ item, onAnswer }: { item: ToolItem; onAnswer(item: ToolItem, allow: boolean, optionId?: string): void }) {
+export function PermissionCard({ item, onAnswer }: { item: ToolItem; onAnswer: AnswerTool }) {
   const { t } = useI18n();
-  const [sent, setSent] = useState(false);
+  const { sent, answer } = useToolAnswer(item, onAnswer);
   const [open, setOpen] = useState(false);
   const bubble = useContext(BubbleContext);
   const options = item.options ?? [];
-  const pick = (o: { id: string; kind: string }) => (setSent(true), onAnswer(item, o.kind.startsWith("allow"), o.id));
+  const pick = (o: { id: string; kind: string }) => answer(o.kind.startsWith("allow"), o.id);
   return (
     <div className={cn("p-4", !bubble && "rounded-[20px] border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)]")} role="alertdialog" aria-label={t("agent.permission.cardAria")} aria-describedby={`pm-${item.id}`} data-agent-permission>
       <p id={`pm-${item.id}`} className="text-sm leading-snug text-pretty text-foreground">

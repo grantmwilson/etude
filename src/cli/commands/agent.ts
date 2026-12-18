@@ -1,12 +1,22 @@
-import { agentFor, AgentError, type AgentEvent, type AgentMessage, type AssistantContent, type Conversation, type UserContent } from "../../core/agent.ts";
+import { agentFor, type AgentEvent, type AgentMessage, type AssistantContent, type Conversation, type UserContent } from "../../core/agent.ts";
+import { agentError } from "../common.ts";
 import { command, group, CliError } from "../registry.ts";
 
 group({ name: "agent", summary: "The in-app assistant: ask it to change your collection, list and manage its conversations", defaultVerb: "list" });
 
-const agentError = (e: unknown) => {
-  if (!(e instanceof AgentError)) return e;
-  return new CliError(e.message, e.status === 404 ? "not_found" : e.status === 409 ? "conflict" : "validation");
-};
+command({
+  name: "agent readiness",
+  summary: "Check whether the assistant can answer without contacting a provider or starting an external agent.",
+  flags: [
+    { name: "conversation", type: "string", short: "c", description: "Use this conversation's profile and model.", placeholder: "ID" },
+    { name: "profile", type: "string", short: "p", description: "Profile for a new chat (default: the default profile).", placeholder: "ID" },
+    { name: "model", type: "string", short: "m", description: "Model ref to check instead of the selected model.", placeholder: "REF" },
+    { name: "harness", type: "string", description: "Harness id for an external profile.", placeholder: "ID" },
+  ],
+  examples: ["etude agent readiness", "etude agent readiness --profile tutor"],
+  output: "{ status: off | unconfigured | ready | unavailable | error, reason? }",
+  run: (ctx) => agentFor(ctx.e).readiness(ctx.flags.conversation, ctx.flags.profile, ctx.flags.model, ctx.flags.harness),
+});
 
 command({
   name: "agent ask",
@@ -28,6 +38,7 @@ command({
   async run(ctx) {
     const a = agentFor(ctx.e);
     try {
+      a.assertEnabled();
       const cwdArg = ctx.flags.cwd !== undefined ? (["", "none", "null"].includes(String(ctx.flags.cwd).trim()) ? null : String(ctx.flags.cwd)) : undefined;
       let conv = ctx.flags.conversation ? a.conversation(ctx.flags.conversation) : a.createConversation(ctx.flags.model ?? null, ctx.flags.profile ?? null, cwdArg ?? null);
       if (ctx.flags.conversation && cwdArg !== undefined) conv = { ...conv, ...a.setConversationCwd(conv.id, cwdArg) };
@@ -65,6 +76,7 @@ command({
   async run(ctx) {
     const a = agentFor(ctx.e);
     try {
+      a.assertEnabled();
       const conv = a.conversation(ctx.args.id);
       const id = Number(ctx.args.message);
       const old = conv.messages.find((m) => m.id === id);
@@ -133,6 +145,44 @@ command({
   summary: "Conversations with the assistant, newest first.",
   output: "array of { id, title, model, profile, cwd?, created, updated }",
   run: (ctx) => agentFor(ctx.e).listConversations(),
+});
+
+command({
+  name: "agent search",
+  summary: "Search assistant conversations by title or message text, newest first.",
+  args: [{ name: "query", description: "Words to look for.", required: true, variadic: true }],
+  flags: [{ name: "limit", type: "number", description: "At most this many results.", default: 40 }],
+  examples: ['etude agent search "linear algebra"', "etude agent search eigenvalues --limit 10"],
+  output: "array of { id, snippet, role }",
+  run(ctx) {
+    const q = Array.isArray(ctx.args.query) ? ctx.args.query.join(" ") : String(ctx.args.query);
+    return agentFor(ctx.e).searchConversations(q, ctx.flags.limit ?? 40);
+  },
+});
+
+command({
+  name: "agent tasks",
+  summary: "List active on-disk background tasks (such as Hermes tasks) for one conversation or across all conversations; live Claude Code and ACP-pool tasks are tracked by the running app/server (`/api/agent/tasks`).",
+  args: [{ name: "id", description: "Conversation id (omit to inspect every conversation with active background tasks)." }],
+  examples: ["etude agent tasks", "etude agent tasks 1a2b3c4d"],
+  output: "{ conversation, tasks } (with id) or { conversations, tasks: { [id]: [...] } } (without id)",
+  async run(ctx) {
+    const a = agentFor(ctx.e);
+    await a.readyTasks();
+    try {
+      if (ctx.args.id) {
+        const id = String(ctx.args.id);
+        a.conversation(id);
+        return { conversation: id, tasks: a.backgroundTasks(id) };
+      }
+      const ids = a.backgroundConversationIds();
+      const tasks: Record<string, ReturnType<typeof a.backgroundTasks>> = {};
+      for (const id of ids) tasks[id] = a.backgroundTasks(id);
+      return { conversations: ids, tasks };
+    } catch (e) {
+      throw agentError(e);
+    }
+  },
 });
 
 command({

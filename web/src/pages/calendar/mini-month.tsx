@@ -1,7 +1,8 @@
 // Compact interactive mini-month grid shared by the left sidebar rail and the Year view.
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { dayKey, monthGridDays, safeTag, startOfWeek } from "./calendar-utils";
+import { useI18n } from "@/lib/i18n";
+import { dayKey, monthGridDays, safeTag } from "./calendar-utils";
 
 interface MiniMonthProps {
   year: number;
@@ -9,11 +10,13 @@ interface MiniMonthProps {
   locale: string;
   todayKey: string;
   selectedKey?: string;
-  highlightWeek?: boolean;
+  highlightedDays?: Date[];
   /** Optional map of YYYY-MM-DD -> count of items (renders a single dot in rail, 1-3 heat dots in heatMode). */
   density?: Record<string, number>;
+  dotColors?: Record<string, string[]>;
   heatMode?: boolean;
   showNav?: boolean;
+  onToday?: () => void;
   onPrevMonth?: () => void;
   onNextMonth?: () => void;
   onTitleClick?: () => void;
@@ -26,16 +29,21 @@ export function MiniMonth({
   locale,
   todayKey,
   selectedKey,
-  highlightWeek = false,
+  highlightedDays,
   density,
+  dotColors,
   heatMode = false,
   showNav = false,
+  onToday,
   onPrevMonth,
   onNextMonth,
   onTitleClick,
   onSelectDay,
 }: MiniMonthProps) {
+  const { t } = useI18n();
+  const grid = useRef<HTMLDivElement>(null);
   const tag = safeTag(locale);
+  const dayLabel = useMemo(() => new Intl.DateTimeFormat(tag, { dateStyle: "full" }), [tag]);
   const days = useMemo(() => monthGridDays(year, month, 0), [year, month]);
 
   const dowLabels = useMemo(() => {
@@ -49,14 +57,12 @@ export function MiniMonth({
     return new Intl.DateTimeFormat(tag, heatMode ? { month: "long" } : { month: "long", year: "numeric" }).format(d);
   }, [year, month, tag, heatMode]);
 
+  const currentMonth = todayKey.slice(0, 7) === dayKey(new Date(year, month, 1)).slice(0, 7);
   const weekKeys = useMemo(() => {
-    if (!highlightWeek || !selectedKey) return null;
-    const [y, m, d] = selectedKey.split("-").map(Number);
-    const start = startOfWeek(new Date(y, m - 1, d), 0);
-    const set = new Set<string>();
-    for (let i = 0; i < 7; i++) set.add(dayKey(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
-    return { set, start: dayKey(start), end: dayKey(new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6)) };
-  }, [highlightWeek, selectedKey]);
+    if (!highlightedDays?.length) return null;
+    const keys = highlightedDays.map(dayKey);
+    return { set: new Set(keys), start: keys[0], end: keys.at(-1) };
+  }, [highlightedDays]);
 
   return (
     <div className="cal-mini">
@@ -64,6 +70,7 @@ export function MiniMonth({
         <button
           type="button"
           className="cal-mini-title"
+          data-current={heatMode && currentMonth}
           onClick={onTitleClick}
           title={heatMode ? `Open ${title}` : undefined}
         >
@@ -71,17 +78,18 @@ export function MiniMonth({
         </button>
         {showNav && (
           <div className="flex items-center gap-0.5">
-            <button type="button" className="cal-icon-btn !h-6 !w-6" onClick={onPrevMonth} aria-label="Previous month">
+            {onToday && <button type="button" className="cal-mini-today" onClick={onToday}>{t("home.upcoming.today")}</button>}
+            <button type="button" className="cal-icon-btn" onClick={onPrevMonth} aria-label={t("home.calendar.previousMonth")}>
               <ChevronLeft className="size-3.5" />
             </button>
-            <button type="button" className="cal-icon-btn !h-6 !w-6" onClick={onNextMonth} aria-label="Next month">
+            <button type="button" className="cal-icon-btn" onClick={onNextMonth} aria-label={t("home.calendar.nextMonth")}>
               <ChevronRight className="size-3.5" />
             </button>
           </div>
         )}
       </div>
 
-      <div className="cal-mini-grid">
+      <div className="cal-mini-grid" ref={grid}>
         {dowLabels.map((lbl, i) => (
           <div key={i} className="cal-mini-dow">
             {lbl}
@@ -90,8 +98,8 @@ export function MiniMonth({
         {days.map((d) => {
           const key = dayKey(d);
           const outside = d.getMonth() !== month;
-          const isToday = key === todayKey;
-          const isSelected = selectedKey === key && !isToday;
+          const isToday = key === todayKey && (!heatMode || !outside);
+          const isSelected = selectedKey === key && (!isToday || !!dotColors);
           const inWeek = Boolean(weekKeys?.set.has(key) && !heatMode);
           const count = !outside || !heatMode ? density?.[key] ?? 0 : 0;
           const dots = heatMode ? (count >= 4 ? 3 : count >= 2 ? 2 : count >= 1 ? 1 : 0) : 0;
@@ -102,24 +110,40 @@ export function MiniMonth({
               type="button"
               className="cal-mini-day cal-tabular"
               data-outside={outside}
+              data-day={key}
+              aria-label={dayLabel.format(d)}
+              tabIndex={onToday && selectedKey && !isSelected ? -1 : undefined}
+              aria-current={isToday ? "date" : undefined}
+              aria-pressed={selectedKey ? selectedKey === key : undefined}
               data-today={isToday}
               data-selected={isSelected}
               data-in-week={inWeek}
               data-week-start={inWeek && weekKeys?.start === key}
               data-week-end={inWeek && weekKeys?.end === key}
               onClick={() => onSelectDay(d)}
+              onKeyDown={onToday ? (e) => {
+                const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+                if (!delta || e.metaKey || e.ctrlKey || e.altKey) return;
+                e.preventDefault();
+                const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta);
+                onSelectDay(next);
+                requestAnimationFrame(() => grid.current?.querySelector<HTMLButtonElement>(`[data-day="${dayKey(next)}"]`)?.focus());
+              } : undefined}
               title={count > 0 ? `${key} · ${count} item${count === 1 ? "" : "s"}` : key}
             >
               <span>{d.getDate()}</span>
-              {!heatMode && count > 0 && <span className="cal-mini-dot" />}
+              {!heatMode && !dotColors && count > 0 && <span className="cal-mini-dot" />}
+              {!heatMode && dotColors?.[key] && (
+                <span className="cal-mini-dots" aria-hidden="true">
+                  {dotColors[key].map((color, i) => (
+                    <span key={i} className="cal-mini-dot" style={{ backgroundColor: isSelected ? "currentColor" : color }} />
+                  ))}
+                </span>
+              )}
               {heatMode && dots > 0 && (
                 <span className="cal-year-heat" aria-hidden="true">
                   {Array.from({ length: dots }, (_, k) => (
-                    <span
-                      key={k}
-                      className="cal-year-heat-dot"
-                      style={isToday ? { background: "var(--primary-foreground)" } : { opacity: 0.45 + dots * 0.18 }}
-                    />
+                    <span key={k} className="cal-year-heat-dot" />
                   ))}
                 </span>
               )}

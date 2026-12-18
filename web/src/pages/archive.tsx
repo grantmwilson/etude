@@ -1,28 +1,26 @@
-// The Archive: decks put away, as boxes. Each box says how much of it is probably still remembered; clicking one
-// opens a drawer (a sheet on phones) with its forgetting curve and Restore. Select several to restore or delete them at once.
-import { useEffect, useMemo, useState } from "react";
-import { ArchiveRestore, ArrowDownUp, Check, ChevronLeft, MoreHorizontal, SearchCode, Trash2, X } from "lucide-react";
+// The Archive lives below the active decks. Direct links expand the same section.
+import { Action, ListRow, CompactMenu, CommandItem } from "@/components/ui/workspace";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Archive, ArchiveRestore, ArrowDownUp, Check, ChevronRight, ListChecks, MoreHorizontal, SearchCode, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, type ArchivedDeck } from "@/lib/api";
+import { api, type ArchivedDeck, type DeckNode } from "@/lib/api";
+import { jsonFetch } from "@/lib/http";
 import { navigate } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { usePhone } from "@/lib/phone";
-import { Page } from "@/components/page";
 import { leafOf, parentOf } from "@/components/move-deck";
 import { DeckIcon } from "@/components/deck-icon";
 import { hasPicture } from "@/lib/deck-icons";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { fmtDate as formatDate, fmtNumber, fmtPercent, t as tr, useI18n } from "@/lib/i18n";
-import { EXIT_MS, usePresence, useRetainedValue } from "@/lib/motion-presence";
+import { EXIT_MS, prefersReducedMotion, usePresence, useRetainedValue } from "@/lib/motion-presence";
 
 const enc = encodeURIComponent;
 const n = (x: number) => fmtNumber(x);
 const cardsTxt = (x: number) => tr("decks.common.cardsCount", { count: x, n: n(x) });
 const pct = (r: number) => fmtPercent(r, { maximumFractionDigits: 0 });
-const DAY = 86400_000;
-const DRAWER_W = 400;
 
 function rich(template: string, node: React.ReactNode) {
   const i = template.indexOf("\0");
@@ -30,23 +28,6 @@ function rich(template: string, node: React.ReactNode) {
   return <>{template.slice(0, i)}{node}{template.slice(i + 1)}</>;
 }
 
-function studiedAgo(iso: string) {
-  const d = Math.round((Date.now() - new Date(iso).getTime()) / DAY);
-  if (d <= 0) return tr("decks.archive.studiedToday");
-  if (d === 1) return tr("decks.archive.studiedYesterday");
-  if (d < 14) return tr("decks.archive.studiedDaysAgo", { count: d, n: n(d) });
-  if (d < 60) {
-    const w = Math.round(d / 7);
-    return tr("decks.archive.studiedWeeksAgo", { count: w, n: n(w) });
-  }
-  if (d < 365) {
-    const m = Math.round(d / 30);
-    return tr("decks.archive.studiedMonthsAgo", { count: m, n: n(m) });
-  }
-  if (d < 548) return tr("decks.archive.studiedYearAgo");
-  const y = Math.round(d / 365);
-  return tr("decks.archive.studiedYearsAgo", { count: y, n: n(y) });
-}
 function wait(days: number) {
   if (days < 14) {
     const d = Math.max(1, Math.round(days));
@@ -74,10 +55,16 @@ const SORTS: [Sort, string][] = [
   ["weak", "decks.archive.sortWeak"],
 ];
 
-export function ArchivePage() {
+export function ArchivePage({ initiallyOpen = false, decks, onChanged, className, hideIfEmpty }: {
+  initiallyOpen?: boolean; decks?: DeckNode[]; onChanged?: () => void; className?: string; hideIfEmpty?: boolean;
+}) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(initiallyOpen);
   const { t } = useI18n();
   const phone = usePhone();
   const [list, setList] = useState<ArchivedDeck[] | null>(null);
+  const [count, setCount] = useState<number>();
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("etude.archiveSort") as Sort) || "recent");
   const [open, setOpen] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
@@ -86,13 +73,56 @@ export function ArchivePage() {
   const [deleting, setDeleting] = useState<ArchivedDeck[] | null>(null);
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
 
-  const reload = () => api.archive().then(setList).catch((e) => toast.error((e as Error).message));
+  const rootRef = useRef<HTMLDivElement>(null);
+  const loadVersion = useRef(0);
+  // Undo callbacks can outlive the expanded section or the entire page.
+  const mode = useRef<boolean | null>(null);
+  const reload = async () => {
+    if (mode.current === null) return;
+    const version = ++loadVersion.current;
+    setLoadError(null);
+    try {
+      if (!mode.current) {
+        const { res, data } = await jsonFetch<{ count: number }>("GET", "/api/decks/archive-count");
+        if (!res.ok || !data) throw new Error(t("error.requestFailed", { status: res.status }));
+        if (version === loadVersion.current) setCount(data.count);
+        return;
+      }
+      const decks = await api.archive();
+      if (version !== loadVersion.current) return;
+      setCount(decks.length);
+      setList(decks);
+      // A partial bulk delete or a restore in another window can shrink the confirmation.
+      const byName = new Map(decks.map((d) => [d.name, d]));
+      setDeleting((pending) => {
+        const remaining = pending?.flatMap((d) => {
+          const current = byName.get(d.name);
+          return current?.id === d.id ? [current] : [];
+        });
+        return remaining?.length ? remaining : null;
+      });
+      setSel((current) => new Set([...current].filter((name) => byName.has(name))));
+      setOpen((current) => current && byName.has(current) ? current : null);
+    } catch (e) {
+      if (version === loadVersion.current) setLoadError((e as Error).message);
+    }
+  };
   useEffect(() => {
+    mode.current = expanded;
+    if (!expanded) setList(null);
     reload();
     const onFocus = () => reload();
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, []);
+    return () => { mode.current = null; loadVersion.current++; window.removeEventListener("focus", onFocus); };
+  }, [decks, expanded]);
+  useEffect(() => {
+    if (initiallyOpen) setExpanded(true);
+  }, [initiallyOpen]);
+  useEffect(() => {
+    if (!expanded) return;
+    const frame = window.requestAnimationFrame(() => rootRef.current?.scrollIntoView?.({ block: "nearest" }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [expanded, list == null]);
   useEffect(() => localStorage.setItem("etude.archiveSort", sort), [sort]);
 
   const sorted = useMemo(() => {
@@ -106,14 +136,13 @@ export function ArchivePage() {
     };
     return [...(list ?? [])].sort(f[sort]);
   }, [list, sort]);
-  const total = (list ?? []).reduce((a, d) => a + d.cards, 0);
 
   /** Fades the rows out, then does the change, then offers Undo. */
   const restore = async (ds: ArchivedDeck[]) => {
     if (busy || !ds.length) return;
     setBusy(true);
     setLeaving(new Set(ds.map((d) => d.name)));
-    await new Promise((r) => setTimeout(r, 220));
+    if (!prefersReducedMotion()) await new Promise((r) => setTimeout(r, 220));
     try {
       for (const d of ds) await api.setDeckArchived(d.name, false);
       const due = ds.reduce((a, d) => a + d.due, 0);
@@ -124,9 +153,11 @@ export function ArchivePage() {
           onClick: async () => {
             try {
               for (const d of ds) await api.setDeckArchived(d.name, true);
-              reload();
             } catch (e) {
               toast.error((e as Error).message);
+            } finally {
+              onChanged?.();
+              await reload();
             }
           },
         },
@@ -137,6 +168,7 @@ export function ArchivePage() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
+      onChanged?.();
       await reload();
       setLeaving(new Set());
       setBusy(false);
@@ -155,6 +187,7 @@ export function ArchivePage() {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
+      onChanged?.();
       await reload();
       setBusy(false);
     }
@@ -175,59 +208,67 @@ export function ArchivePage() {
   // Esc closes the drawer (or stops selecting).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || (e.target as HTMLElement).closest?.("input,textarea,[role=dialog],[role=menu]")) return;
+      if (e.defaultPrevented || e.isComposing || deleting || e.key !== "Escape") return;
+      if (rootRef.current?.closest("[inert], .notes-split.is-multi .note-pane:not(.is-focus)")) return;
+      if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable], [role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
       if (open) setOpen(null);
       else if (selecting) { setSelecting(false); setSel(new Set()); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, selecting]);
+  }, [open, selecting, deleting]);
 
+  if (hideIfEmpty && !expanded && !loadError && !count) return null;
   return (
-    <div className="transition-[padding] duration-200" style={{ paddingRight: drawer ? DRAWER_W : 0 }}>
-    <Page className={cn("max-w-[60rem]", selecting && "pb-28")}>
-      <header className="mb-6">
-        <button onClick={() => navigate("/")} className="-ml-2 mb-1 inline-flex h-9 items-center gap-1 rounded-full px-2.5 text-[15px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><ChevronLeft className="size-4" />{t("decks.common.library")}</button>
-        <h1 className="lib-title text-[2rem] leading-[1.1] font-semibold">{t("decks.common.archive")}</h1>
-        {list && list.length > 0 && (
-          <p className="mt-2 max-w-[36rem] text-[15px] leading-relaxed text-pretty text-muted-foreground">
-            {t("decks.archive.subtitle", { count: list.length, n: n(list.length), cards: cardsTxt(total) })}
-          </p>
-        )}
-      </header>
-
-      {list && list.length > 0 && (
-        <div className="mb-3 flex items-center justify-end gap-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button className="lib-quiet inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-[14px] font-semibold" aria-label={t("decks.archive.sortAria")}>
-                <ArrowDownUp className="size-4" />
-                {!phone && t(SORTS.find(([k]) => k === sort)![1])}
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("decks.archive.sortBy")}</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v as Sort)}>
-                {SORTS.map(([k, key]) => <DropdownMenuRadioItem key={k} value={k} className="h-9">{t(key)}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <button className="lib-quiet inline-flex h-10 items-center rounded-full px-4 text-[14px] font-semibold" onClick={() => { setSelecting(!selecting); setSel(new Set()); }}>
-            {selecting ? t("decks.common.done") : t("decks.archive.select")}
-          </button>
+    <div ref={rootRef} className={cn("archive-root", className, selecting && "pb-28")}>
+      <div className="flex items-center gap-1 border-t border-[var(--et-hairline)] pt-2">
+        <div className="min-w-0 flex-1">
+          <ListRow data-archive-link aria-controls={id} aria-expanded={expanded}
+            icon={<Archive size={16} />} className="text-muted-foreground hover:text-foreground"
+            meta={<span className="flex items-center gap-2">
+              {count != null && (count ? t("decks.common.decksCount", { count, n: n(count) }) : t("decks.archiveLink.empty"))}
+              <ChevronRight size={15} className={cn("motion-safe:transition-transform", expanded && "rotate-90")} />
+            </span>}
+            onClick={() => { setExpanded(!expanded); setSelecting(false); setSel(new Set()); setOpen(null); }}>
+            {t("decks.common.archive")}
+          </ListRow>
         </div>
-      )}
-
-      {!list && <div className="et-shimmer h-48 rounded-[24px]" />}
-      {list && list.length === 0 && <ArchiveEmpty />}
+        {expanded && !!list?.length && (
+          <div className="archive-tools flex items-center gap-1">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Action variant="ghost" icon title={t(SORTS.find(([k]) => k === sort)?.[1] ?? SORTS[0][1])} aria-label={t("decks.archive.sortAria")}>
+                  <ArrowDownUp className="size-4" />
+                </Action>
+              </DropdownMenuTrigger>
+              <CompactMenu align="end" className="w-56">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("decks.archive.sortBy")}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v as Sort)}>
+                  {SORTS.map(([k, key]) => <DropdownMenuRadioItem key={k} value={k} className="min-h-9 pointer-coarse:min-h-11">{t(key)}</DropdownMenuRadioItem>)}
+                </DropdownMenuRadioGroup>
+              </CompactMenu>
+            </DropdownMenu>
+            <Action variant="ghost" icon aria-label={selecting ? t("decks.common.done") : t("decks.archive.select")} title={selecting ? t("decks.common.done") : t("decks.archive.select")} aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSel(new Set()); }}>
+              {selecting ? <Check size={16} /> : <ListChecks size={16} />}
+            </Action>
+          </div>
+        )}
+      </div>
+      <div id={id} hidden={!expanded}>
+      {expanded && <>
+      {loadError != null ? (
+        <div role="alert" className="flex items-center gap-3 py-4 text-sm text-destructive">
+          {loadError} <Action variant="outline" onClick={reload}>{t("compose.retry")}</Action>
+        </div>
+      ) : !list && <div className="et-shimmer h-9 rounded-lg" />}
+      {list && list.length === 0 && <p className="p-2 text-sm text-muted-foreground">{t("decks.archive.emptyTitle")}</p>}
 
       {sorted.length > 0 && (
-        <div role="list" aria-label={t("decks.archive.listAria")} data-loaded-fade className={cn("grid auto-rows-fr", phone ? "grid-cols-2 gap-2.5" : "grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-3.5")}>
+        <div role="list" aria-label={t("decks.archive.listAria")} data-loaded-fade>
           {sorted.map((d) => (
-            <Tile
+            <ArchiveRow
               key={d.name}
               d={d}
-              phone={phone}
               open={open === d.name}
               selecting={selecting}
               checked={sel.has(d.name)}
@@ -239,40 +280,29 @@ export function ArchivePage() {
           ))}
         </div>
       )}
-      {list && list.length > 0 && <p className="mt-8 text-center text-[13.5px] text-muted-foreground/80">{t("decks.archive.reassurance")}</p>}
 
-      {selecting && (
+      {selecting && !!list?.length && (
         <div className="fixed inset-x-0 bottom-[calc(var(--tabbar-h,0px)+1rem)] z-40 flex justify-center px-4">
-          <div className="et-glass-popover flex w-full max-w-[34rem] items-center gap-2 rounded-full p-2 pl-4" role="toolbar" aria-label={t("decks.archive.selectedToolbarAria")}>
+          <div className="et-glass-popover flex w-full max-w-[34rem] items-center gap-1 rounded-full p-2 pl-4" role="toolbar" aria-label={t("decks.archive.selectedToolbarAria")}>
             <span className="min-w-0 flex-1 truncate text-[14.5px] font-medium">
               {chosen.length
                 ? t("decks.archive.selectedSummary", { n: n(chosen.length), cards: cardsTxt(chosen.reduce((a, d) => a + d.cards, 0)) })
                 : t("decks.archive.tapToSelect")}
             </span>
-            <button className="lib-primary inline-flex h-10 items-center gap-2 rounded-full px-4 text-[14px] font-semibold disabled:opacity-50" disabled={!chosen.length || busy} onClick={() => restore(chosen)}><ArchiveRestore className="size-4" />{t("decks.common.restore")}</button>
-            <button className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-[14px] font-semibold text-destructive hover:bg-destructive/10 disabled:opacity-40" disabled={!chosen.length || busy} onClick={() => setDeleting(chosen)} aria-label={t("decks.archive.deleteForGoodAria")}><Trash2 className="size-4" />{!phone && t("decks.common.delete")}</button>
-            <button className="flex size-10 items-center justify-center rounded-full text-muted-foreground hover:bg-accent" onClick={() => { setSelecting(false); setSel(new Set()); }} aria-label={t("decks.archive.stopSelectingAria")}><X className="size-4" /></button>
+            <button className="lib-primary inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[14px] font-semibold disabled:opacity-50" disabled={!chosen.length || busy} onClick={() => restore(chosen)}><ArchiveRestore className="size-4" />{t("decks.common.restore")}</button>
+            <button className="inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-[14px] font-semibold text-destructive hover:bg-destructive/10 disabled:opacity-40" disabled={!chosen.length || busy} onClick={() => setDeleting(chosen)} aria-label={t("decks.archive.deleteForGoodAria")}><Trash2 className="size-4" />{!phone && t("decks.common.delete")}</button>
+            <button className="flex size-11 items-center justify-center rounded-full text-muted-foreground hover:bg-accent" onClick={() => { setSelecting(false); setSel(new Set()); }} aria-label={t("decks.archive.stopSelectingAria")}><X className="size-4" /></button>
           </div>
         </div>
       )}
 
       {phone && (
         <Sheet open={Boolean(openDeck)} onOpenChange={(o) => !o && setOpen(null)}>
-          <SheetContent side="bottom" className="max-h-[88dvh] overflow-y-auto rounded-t-3xl px-5 pt-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+          <SheetContent side="bottom" showCloseButton={false} className="archive-detail max-h-[88dvh] overflow-y-auto rounded-t-3xl px-5 pt-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
             {shownSheetDeck && (
               <>
-                <div className="flex items-center gap-3.5 pr-8">
-                  <DeckIcon icon={shownSheetDeck.icon} size={52} className="lib-art" />
-                  <div className="min-w-0">
-                    <SheetTitle className="lib-title text-[1.45rem] leading-tight font-semibold">{leafOf(shownSheetDeck.name)}</SheetTitle>
-                    <SheetDescription className="text-[14px]">
-                      {parentOf(shownSheetDeck.name)
-                        ? t("decks.archive.inParentCards", { parent: leafOf(parentOf(shownSheetDeck.name)), cards: cardsTxt(shownSheetDeck.cards) })
-                        : cardsTxt(shownSheetDeck.cards)}
-                    </SheetDescription>
-                  </div>
-                </div>
-                <div className="mt-4"><Body d={shownSheetDeck} busy={busy} onRestore={() => openDeck && restore([openDeck])} onDelete={() => openDeck && setDeleting([openDeck])} /></div>
+                <DetailHeader d={shownSheetDeck} sheet onClose={() => setOpen(null)} />
+                <Body d={shownSheetDeck} busy={busy} onRestore={() => openDeck && restore([openDeck])} onDelete={() => openDeck && setDeleting([openDeck])} />
               </>
             )}
           </SheetContent>
@@ -282,26 +312,11 @@ export function ArchivePage() {
       {drawerPresence.mounted && shownDrawerDeck && (
         <aside
           {...drawerPresence.props}
-          className="archive-drawer fixed inset-y-0 z-30 overflow-y-auto bg-background px-6 pt-6 pb-36"
-          style={{ width: DRAWER_W, right: "var(--agent-offset, 0px)" }}
+          className="archive-drawer archive-detail fixed inset-y-0 z-30 overflow-y-auto px-6 pt-6 pb-28"
+          style={{ right: "var(--agent-offset, 0px)" }}
           aria-label={leafOf(shownDrawerDeck.name)}
         >
-          <div className="mb-4 flex items-center gap-3.5">
-            <DeckIcon icon={shownDrawerDeck.icon} size={60} className="lib-art" />
-            <div className="min-w-0 flex-1">
-              {parentOf(shownDrawerDeck.name) && <div className="truncate text-[13.5px] text-muted-foreground">{leafOf(parentOf(shownDrawerDeck.name))} ›</div>}
-              <h2 className="lib-title text-[1.5rem] leading-tight font-semibold">{leafOf(shownDrawerDeck.name)}</h2>
-              <div className="mt-0.5 text-[14px] text-muted-foreground">
-                {shownDrawerDeck.subdecks.length
-                  ? t("decks.archive.cardsAndSubdecks", {
-                      cards: cardsTxt(shownDrawerDeck.cards),
-                      subdecks: t("decks.common.subdecksCount", { count: shownDrawerDeck.subdecks.length, n: n(shownDrawerDeck.subdecks.length) }),
-                    })
-                  : cardsTxt(shownDrawerDeck.cards)}
-              </div>
-            </div>
-            <button className="flex size-9 shrink-0 items-center justify-center self-start rounded-full text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => openDeck && setOpen(null)} aria-label={t("decks.common.close")} title={t("decks.archive.closeTitle")}><X className="size-4" /></button>
-          </div>
+          <DetailHeader d={shownDrawerDeck} onClose={() => setOpen(null)} />
           <Body d={shownDrawerDeck} busy={busy} onRestore={() => openDeck && restore([openDeck])} onDelete={() => openDeck && setDeleting([openDeck])} />
         </aside>
       )}
@@ -326,97 +341,57 @@ export function ArchivePage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Page>
+      </>}
+      </div>
     </div>
   );
 }
 
-function ArchiveEmpty() {
-  const { t } = useI18n();
-  return (
-    <section className="flex flex-col items-center px-6 py-16 text-center">
-      <div className="relative mb-6 h-16 w-24" aria-hidden>
-        <span className="absolute inset-x-3 top-0 h-12 rotate-[-6deg] rounded-lg border bg-card" />
-        <span className="absolute inset-x-1 top-2 h-12 rotate-[4deg] rounded-lg border bg-card" />
-        <span className="absolute inset-x-0 top-4 flex h-12 items-center justify-center rounded-lg border bg-card text-muted-foreground"><ArchiveRestore className="size-6" /></span>
-      </div>
-      <h2 className="lib-title text-[1.5rem] font-semibold">{t("decks.archive.emptyTitle")}</h2>
-      <p className="mt-2 max-w-[24rem] text-[15px] leading-relaxed text-pretty text-muted-foreground">{t("decks.archive.emptyBody")}</p>
-    </section>
+function Artwork({ d, size }: { d: ArchivedDeck; size: number }) {
+  return hasPicture(d.icon) ? <DeckIcon icon={d.icon} size={size} className="archive-art" /> : (
+    <span className="archive-fallback" style={{ width: size, height: size }} aria-hidden><Archive strokeWidth={1.4} /></span>
   );
 }
 
-/** One box: the deck's picture, name, size, when it was last studied and how much is still known. */
-function Tile({ d, phone, open, selecting, checked, leaving, onOpen, onRestore, onDelete }: {
-  d: ArchivedDeck; phone: boolean; open: boolean; selecting: boolean; checked: boolean; leaving: boolean;
+function DetailHeader({ d, sheet, onClose }: { d: ArchivedDeck; sheet?: boolean; onClose(): void }) {
+  const { t } = useI18n();
+  const Title = sheet ? SheetTitle : "h2";
+  const Description = sheet ? SheetDescription : "p";
+  const count = d.subdecks.length;
+  return (
+    <header className="archive-detail-head">
+      <Artwork d={d} size={52} />
+      <div className="min-w-0 flex-1 wrap-anywhere">
+        {parentOf(d.name) && <div className="text-[13px] text-muted-foreground">{parentOf(d.name).split("::").join(" › ")} ›</div>}
+        <Title className="text-2xl leading-tight font-[540] tracking-tight">{leafOf(d.name)}</Title>
+        <Description className="mt-1 text-sm text-muted-foreground">
+          {count ? t("decks.archive.cardsAndSubdecks", {
+            cards: cardsTxt(d.cards), subdecks: t("decks.common.subdecksCount", { count, n: n(count) }),
+          }) : cardsTxt(d.cards)}
+        </Description>
+      </div>
+      <button className="flex size-11 shrink-0 items-center justify-center self-start rounded-full bg-foreground/[.05] text-muted-foreground hover:bg-accent hover:text-foreground" onClick={onClose} aria-label={t("decks.common.close")} title={t("decks.archive.closeTitle")}><X className="size-4" /></button>
+    </header>
+  );
+}
+function ArchiveRow({ d, open, selecting, checked, leaving, onOpen, onRestore, onDelete }: {
+  d: ArchivedDeck; open: boolean; selecting: boolean; checked: boolean; leaving: boolean;
   onOpen(): void; onRestore(): void; onDelete(): void;
 }) {
   const { t } = useI18n();
   const parent = parentOf(d.name);
   return (
-    <div
-      role="listitem"
-      tabIndex={0}
-      data-archived={d.name}
-      aria-label={leafOf(d.name)}
-      aria-pressed={selecting ? checked : undefined}
-      className={cn(
-        "archive-tile lib-panel relative flex min-w-0 cursor-pointer flex-col rounded-[22px] select-none",
-        phone ? "p-3 pb-3.5" : "p-3.5 pb-4",
-        open && "on",
-        checked && "chk",
-        leaving && "lib-out",
-      )}
-      onClick={(e) => {
-        if ((e.target as HTMLElement).closest("button,[role=menuitem]")) return;
-        onOpen();
-      }}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
-        e.preventDefault();
-        onOpen();
-      }}
-    >
-      {(hasPicture(d.icon) || !phone) && (
-        <div className="mb-2.5 flex min-h-9 items-start">
-          {hasPicture(d.icon) && <DeckIcon icon={d.icon} size={phone ? 46 : 56} className="lib-art archive-art" />}
-          <span className="flex-1" />
-          {selecting ? (
-            <button
-              className={cn("flex size-6 shrink-0 items-center justify-center rounded-md border-2", checked ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40")}
-              onClick={onOpen}
-              aria-label={t("decks.archive.selectDeckAria", { name: leafOf(d.name) })}
-              aria-pressed={checked}
-            >
-              {checked && <Check className="size-3.5" strokeWidth={3} />}
-            </button>
-          ) : (
-            !phone && <span className="-mt-1 -mr-1.5"><RowMenu d={d} onRestore={onRestore} onDelete={onDelete} /></span>
-          )}
-        </div>
-      )}
-      {phone && !d.icon && selecting && <span className={cn("absolute top-3 right-3 flex size-6 items-center justify-center rounded-md border-2", checked ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40")}>{checked && <Check className="size-3.5" strokeWidth={3} />}</span>}
-      {parent && <div className="truncate text-[13px] text-muted-foreground">{leafOf(parent)} ›</div>}
-      <div className={cn("truncate font-semibold", phone ? "text-[15px]" : "text-[16px]", phone && !d.icon && selecting && "pr-8")}>{leafOf(d.name)}</div>
-      <div className="mt-0.5 truncate text-[13.5px] text-muted-foreground">{cardsTxt(d.cards)}</div>
-      {d.lastReview && <div className="truncate text-[13.5px] text-muted-foreground">{studiedAgo(d.lastReview)}</div>}
-      <div className="mt-auto pt-3" title={t("decks.archive.recallTooltip")}>
-        {d.recall != null ? (
-          <>
-            <span className="lib-track h-1 rounded-full">
-              <span className="block h-full rounded-full bg-muted-foreground/60" style={{ width: `${d.recall * 100}%` }} />
-            </span>
-            <div className="mt-1.5 text-[13px] text-muted-foreground">
-              {rich(t("decks.archive.stillKnown", { pct: "\0" }), <b className="font-bold text-foreground tabular">{pct(d.recall)}</b>)}
-            </div>
-          </>
-        ) : (
-          <>
-            <span className="lib-track h-1 rounded-full" />
-            <div className="mt-1.5 text-[13px] text-muted-foreground">{t("decks.archive.neverStudied")}</div>
-          </>
-        )}
-      </div>
+    <div role="listitem" data-archived={d.name} className={cn(leaving && "lib-out")}>
+      <ListRow className="archive-entry" title={d.name} onClick={onOpen}
+        aria-pressed={selecting ? checked : undefined}
+        aria-expanded={selecting ? undefined : open}
+        aria-label={selecting ? t("decks.archive.selectDeckAria", { name: d.name }) : undefined}
+        icon={selecting ? <span className={cn("archive-check", checked && "is-checked")} aria-hidden>{checked && <Check size={14} />}</span> : <Artwork d={d} size={20} />}
+        meta={cardsTxt(d.cards)}
+        action={!selecting && <RowMenu d={d} onRestore={onRestore} onDelete={onDelete} />}>
+        {leafOf(d.name)}
+        {parent && <span className="ms-2 text-xs font-normal text-muted-foreground">{leafOf(parent)}</span>}
+      </ListRow>
     </div>
   );
 }
@@ -426,14 +401,14 @@ function RowMenu({ d, onRestore, onDelete }: { d: ArchivedDeck; onRestore(): voi
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={t("decks.actions.moreFor", { name: leafOf(d.name) })}><MoreHorizontal className="size-4" /></button>
+        <Action icon variant="ghost" aria-label={t("decks.actions.moreFor", { name: leafOf(d.name) })}><MoreHorizontal className="size-4" /></Action>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem className="h-9" onClick={onRestore}><ArchiveRestore />{t("decks.common.restore")}</DropdownMenuItem>
-        <DropdownMenuItem className="h-9" onClick={() => navigate(`/deck?name=${enc(d.name)}`)}><SearchCode />{t("decks.archive.openDeck")}</DropdownMenuItem>
+      <CompactMenu align="end" className="w-52">
+        <CommandItem icon={<ArchiveRestore />} onClick={onRestore}>{t("decks.common.restore")}</CommandItem>
+        <CommandItem icon={<SearchCode />} onClick={() => navigate(`/deck?name=${enc(d.name)}`)}>{t("decks.archive.openDeck")}</CommandItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="h-9" variant="destructive" onClick={onDelete}><Trash2 />{t("decks.common.deleteForGoodEllipsis")}</DropdownMenuItem>
-      </DropdownMenuContent>
+        <CommandItem icon={<Trash2 />} variant="destructive" onClick={onDelete}>{t("decks.common.deleteForGoodEllipsis")}</CommandItem>
+      </CompactMenu>
     </DropdownMenu>
   );
 }
@@ -444,7 +419,7 @@ function Body({ d, busy, onRestore, onDelete }: { d: ArchivedDeck; busy: boolean
   return (
     <div className="min-w-0">
       {d.curve.length > 1 && (
-        <div className="rounded-[20px] border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)] px-4 pt-3.5 pb-3">
+        <div className="archive-stage">
           <Curve d={d} />
           {d.recall != null && d.lastReview && (
             <p className="mt-2 text-[14px] leading-relaxed text-pretty text-muted-foreground">
@@ -458,24 +433,24 @@ function Body({ d, busy, onRestore, onDelete }: { d: ArchivedDeck; busy: boolean
           )}
         </div>
       )}
-      <div className="mt-4 grid grid-cols-3 gap-3">
+      <div className="archive-vitals">
         <Fact label={t("decks.archive.factLastStudied")} value={d.lastReview ? fmtDate(d.lastReview) : t("decks.archive.never")} />
         <Fact label={t("decks.detail.cardsLabel")} value={n(d.cards)} />
-        <Fact label={t("decks.archive.factDueIfRestored")} value={cardsTxt(d.due)} />
+        <Fact label={t("decks.archive.factDueIfRestored")} value={n(d.due)} />
       </div>
       {d.subdecks.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-1.5">
+        <div className="archive-subdecks">
           {d.subdecks.map((s) => (
-            <span key={s.name} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-card px-3 text-[14px] shadow-[0_0_0_1px_var(--border)]">{leafOf(s.name)}<i className="text-muted-foreground not-italic tabular">{n(s.cards)}</i></span>
+            <span key={s.name} className="flex max-w-full items-center gap-2 rounded-full border border-[var(--et-tile-border)] px-3 py-1.5 text-sm wrap-anywhere">{leafOf(s.name)}<i className="text-muted-foreground not-italic tabular">{n(s.cards)}</i></span>
           ))}
         </div>
       )}
-      <div className="mt-6 flex gap-2.5">
-        <button className="lib-primary inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full text-[15px] font-semibold disabled:opacity-50" disabled={busy} onClick={onRestore}><ArchiveRestore className="size-4" />{t("decks.common.restore")}</button>
-        <button className="lib-quiet inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full text-[15px] font-semibold" onClick={() => navigate(`/deck?name=${enc(d.name)}&tab=cards`)}><SearchCode className="size-4" />{t("decks.archive.seeCards")}</button>
+      <div className="mt-6 flex flex-wrap gap-2.5">
+        <Action className="flex-auto" disabled={busy} onClick={onRestore}><ArchiveRestore className="size-4" />{t("decks.common.restore")}</Action>
+        <Action variant="outline" className="flex-auto" onClick={() => navigate(`/deck?name=${enc(d.name)}&tab=cards`)}><SearchCode className="size-4" />{t("decks.archive.seeCards")}</Action>
       </div>
-      <div className="mt-3 flex justify-center">
-        <button className="inline-flex h-9 items-center rounded-lg px-2 text-[14.5px] font-medium text-destructive hover:underline" onClick={onDelete}>{t("decks.common.deleteForGoodEllipsis")}</button>
+      <div className="mt-2 flex justify-center">
+        <button className="inline-flex min-h-11 items-center rounded-full px-3 text-sm text-muted-foreground hover:text-destructive hover:underline" onClick={onDelete}>{t("decks.common.deleteForGoodEllipsis")}</button>
       </div>
     </div>
   );
@@ -484,8 +459,8 @@ function Body({ d, busy, onRestore, onDelete }: { d: ArchivedDeck; busy: boolean
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <div className="text-[13px] text-muted-foreground">{label}</div>
-      <div className="mt-0.5 truncate text-[15.5px] font-semibold tabular">{value}</div>
+      <div className="archive-kicker">{label}</div>
+      <div className="mt-1 text-xl leading-tight font-[520] tracking-tight">{value}</div>
     </div>
   );
 }
@@ -493,7 +468,7 @@ function Fact({ label, value }: { label: string; value: string }) {
 /** Predicted recall from the last review to some weeks ahead: solid up to today, dashed after. */
 function Curve({ d }: { d: ArchivedDeck }) {
   const { t } = useI18n();
-  const W = 340, H = 170, pl = 40, pr = 12, pt = 14, pb = 26;
+  const W = 340, H = 184, pl = 44, pr = 8, pt = 29, pb = 27;
   const c = d.curve;
   const x0 = c[0].days, x1 = c[c.length - 1].days;
   const lo = Math.max(0, Math.min(0.5, Math.floor(Math.min(...c.map((p) => p.recall)) * 4) / 4));
@@ -509,24 +484,30 @@ function Curve({ d }: { d: ArchivedDeck }) {
   const note = target
     ? t("decks.archive.recallIn", { pct: pct(0.75), duration: wait(target.days) })
     : t("decks.archive.recallIn", { pct: pct(end.recall), duration: wait(end.days) });
-  const ticks = [1, (1 + lo) / 2, lo];
+  const ticks = [1, .75, .5, .25, 0].filter((r) => r >= lo);
+  const pin = X(0);
+  const history = path([...past, { days: 0, recall: now }]);
   return (
-    <figure className="min-w-0">
-      <figcaption className="score-kicker mb-2 font-semibold">{t("decks.archive.curveHeading")}</figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full overflow-visible" role="img" aria-label={t("decks.archive.curveAria", { pct: pct(now), note })}>
+    <figure>
+      <figcaption className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="archive-kicker">{t("decks.archive.curveHeading")}</span>
+        <span className="text-[13px] font-medium">{note}</span>
+      </figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 w-full font-mono" role="img" aria-label={t("decks.archive.curveAria", { pct: pct(now), note })}>
         {ticks.map((tick) => (
           <g key={tick}>
-            <line x1={pl} x2={W - pr} y1={Y(tick)} y2={Y(tick)} stroke="var(--border)" />
-            <text x={pl - 8} y={Y(tick) + 4} textAnchor="end" fontSize="12" fill="var(--muted-foreground)">{pct(tick)}</text>
+            <line x1={pl} x2={W - pr} y1={Y(tick)} y2={Y(tick)} stroke="var(--et-tile-border)" />
+            <text x={pl - 8} y={Y(tick) + 4} textAnchor="end" fontSize="11" fill="var(--muted-foreground)">{pct(tick)}</text>
           </g>
         ))}
-        <line x1={X(0)} x2={X(0)} y1={Y(now) + 6} y2={H - pb} stroke="var(--muted-foreground)" strokeOpacity="0.5" strokeDasharray="2 3" />
-        <text x={X(0)} y={H - 6} textAnchor="middle" fontSize="12" fill="var(--muted-foreground)">{t("decks.archive.todayAxis")}</text>
-        {past.length > 0 && <path d={path([...past, { days: 0, recall: now }])} fill="none" stroke="var(--foreground)" strokeWidth="2" strokeLinecap="round" />}
-        <path d={path(future)} fill="none" stroke="var(--muted-foreground)" strokeOpacity="0.8" strokeWidth="1.8" strokeDasharray="4 4" />
-        <circle cx={X(0)} cy={Y(now)} r="5" fill="var(--card)" stroke="var(--foreground)" strokeWidth="2" />
-        <text x={X(0) + 9} y={Y(now) < pt + 22 ? Y(now) + 20 : Y(now) - 9} fontSize="13.5" fontWeight="700" fill="var(--foreground)">{pct(now)}</text>
-        <text x={W - pr} y={Math.min(H - pb - 6, Y(end.recall) + 18)} textAnchor="end" fontSize="12.5" fill="var(--muted-foreground)">{note}</text>
+        <path d={`${history} V${H - pb} H${pl} Z`} fill="var(--archive-ink)" opacity=".09" />
+        <path d={history} fill="none" stroke="var(--archive-ink)" strokeWidth="2.3" strokeLinecap="round" />
+        <path d={path(future)} fill="none" stroke="var(--muted-foreground)" strokeWidth="1.8" strokeDasharray="4 4" />
+        {/* Separate label bands keep the pin readable even at 100% or at the left edge. */}
+        <line x1={pin} x2={pin} y1={pt - 6} y2={H - pb + 4} stroke="currentColor" strokeOpacity=".5" />
+        <circle cx={pin} cy={Y(now)} r="5" fill="var(--archive-stage)" stroke="currentColor" strokeWidth="2" />
+        <text x={pin} y="14" textAnchor="middle" fontSize="13" fontWeight="600" fill="currentColor">{pct(now)}</text>
+        <text x={pin} y={H - 6} textAnchor="middle" fontSize="11" fill="currentColor">{t("decks.archive.todayAxis")}</text>
       </svg>
     </figure>
   );

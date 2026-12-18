@@ -1,7 +1,9 @@
 // HTTP API, card frames, the card runtime and the web app.
+import "../cli/registry.ts";
 import { Hono } from "hono";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import * as zlib from "node:zlib";
 import { EtudeError, type Etude } from "../core/engine.ts";
 import { ScriptError } from "../core/sandbox.ts";
 import { AgentError } from "../core/agent.ts";
@@ -14,11 +16,13 @@ import { shareRoutes } from "./share.ts";
 import { accountRoutes } from "./account.ts";
 import { folderRoutes } from "./folders.ts";
 import { collectionRoutes } from "./routes-collection.ts";
+import { notificationRoutes } from "./routes-notifications.ts";
 import { calendarRoutes } from "./routes-calendar.ts";
 import { studyRoutes } from "./routes-study.ts";
 import { settingsRoutes } from "./routes-settings.ts";
 import { agentRoutes } from "./routes-agent.ts";
 import { marketRoutes } from "./routes-market.ts";
+import { desktopTerminalOrigin, terminalGuard, terminalRoutes } from "./routes-terminal.ts";
 import { frameRoutes } from "./routes-frames.ts";
 
 export type { AppOptions };
@@ -62,6 +66,41 @@ export function hostAllowed(hostHeader: string, extra: Set<string> = new Set()):
   return extra.has(name);
 }
 
+const GZIP_MIN_BYTES = 4096;
+const GZIP_MAX_BYTES = 16 * 1024 * 1024;
+const GZIP_CACHE_MAX_ENTRIES = 64;
+const GZIP_CACHE_MAX_BYTES = 12 * 1024 * 1024;
+const COMPRESSIBLE_TYPE = /^(?:text\/(?!event-stream\b)|application\/(?:json|javascript|x-javascript|xml|wasm|calendar|problem\+json)|image\/svg\+xml)/i;
+const CAN_GZIP = typeof process !== "undefined" && typeof process.versions?.node === "string" && typeof (zlib as { gzip?: unknown }).gzip === "function";
+
+function acceptsGzip(header: string | undefined): boolean {
+  if (!header) return false;
+  for (const part of header.split(",")) {
+    const [rawEnc, ...params] = part.trim().toLowerCase().split(";");
+    if (rawEnc.trim() !== "gzip") continue;
+    const qParam = params.find((p) => p.trim().startsWith("q="));
+    if (!qParam) return true;
+    const q = Number(qParam.trim().slice(2));
+    if (Number.isFinite(q) && q > 0) return true;
+  }
+  return false;
+}
+
+function gzipAsync(buf: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  return new Promise((resolve, reject) => {
+    zlib.gzip(buf, { level: 4 }, (err, out) => {
+      if (err) reject(err);
+      else if (out.byteOffset === 0 && out.byteLength === out.buffer.byteLength && out.buffer instanceof ArrayBuffer) {
+        resolve(new Uint8Array(out.buffer, 0, out.byteLength));
+      } else {
+        const copy = new Uint8Array(out.byteLength);
+        copy.set(out);
+        resolve(copy);
+      }
+    });
+  });
+}
+
 export function createApp(etude: Etude, opts: AppOptions = {}) {
   const app = new Hono();
   opts = { ...opts, kitDir: opts.kitDir ?? [opts.webDist && join(opts.webDist, "kit"), join(ROOT, "web", "dist", "kit")].find((d) => d && existsSync(join(d, "kit.js"))) ?? null };
@@ -98,6 +137,8 @@ export function createApp(etude: Etude, opts: AppOptions = {}) {
     } catch {}
     return c.json({ error: String(err?.message ?? err) }, 500);
   });
+
+  terminalGuard(app, etude, opts);
 
   // DNS rebinding: a page on evil.example that re-resolves to 127.0.0.1 still sends Host: evil.example.
   // Only names that can't be rebound by a stranger are served without a token.
@@ -146,6 +187,92 @@ export function createApp(etude: Etude, opts: AppOptions = {}) {
     }
   });
 
+  // Lightweight async gzip compression on Node for compressible responses >= 4 KiB.
+  // Runs outside telemetry (so telemetry still reads plain JSON) and skips SSE, ranges, media, and browser worker builds.
+  // Immutable static responses (content-hashed `/assets/*`) are cached in a bounded LRU so repeat windows skip disk+zlib.
+  if (CAN_GZIP) {
+    const gzipCache = new Map<string, Uint8Array<ArrayBuffer>>();
+    let gzipCacheBytes = 0;
+    const cacheGet = (key: string): Uint8Array<ArrayBuffer> | undefined => {
+      const hit = gzipCache.get(key);
+      if (!hit) return undefined;
+      gzipCache.delete(key);
+      gzipCache.set(key, hit);
+      return hit;
+    };
+    const cacheSet = (key: string, body: Uint8Array<ArrayBuffer>) => {
+      if (body.byteLength > GZIP_CACHE_MAX_BYTES) return;
+      const existing = gzipCache.get(key);
+      if (existing) {
+        gzipCacheBytes -= existing.byteLength;
+        gzipCache.delete(key);
+      }
+      while (gzipCache.size >= GZIP_CACHE_MAX_ENTRIES || gzipCacheBytes + body.byteLength > GZIP_CACHE_MAX_BYTES) {
+        const oldestKey = gzipCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        gzipCacheBytes -= gzipCache.get(oldestKey)!.byteLength;
+        gzipCache.delete(oldestKey);
+      }
+      gzipCache.set(key, body);
+      gzipCacheBytes += body.byteLength;
+    };
+    const applyGzipResponse = (c: { res: Response | undefined }, res: Response, compressed: Uint8Array<ArrayBuffer>) => {
+      const headers = new Headers(res.headers);
+      headers.set("Content-Encoding", "gzip");
+      headers.set("Content-Length", String(compressed.byteLength));
+      const vary = headers.get("Vary") ?? "";
+      if (!vary.split(",").some((v) => v.trim().toLowerCase() === "accept-encoding")) {
+        headers.append("Vary", "Accept-Encoding");
+      }
+      c.res = undefined;
+      c.res = new Response(compressed, { status: res.status, statusText: res.statusText, headers });
+    };
+
+    app.use("*", async (c, next) => {
+      await next();
+      if (c.req.method === "HEAD" || c.req.method === "OPTIONS") return;
+      if (!acceptsGzip(c.req.header("accept-encoding"))) return;
+      const res = c.res;
+      if (!res || !res.body) return;
+      if (res.status < 200 || res.status === 204 || res.status === 206 || res.status === 304) return;
+      if (res.headers.has("content-encoding") || res.headers.has("content-range")) return;
+      const ct = res.headers.get("content-type") ?? "";
+      if (!COMPRESSIBLE_TYPE.test(ct)) return;
+      const clHeader = res.headers.get("content-length");
+      if (clHeader !== null) {
+        const cl = Number(clHeader);
+        if (Number.isFinite(cl) && (cl < GZIP_MIN_BYTES || cl > GZIP_MAX_BYTES)) return;
+      }
+      const cacheControl = res.headers.get("cache-control") ?? "";
+      const cacheKey =
+        c.req.method === "GET" && res.status === 200 && cacheControl.includes("immutable")
+          ? `${c.req.path}|${res.headers.get("etag") ?? ""}|${clHeader ?? ""}`
+          : null;
+      if (cacheKey) {
+        const cached = cacheGet(cacheKey);
+        if (cached) {
+          void res.body.cancel().catch(() => {});
+          applyGzipResponse(c, res, cached);
+          return;
+        }
+      }
+      const raw = new Uint8Array(await res.arrayBuffer());
+      if (raw.byteLength < GZIP_MIN_BYTES || raw.byteLength > GZIP_MAX_BYTES) {
+        c.res = undefined;
+        c.res = new Response(raw, { status: res.status, statusText: res.statusText, headers: new Headers(res.headers) });
+        return;
+      }
+      const compressed = await gzipAsync(raw);
+      if (compressed.byteLength >= raw.byteLength) {
+        c.res = undefined;
+        c.res = new Response(raw, { status: res.status, statusText: res.statusText, headers: new Headers(res.headers) });
+        return;
+      }
+      if (cacheKey) cacheSet(cacheKey, compressed);
+      applyGzipResponse(c, res, compressed);
+    });
+  }
+
   // Mutating requests must be JSON from this app: blocks other websites from driving a local server.
   app.use("/api/*", async (c, next) => {
     if (opts.token) {
@@ -160,10 +287,18 @@ export function createApp(etude: Etude, opts: AppOptions = {}) {
         c.req.method === "POST" &&
         (["/api/anki/import", "/api/media"].includes(c.req.path) || /^\/api\/agent\/conversations\/[\w-]+\/attachments$/.test(c.req.path)) &&
         essence === "application/octet-stream";
-      if (essence !== "application/json" && !binary) return c.json({ error: "expected application/json" }, 415);
+      const notion = c.req.method === "POST" && c.req.path === "/api/notes/import/notion";
+      if (notion) {
+        if (!["application/zip", "application/octet-stream", "multipart/form-data"].includes(essence))
+          return c.json({ error: "expected ZIP bytes or a multipart file" }, 415);
+        // A form can be posted by a browser without a CORS preflight.
+        const site = c.req.header("sec-fetch-site");
+        if (essence === "multipart/form-data" && site && !["same-origin", "none"].includes(site) && !isNativeAppOrigin(c.req.header("origin") ?? ""))
+          return c.json({ error: "cross-origin write refused" }, 403);
+      } else if (essence !== "application/json" && !binary) return c.json({ error: "expected application/json" }, 415);
       const origin = c.req.header("origin")?.trim();
       if (origin?.toLowerCase() === "null") return c.json({ error: "cross-origin write refused" }, 403);
-      if (origin && !isNativeAppOrigin(origin)) {
+      if (origin && !isNativeAppOrigin(origin) && !desktopTerminalOrigin(c.req.path, origin)) {
         const host = c.req.header("host");
         try {
           const o = new URL(origin);
@@ -179,9 +314,12 @@ export function createApp(etude: Etude, opts: AppOptions = {}) {
   // Usage counts by feature, from the routes the app calls (only when the person turned them on; never the content).
   app.use("/api/*", async (c, next) => {
     await next();
-    const t = telemetryFor(etude);
-    if (c.res.status >= 300 || !t.active || !t.prefs().usageStats) return;
+    if (c.res.status >= 300) return;
     const name = usageEventFor(c.req.method, c.req.path);
+    const streamEv = streamEventFor(c.req.method, c.req.path);
+    if (!name && !streamEv) return;
+    const t = telemetryFor(etude);
+    if (!t.active || !t.prefs().usageStats) return;
     if (name) {
       t.count(name);
       if (c.req.path === "/api/study/submit") {
@@ -189,7 +327,6 @@ export function createApp(etude: Etude, opts: AppOptions = {}) {
         if (j?.grade?.grader?.kind === "ai") t.count("ai.grade");
       }
     }
-    const streamEv = streamEventFor(c.req.method, c.req.path);
     if (streamEv) {
       let deckSource: "market" | undefined;
       let deckId: string | undefined;
@@ -206,11 +343,13 @@ export function createApp(etude: Etude, opts: AppOptions = {}) {
 
   // Mount route modules. Order matters: folderRoutes precedes collectionRoutes (fs:* note ids),
   // and frameRoutes runs last so the SPA `*` fallback never shadows API or asset routes.
+  terminalRoutes(app, etude, opts);
   syncRoutes(app, etude);
   shareRoutes(app as any, etude);
   accountRoutes(app as any, etude);
   folderRoutes(app, etude, body);
   collectionRoutes(app, etude);
+  notificationRoutes(app, etude);
   calendarRoutes(app, etude);
   studyRoutes(app, etude);
   settingsRoutes(app, etude);

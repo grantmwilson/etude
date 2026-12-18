@@ -1,18 +1,14 @@
 // Agent routes: models, conversations, profiles, harnesses, controls, attachments, shown files, SSE turns, and permissions.
 import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { closeSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { statSync } from "node:fs";
 import { EtudeError, type Etude } from "../core/engine.ts";
-import { aiProviderId, aiProviderName } from "../core/ai.ts";
 import { HARNESS_PRESETS, type HarnessPresetId } from "../core/agent-profiles.ts";
 import { agentFor, AgentError, AGENT_MAX_ATTACHMENT_BYTES, cleanView, type AgentEvent } from "../core/agent.ts";
 import { probeLocalProgress } from "../core/local-progress.ts";
+import { speechRoutes } from "./routes-speech.ts";
 import { body, readBody } from "./http.ts";
-import { sendFile } from "./route-ctx.ts";
+import { fileReadableStream, sendFile } from "./route-ctx.ts";
 
 /** Per-range and whole-file caps for agent-shown files, matching `folders.ts`. */
 const SHOWN_RANGE_CHUNK = 8 * 1024 * 1024;
@@ -21,8 +17,13 @@ const SHOWN_MAX_WHOLE = 256 * 1024 * 1024;
 export function agentRoutes(app: Hono, etude: Etude) {
   const agent = agentFor(etude);
 
+  app.get("/api/agent/readiness", (c) => {
+    const { conversation, profile, model, harness } = c.req.query();
+    return c.json(agent.readiness(conversation || null, profile || null, model || null, harness || null), 200, { "Cache-Control": "no-store" });
+  });
   app.get("/api/agent/models", async (c) => c.json(await agent.models(c.req.query("force") === "1")));
   app.get("/api/agent/local-progress", async (c) => {
+    agent.assertEnabled();
     const ai = etude.settings().ai;
     const localUrl = ai?.localUrl?.trim() || (ai?.feedback?.kind === "openai-chat" ? ai.feedback.url : undefined);
     c.header("Cache-Control", "no-store");
@@ -84,33 +85,34 @@ export function agentRoutes(app: Hono, etude: Etude) {
     }
     return c.json(agent.profiles());
   });
-  app.get("/api/agent/hermes", (c) => c.json(agent.hermes()));
+  app.get("/api/agent/hermes", (c) => c.json(agent.hermes(), 200, { "Cache-Control": "no-store" }));
   app.get("/api/agent/conversations/:id", (c) => {
     const id = c.req.param("id");
-    return c.json({ ...agent.conversation(id), running: agent.runningTurn(id), tasks: agent.backgroundTasks(id) });
+    const chat = c.req.query("compact") === "1" ? agent.compactConversation(id) : agent.conversation(id);
+    return c.json({ ...chat, running: agent.runningTurn(id), tasks: agent.backgroundTasks(id) });
+  });
+  app.get("/api/agent/conversations/:id/messages/:message/work", (c) => {
+    const items = agent.messageWork(c.req.param("id"), Number(c.req.param("message")), c.req.query("created"));
+    return c.json({ items }, 200, { "Cache-Control": "no-store" });
   });
   app.get("/api/agent/tasks", (c) => {
     const raw = c.req.query("ids") ?? "";
     const ids = [...new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))].slice(0, 50);
     const tasks: Record<string, ReturnType<typeof agent.backgroundTasks>> = {};
     for (const id of ids) {
-      try {
-        agent.conversation(id);
-        tasks[id] = agent.backgroundTasks(id);
-      } catch {
-        // Ignore unknown or deleted conversations.
-      }
+      if (!agent.hasConversation(id)) continue;
+      tasks[id] = agent.backgroundTasks(id);
     }
     return c.json({ tasks }, 200, { "Cache-Control": "no-store" });
   });
   app.get("/api/agent/conversations/:id/tasks", (c) => {
     const id = c.req.param("id");
-    agent.conversation(id);
+    agent.conversationMeta(id);
     return c.json({ tasks: agent.backgroundTasks(id) });
   });
   app.get("/api/agent/conversations/:id/tasks/events", (c) => {
     const id = c.req.param("id");
-    agent.conversation(id);
+    agent.conversationMeta(id);
     return streamSSE(c, async (sse) => {
       const queue: unknown[] = [];
       let wake: (() => void) | null = null;
@@ -155,7 +157,7 @@ export function agentRoutes(app: Hono, etude: Etude) {
     return c.json(agent.conversation(c.req.param("id")));
   });
   // A chat's pickers besides who it's with (model, effort, speed) and how full its context is. `warm=1` may start the agent to ask.
-  app.post("/api/agent/controls/refresh", async (c) => c.json(await agent.refreshControls(c.req.query("conv") || null, c.req.query("profile") || null)));
+  app.post("/api/agent/controls/refresh", async (c) => c.json(await agent.refreshControls(c.req.query("conv") || null, c.req.query("profile") || null, c.req.query("harness") || null)));
   app.get("/api/agent/controls", async (c) => c.json(await agent.controls(c.req.query("conv") || null, c.req.query("profile") || null, c.req.query("warm") === "1", c.req.query("harness") || null)));
   app.put("/api/agent/conversations/:id/controls/:control", async (c) => {
     const b = await body(c);
@@ -185,23 +187,16 @@ export function agentRoutes(app: Hono, etude: Etude) {
       const rawEnd = range[1] && range[2] ? Number(range[2]) : size - 1;
       if (!(start >= 0 && start < size && rawEnd >= start)) return c.body(null, 416, { "Content-Range": `bytes */${size}` });
       const end = Math.min(rawEnd, size - 1, start + SHOWN_RANGE_CHUNK - 1);
-      const buf = new Uint8Array(end - start + 1);
-      const fd = openSync(m.path, "r");
-      let got = 0;
-      try {
-        while (got < buf.length) {
-          const n = readSync(fd, buf, got, buf.length - got, start + got);
-          if (!n) break;
-          got += n;
-        }
-      } finally {
-        closeSync(fd);
-      }
-      if (got === 0) return c.body(null, 416, { "Content-Range": `bytes */${size}` });
-      return c.body(buf.subarray(0, got), 206, { ...headers, "Content-Range": `bytes ${start}-${start + got - 1}/${size}`, "Content-Length": String(got) });
+      const length = end - start + 1;
+      return c.body(fileReadableStream(m.path, { start, end }), 206, {
+        ...headers,
+        "Content-Range": `bytes ${start}-${end}/${size}`,
+        "Content-Length": String(length),
+      });
     }
     if (size > SHOWN_MAX_WHOLE) throw new EtudeError("that file is too big to open here", 413);
-    return c.body(readFileSync(m.path), 200, headers);
+    if (size === 0) return c.body(new Uint8Array(0), 200, { ...headers, "Content-Length": "0" });
+    return c.body(fileReadableStream(m.path), 200, { ...headers, "Content-Length": String(size) });
   });
   // A message's fields as the app sends them.
   const sendInputOf = (b: any) => ({
@@ -252,9 +247,10 @@ export function agentRoutes(app: Hono, etude: Etude) {
   };
   // /btw: a side chat beside this one, that knows it as it is now (even mid-reply), and its first question already going.
   app.post("/api/agent/conversations/:id/btw", async (c) => {
+    agent.assertEnabled();
     const id = c.req.param("id");
     const b = await body(c);
-    agent.conversation(id);
+    agent.conversationMeta(id);
     const text = String(b.text ?? "").trim();
     if (!text) throw new AgentError("write a question after /btw");
     const need = agent.consentNeeded(id, null);
@@ -268,9 +264,10 @@ export function agentRoutes(app: Hono, etude: Etude) {
     }
   });
   app.post("/api/agent/conversations/:id/messages", async (c) => {
+    agent.assertEnabled();
     const id = c.req.param("id");
     const b = await body(c);
-    agent.conversation(id);
+    agent.conversationMeta(id);
     if (agent.runningTurn(id)) throw new AgentError("the agent is still working on this conversation", 409);
     // The iPhone app: a provider not agreed to yet gets nothing; the app asks and sends the same message again.
     const need = agent.consentNeeded(id, typeof b.model === "string" ? b.model : null);
@@ -308,7 +305,15 @@ export function agentRoutes(app: Hono, etude: Etude) {
   });
   app.post("/api/agent/turns/:turn/confirm", async (c) => {
     const b = await body(c);
-    if (!agent.confirm(c.req.param("turn"), String(b.callId ?? ""), !!b.allow, typeof b.optionId === "string" ? b.optionId : undefined)) throw new AgentError("nothing is waiting for that confirmation", 404);
+    if (typeof b.allow !== "boolean" || (b.optionId !== undefined && typeof b.optionId !== "string")) throw new AgentError("give a boolean allow and an optional optionId string");
+    if (!agent.confirm(c.req.param("turn"), String(b.callId ?? ""), b.allow, b.optionId)) throw new AgentError("nothing is waiting for that confirmation", 404);
+    return c.json({ ok: true });
+  });
+  app.post("/api/agent/turns/:turn/answer", async (c) => {
+    const b = await body(c);
+    if (!agent.answerQuestion(c.req.param("turn"), String(b.callId ?? ""), { action: b.action, content: b.content })) {
+      throw new AgentError("nothing is waiting for that question", 404);
+    }
     return c.json({ ok: true });
   });
   // The app's answer when the model asked to see the screen (read_screen, screenshot).
@@ -382,424 +387,16 @@ export function agentRoutes(app: Hono, etude: Etude) {
   app.put("/api/agent/permission", async (c) => c.json({ permission: agent.setPermission(String((await body(c)).permission ?? "")) }));
   app.post("/api/agent/conversations/:id/undo", async (c) => {
     const b = await body(c);
-    return c.json(agent.undo(c.req.param("id"), b.messageId ? Number(b.messageId) : undefined));
+    const id = typeof b.messageId === "string" && /^\d+$/.test(b.messageId) ? Number(b.messageId) : b.messageId;
+    return c.json(agent.undo(c.req.param("id"), id));
   });
+  speechRoutes(app, etude);
 
-  const remoteConsentNeeded = (url: string, what: "audio" | "text") => {
-    if (!etude.requireAiConsent) return null;
-    const provider = aiProviderId({ kind: "openai-chat", url });
-    if (!provider || etude.settings().aiConsent[provider]) return null;
-    const name = aiProviderName(provider);
-    return {
-      provider,
-      message: `Etude needs your OK before it sends your ${what} to ${name}. Agree when the app asks, or in Settings → AI grading.`,
-    };
-  };
-
-  // Speech-to-text dictation via local offline engines (when installed, e.g. voxtype) or OpenRouter (/api/v1/audio/transcriptions).
-  let voxtypeChecked: boolean | null = null;
-  const hasVoxtype = () => {
-    if (voxtypeChecked === null) {
-      try {
-        const r = spawnSync("voxtype", ["--version"], { stdio: "ignore", timeout: 2000 });
-        voxtypeChecked = !r.error && r.status === 0;
-      } catch {
-        voxtypeChecked = false;
-      }
-    }
-    return voxtypeChecked;
-  };
-  const runVoxtype = (filePath: string) =>
-    new Promise<string>((resolve, reject) => {
-      const child = spawn("voxtype", ["transcribe", filePath], { stdio: ["ignore", "pipe", "pipe"] });
-      let out = "";
-      let err = "";
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error("timed out after 45s"));
-      }, 45_000);
-      child.stdout?.on("data", (d: Buffer) => {
-        if (out.length < 4 * 1024 * 1024) out += d.toString("utf8");
-      });
-      child.stderr?.on("data", (d: Buffer) => {
-        if (err.length < 64 * 1024) err += d.toString("utf8");
-      });
-      child.on("error", (e) => {
-        clearTimeout(timer);
-        reject(e);
-      });
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        if (code === 0) resolve(out);
-        else reject(new Error(err.trim() || `voxtype exited with code ${code}`));
-      });
-    });
-  const parseVoxtypeStdout = (stdout: string) => {
-    const lines = stdout.replace(/\r/g, "").split("\n");
-    const procIdx = lines.findIndex((l) => /^Processing \d+ samples\b/.test(l.trim()));
-    const rest = procIdx >= 0 ? lines.slice(procIdx + 1) : lines.filter((l) => !/^(Loading audio file:|Audio format:|Processing )/.test(l.trim()));
-    return rest.join("\n").trim();
-  };
-
-  const DIRECT_STT_MODELS = [
-    { id: "direct:groq/whisper-large-v3-turbo", name: "Groq: Whisper Large v3 Turbo" },
-    { id: "direct:groq/whisper-large-v3", name: "Groq: Whisper Large v3" },
-    { id: "direct:openai/gpt-4o-mini-transcribe", name: "OpenAI: GPT-4o Mini Transcribe" },
-    { id: "direct:openai/gpt-4o-transcribe", name: "OpenAI: GPT-4o Transcribe" },
-    { id: "direct:openai/whisper-1", name: "OpenAI: Whisper 1" },
-    { id: "direct:gemini/gemini-2.5-flash", name: "Google: Gemini 2.5 Flash" },
-    { id: "direct:gemini/gemini-2.5-flash-lite", name: "Google: Gemini 2.5 Flash-Lite" },
-  ];
-
-  const FALLBACK_STT_MODELS = [
-    { id: "elevenlabs/scribe-v2", name: "ElevenLabs: Scribe v2" },
-    { id: "google/gemini-3.5-transcribe", name: "Google: Gemini 3.5 Transcribe" },
-    { id: "mistralai/voxtral-small-transcribe-3-0", name: "Mistral: Voxtral Small Transcribe 3" },
-    { id: "mistralai/voxtral-mini-transcribe-3-0", name: "Mistral: Voxtral Mini Transcribe 3" },
-    { id: "x-ai/grok-stt-2.0", name: "Grok STT 2.0" },
-    { id: "openai/gpt-4o-transcribe", name: "OpenAI: GPT-4o Transcribe" },
-    { id: "openai/gpt-4o-mini-transcribe", name: "OpenAI: GPT-4o Mini Transcribe" },
-    { id: "openai/whisper-large-v3", name: "OpenAI: Whisper Large v3" },
-    { id: "assemblyai/universal-3-6-pro", name: "AssemblyAI: Universal-3.6 Pro" },
-  ];
-  let sttCache: { at: number; models: { id: string; name: string }[] } | null = null;
-
-  app.get("/api/agent/stt/models", async (c) => {
-    const keys = {
-      openrouter: !!process.env.OPENROUTER_API_KEY?.trim(),
-      openai: !!process.env.OPENAI_API_KEY?.trim(),
-      groq: !!process.env.GROQ_API_KEY?.trim(),
-      gemini: !!process.env.GEMINI_API_KEY?.trim(),
-    };
-    const hasKey = keys.openrouter;
-    const now = Date.now();
-    if (!sttCache || now - sttCache.at > 10 * 60 * 1000) {
-      try {
-        const res = await fetch("https://openrouter.ai/api/v1/audio/transcriptions/models", {
-          headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (res.ok) {
-          const json = (await res.json()) as { data?: { id?: string; name?: string }[] } | { id?: string; name?: string }[];
-          const raw = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
-          const list = raw
-            .filter((m): m is { id: string; name?: string } => typeof m?.id === "string" && m.id.length > 0)
-            .map((m) => ({ id: m.id, name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : m.id }));
-          if (list.length) sttCache = { at: now, models: list };
-        }
-      } catch {
-        // Offline or timeout: fall back cleanly below.
-      }
-    }
-    const localModels = [
-      ...(hasVoxtype() ? [{ id: "local/voxtype", name: "Local: Voxtype (offline)" }] : []),
-      { id: "local/custom", name: "Local: OpenAI-compatible server" },
-    ];
-    return c.json({ hasKey, keys, models: [...localModels, ...DIRECT_STT_MODELS, ...(sttCache?.models ?? FALLBACK_STT_MODELS)] });
-  });
-
-  app.post("/api/agent/stt/transcribe", async (c) => {
-    const b = await body<{ data?: unknown; format?: unknown; model?: unknown; localUrl?: unknown; localModel?: unknown }>(c);
-    const data = typeof b.data === "string" ? b.data.trim() : "";
-    const model = typeof b.model === "string" && b.model.trim() ? b.model.trim() : "elevenlabs/scribe-v2";
-    const fmtRaw = typeof b.format === "string" ? b.format.toLowerCase().trim() : "wav";
-    const allowedFormats = new Set(["wav", "mp3", "m4a", "webm", "ogg", "aac", "flac"]);
-    const format = allowedFormats.has(fmtRaw) ? fmtRaw : "wav";
-    if (!data) throw new EtudeError("audio data is required", 400);
-    if (data.length > 24 * 1024 * 1024) throw new EtudeError("audio clip is too large (max ~18 MB)", 413);
-
-    const transcribeLocalVoxtype = async () => {
-      const tmp = join(tmpdir(), `etude-stt-${randomBytes(8).toString("hex")}.${format}`);
-      try {
-        writeFileSync(tmp, Buffer.from(data, "base64"));
-        const stdout = await runVoxtype(tmp);
-        return parseVoxtypeStdout(stdout);
-      } finally {
-        try {
-          unlinkSync(tmp);
-        } catch {}
-      }
-    };
-
-    const transcribeMultipart = async (url: string, modelName: string, apiKey?: string) => {
-      const bytes = Buffer.from(data, "base64");
-      const form = new FormData();
-      form.append("file", new Blob([bytes], { type: `audio/${format}` }), `audio.${format}`);
-      if (modelName) form.append("model", modelName);
-      const headers: Record<string, string> = {};
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const res = await fetch(url, { method: "POST", headers, body: form, signal: AbortSignal.timeout(60_000) });
-      const rawText = await res.text();
-      let parsed: { text?: string; error?: { message?: string } | string } | null = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        parsed = null;
-      }
-      if (!res.ok) {
-        const msg =
-          typeof parsed?.error === "string"
-            ? parsed.error
-            : parsed?.error?.message || rawText.slice(0, 200) || `Transcription error (${res.status})`;
-        return { ok: false as const, status: res.status, error: msg };
-      }
-      return { ok: true as const, text: typeof parsed?.text === "string" ? parsed.text.trim() : rawText.trim() };
-    };
-
-    if (model === "local/voxtype") {
-      if (!hasVoxtype()) return c.json({ error: "Local voxtype is not installed on this server." }, 400);
-      try {
-        return c.json({ text: await transcribeLocalVoxtype() });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return c.json({ error: `Local transcription failed: ${msg.slice(0, 200)}` }, 500);
-      }
-    }
-
-    if (model === "local/custom") {
-      const rawUrl = typeof b.localUrl === "string" ? b.localUrl.trim() : "";
-      const localModel = typeof b.localModel === "string" ? b.localModel.trim() : "whisper-1";
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(rawUrl || "http://127.0.0.1:8000/v1/audio/transcriptions");
-      } catch {
-        return c.json({ error: "Invalid local server URL." }, 400);
-      }
-      if (parsedUrl.protocol !== "http:" || !["127.0.0.1", "localhost", "::1"].includes(parsedUrl.hostname)) {
-        return c.json({ error: "Local server URL must be http://127.0.0.1 or http://localhost." }, 400);
-      }
-      const customConsent = remoteConsentNeeded(parsedUrl.toString(), "audio");
-      if (customConsent) return c.json({ error: customConsent.message, code: "ai_consent", provider: customConsent.provider }, 409);
-      try {
-        const r = await transcribeMultipart(parsedUrl.toString(), localModel);
-        if (!r.ok) return c.json({ error: r.error }, r.status >= 400 && r.status < 600 ? (r.status as 400) : 502);
-        return c.json({ text: r.text });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return c.json({ error: `Couldn't reach local server at ${parsedUrl.origin}: ${msg.slice(0, 160)}` }, 502);
-      }
-    }
-
-    if (model.startsWith("direct:groq/")) {
-      const url = "https://api.groq.com/openai/v1/audio/transcriptions";
-      const need = remoteConsentNeeded(url, "audio");
-      if (need) return c.json({ error: need.message, code: "ai_consent", provider: need.provider }, 409);
-      const apiKey = process.env.GROQ_API_KEY?.trim();
-      if (!apiKey) return c.json({ error: "Groq API key (GROQ_API_KEY) is not configured.", needsKey: true }, 400);
-      const r = await transcribeMultipart(url, model.slice("direct:groq/".length), apiKey);
-      if (!r.ok) return c.json({ error: r.error }, r.status >= 400 && r.status < 600 ? (r.status as 400) : 502);
-      return c.json({ text: r.text });
-    }
-
-    if (model.startsWith("direct:openai/")) {
-      const url = "https://api.openai.com/v1/audio/transcriptions";
-      const need = remoteConsentNeeded(url, "audio");
-      if (need) return c.json({ error: need.message, code: "ai_consent", provider: need.provider }, 409);
-      const apiKey = process.env.OPENAI_API_KEY?.trim();
-      if (!apiKey) return c.json({ error: "OpenAI API key (OPENAI_API_KEY) is not configured.", needsKey: true }, 400);
-      const r = await transcribeMultipart(url, model.slice("direct:openai/".length), apiKey);
-      if (!r.ok) return c.json({ error: r.error }, r.status >= 400 && r.status < 600 ? (r.status as 400) : 502);
-      return c.json({ text: r.text });
-    }
-
-    if (model.startsWith("direct:gemini/")) {
-      const gModel = encodeURIComponent(model.slice("direct:gemini/".length));
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${gModel}:generateContent`;
-      const need = remoteConsentNeeded(url, "audio");
-      if (need) return c.json({ error: need.message, code: "ai_consent", provider: need.provider }, 409);
-      const apiKey = process.env.GEMINI_API_KEY?.trim();
-      if (!apiKey) return c.json({ error: "Gemini API key (GEMINI_API_KEY) is not configured.", needsKey: true }, 400);
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: "Transcribe this audio verbatim. Return only the spoken words with punctuation and nothing else." },
-                { inline_data: { mime_type: `audio/${format}`, data } },
-              ],
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(60_000),
-      });
-      const rawText = await res.text();
-      let parsed: { candidates?: { content?: { parts?: { text?: string }[] } }[]; error?: { message?: string } } | null = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        parsed = null;
-      }
-      if (!res.ok) {
-        return c.json({ error: parsed?.error?.message || rawText.slice(0, 200) || `Gemini error (${res.status})` }, res.status >= 400 && res.status < 600 ? (res.status as 400) : 502);
-      }
-      const text = (parsed?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim();
-      return c.json({ text });
-    }
-
-    const openRouterUrl = "https://openrouter.ai/api/v1/audio/transcriptions";
-    const need = remoteConsentNeeded(openRouterUrl, "audio");
-    if (need) return c.json({ error: need.message, code: "ai_consent", provider: need.provider }, 409);
-    const key = process.env.OPENROUTER_API_KEY?.trim();
-    if (!key) {
-      if (hasVoxtype()) {
-        try {
-          return c.json({ text: await transcribeLocalVoxtype(), model: "local/voxtype" });
-        } catch {}
-      }
-      return c.json({ error: "OpenRouter API key is not configured.", needsKey: true }, 400);
-    }
-
-    const res = await fetch(openRouterUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://etude.study",
-        "X-Title": "Etude",
-      },
-      body: JSON.stringify({
-        model,
-        input_audio: { data, format },
-      }),
-      signal: AbortSignal.timeout(60_000),
-    });
-
-    const rawText = await res.text();
-    let parsed: { text?: string; error?: { message?: string } | string } | null = null;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = null;
-    }
-    if (!res.ok) {
-      if (res.status === 402 && hasVoxtype()) {
-        try {
-          return c.json({ text: await transcribeLocalVoxtype(), model: "local/voxtype" });
-        } catch {}
-      }
-      const msg =
-        typeof parsed?.error === "string"
-          ? parsed.error
-          : parsed?.error?.message || rawText.slice(0, 200) || `OpenRouter error (${res.status})`;
-      return c.json({ error: msg }, res.status >= 400 && res.status < 600 ? (res.status as 400) : 502);
-    }
-    return c.json({ text: typeof parsed?.text === "string" ? parsed.text.trim() : "" });
-  });
-
-  // Text-to-speech ("Read aloud") via OpenRouter (/api/v1/audio/speech).
-  const FALLBACK_TTS_MODELS: { id: string; name: string; voices: string[] }[] = [
-    { id: "elevenlabs/eleven-v4-turbo", name: "ElevenLabs: Eleven v4 Turbo", voices: ["george", "sarah", "adam", "alice", "bella", "charlie", "liam", "lily"] },
-    { id: "elevenlabs/eleven-v4", name: "ElevenLabs: Eleven v4", voices: ["george", "sarah", "adam", "alice", "bella", "charlie", "liam", "lily"] },
-    { id: "google/gemini-3.8-flash-tts", name: "Google: Gemini 3.8 Flash TTS", voices: ["Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Aoede"] },
-    { id: "x-ai/grok-voice-tts-1.0", name: "Grok Voice TTS 1.0", voices: ["eve", "ara", "rex", "sal", "leo"] },
-    { id: "minimax/speech-2.8-turbo", name: "MiniMax: Speech 2.8 Turbo", voices: ["English_expressive_narrator", "English_radiant_girl", "English_magnetic_voiced_man"] },
-    { id: "mistralai/voxtral-mini-tts-3-0", name: "Mistral: Voxtral TTS 3", voices: ["en_paul_neutral", "en_paul_happy"] },
-    { id: "hexgrad/kokoro-82m", name: "Kokoro 82M", voices: ["af_heart", "af_bella", "af_alloy", "am_adam"] },
-  ];
-  let ttsCache: { at: number; models: { id: string; name: string; voices: string[] }[] } | null = null;
-
-  app.get("/api/agent/tts/models", async (c) => {
-    const hasKey = !!process.env.OPENROUTER_API_KEY?.trim();
-    const now = Date.now();
-    if (!ttsCache || now - ttsCache.at > 10 * 60 * 1000) {
-      try {
-        const res = await fetch("https://openrouter.ai/api/v1/audio/speech/models", {
-          headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (res.ok) {
-          const json = (await res.json()) as {
-            data?: {
-              id?: string;
-              name?: string;
-              output_modalities?: { supported_parameters?: { voice?: { values?: unknown[] } } }[];
-            }[];
-          };
-          const raw = Array.isArray(json?.data) ? json.data : [];
-          const list = raw
-            .filter((m): m is NonNullable<typeof m> & { id: string } => typeof m?.id === "string" && m.id.length > 0)
-            .map((m) => {
-              const voices: string[] = [];
-              for (const om of m.output_modalities ?? []) {
-                const vals = om?.supported_parameters?.voice?.values;
-                if (Array.isArray(vals)) {
-                  for (const v of vals) if (typeof v === "string" && v && voices.length < 40) voices.push(v);
-                }
-              }
-              return {
-                id: m.id,
-                name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : m.id,
-                voices,
-              };
-            });
-          if (list.length) ttsCache = { at: now, models: list };
-        }
-      } catch {
-        // Offline or timeout: fall back cleanly below.
-      }
-    }
-    return c.json({ hasKey, models: ttsCache?.models ?? FALLBACK_TTS_MODELS });
-  });
-
-  app.post("/api/agent/tts/speak", async (c) => {
-    const b = await body<{ text?: unknown; model?: unknown; voice?: unknown }>(c);
-    const rawInput = typeof b.text === "string" ? b.text.trim() : "";
-    if (!rawInput) throw new EtudeError("text is required", 400);
-    const url = "https://openrouter.ai/api/v1/audio/speech";
-    const need = remoteConsentNeeded(url, "text");
-    if (need) return c.json({ error: need.message, code: "ai_consent", provider: need.provider }, 409);
-    const key = process.env.OPENROUTER_API_KEY?.trim();
-    if (!key) {
-      return c.json({ error: "OpenRouter API key is not configured.", needsKey: true }, 400);
-    }
-    const input = rawInput.slice(0, 12_000);
-    const model = typeof b.model === "string" && b.model.trim() ? b.model.trim() : "elevenlabs/eleven-v4-turbo";
-    const voice = typeof b.voice === "string" && b.voice.trim() ? b.voice.trim() : undefined;
-
-    const payload: Record<string, unknown> = {
-      model,
-      input,
-      response_format: "mp3",
-    };
-    if (voice) payload.voice = voice;
-
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://etude.study",
-        "X-Title": "Etude",
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(60_000),
-    });
-
-    if (!res.ok) {
-      const rawText = await res.text();
-      let parsed: { error?: { message?: string } | string } | null = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        parsed = null;
-      }
-      const msg =
-        typeof parsed?.error === "string"
-          ? parsed.error
-          : parsed?.error?.message || rawText.slice(0, 200) || `OpenRouter TTS error (${res.status})`;
-      return c.json({ error: msg }, res.status >= 400 && res.status < 600 ? (res.status as 400) : 502);
-    }
-
-    const buf = await res.arrayBuffer();
-    const ct = res.headers.get("content-type") || "audio/mpeg";
-    return new Response(buf, {
-      status: 200,
-      headers: {
-        "Content-Type": ct,
-        "Cache-Control": "no-store",
-      },
-    });
+  app.post("/api/agent/lecture", async (c) => {
+    agent.assertEnabled();
+    const b = await body<{ transcript?: unknown; summary?: boolean; visuals?: boolean }>(c);
+    return c.json(await agent.lecture(typeof b.transcript === "string" ? b.transcript : "", {
+      summary: b.summary === true, visuals: b.visuals === true,
+    }, c.req.raw.signal));
   });
 }

@@ -10,7 +10,7 @@
 // Windows: the x64 installer. Linux: AppImage, .deb and .rpm (the .rpm needs rpmbuild).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { build, type Configuration } from "electron-builder";
@@ -31,16 +31,9 @@ for (const k of SIGNING) if (!process.env[k]) delete process.env[k];
 // electron-builder skips signing there, and an app marked signed but left unsigned wouldn't open.
 if (process.platform !== "darwin" || process.env.GITHUB_EVENT_NAME === "pull_request") for (const k of SIGNING) delete process.env[k];
 const signed = !!process.env.CSC_LINK;
-// notarytool wants the API key as a file; CI holds the .p8's text in the secret.
-let keyDir: string | null = null;
-if (process.env.APPLE_API_KEY?.includes("PRIVATE KEY")) {
-  keyDir = mkdtempSync(join(tmpdir(), "etude-notary-"));
-  const file = join(keyDir, `AuthKey_${process.env.APPLE_API_KEY_ID ?? "key"}.p8`);
-  writeFileSync(file, process.env.APPLE_API_KEY.trim() + "\n", { mode: 0o600 });
-  chmodSync(file, 0o600);
-  process.env.APPLE_API_KEY = file;
-}
 const notarized = signed && !!process.env.APPLE_API_KEY;
+const inlineKey = process.env.APPLE_API_KEY?.includes("PRIVATE KEY") ? process.env.APPLE_API_KEY : null;
+if (inlineKey) delete process.env.APPLE_API_KEY;
 
 /** Mac downloads keep the names the download page links to; the updater's zips keep arm64/x64, which it reads. */
 const MAC_NAMES: Record<string, string> = { arm64: "apple-silicon", x64: "intel" };
@@ -50,7 +43,7 @@ if (!existsSync(join(ROOT, "web", "dist", "index.html"))) throw new Error("Build
 // ---------------------------------------------------------------- stage
 
 rmSync(join(DESKTOP, "dist"), { recursive: true, force: true });
-for (const dir of ["bin", "runtime", "types", "schedulers", "examples", join("i18n", "locales"), join("web", "dist")]) cpSync(join(ROOT, dir), join(APP, dir), { recursive: true });
+for (const dir of ["bin", "runtime", "types", "schedulers", "examples", "skill", join("i18n", "locales"), join("web", "dist")]) cpSync(join(ROOT, dir), join(APP, dir), { recursive: true });
 // src/browser is the serverless build's, bundled elsewhere.
 cpSync(join(ROOT, "src"), join(APP, "src"), { recursive: true, filter: (p) => relative(join(ROOT, "src"), p).split(/[\\/]/)[0] !== "browser" });
 cpSync(join(ROOT, "LICENSE"), join(APP, "LICENSE"));
@@ -159,7 +152,16 @@ const config: Configuration = {
   rpm: { artifactName: "Etude-linux-x86_64.rpm", ...linuxScripts },
 };
 
+let keyDir: string | null = null;
 try {
+  // Create the temporary signing key only while cleanup is guaranteed.
+  if (notarized && inlineKey) {
+    keyDir = mkdtempSync(join(tmpdir(), "etude-notary-"));
+    const file = join(keyDir, `AuthKey_${process.env.APPLE_API_KEY_ID ?? "key"}.p8`);
+    writeFileSync(file, inlineKey.trim() + "\n", { mode: 0o600 });
+    chmodSync(file, 0o600);
+    process.env.APPLE_API_KEY = file;
+  }
   await build({ projectDir: DESKTOP, config, publish: "never" });
 
   if (process.platform === "darwin") {

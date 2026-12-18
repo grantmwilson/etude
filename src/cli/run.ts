@@ -15,15 +15,13 @@ import { VERSION } from "./version.ts";
 export { VERSION };
 
 export interface Io {
-  stdout(s: string): void;
+  stdout(s: string, format?: "json"): void;
   stderr(s: string): void;
   /** Reads all of stdin. */
   stdin(): string;
   isTTY: boolean;
   env: Record<string, string | undefined>;
 }
-
-class DryRunRollback extends Error {}
 
 const findCommand = (name: string) => COMMANDS.find((c) => c.name === name);
 
@@ -36,7 +34,7 @@ function locate(argv: string[]): { cmd?: CommandSpec; group?: string; rest: stri
     const name = argv[i].replace(/^-+/, "").split("=")[0];
     const spec = GLOBAL_FLAGS.find((f) => f.name === name || f.short === name);
     pre.push(argv[i]);
-    if (spec && spec.type !== "boolean" && !argv[i].includes("=")) pre.push(argv[++i] ?? "");
+    if (spec && spec.type !== "boolean" && !argv[i].includes("=") && i + 1 < argv.length) pre.push(argv[++i]);
     i++;
   }
   const w1 = argv[i];
@@ -139,9 +137,17 @@ function convert(spec: FlagSpec, raw: string): unknown {
 }
 
 function parse(cmd: CommandSpec, rest: string[], pre: string[]) {
-  const flags = [...flagsOf(cmd), ...GLOBAL_FLAGS];
-  const { args, extra } = normalize([...pre, ...rest], flags, !!cmd.dynamicFlags);
-  const options: Record<string, { type: "string" | "boolean"; multiple?: boolean }> = {};
+  // After the command, --json can carry note blocks and --format can select an export format.
+  const local = flagsOf(cmd);
+  const flags = [...local, ...GLOBAL_FLAGS.filter((g) => !local.some((f) => f.name === g.name))];
+  const prefix = normalize(pre, [...local, ...GLOBAL_FLAGS], !!cmd.dynamicFlags);
+  const leading = prefix.args.filter((a) =>
+    !(a === "--json" && local.some((f) => f.name === "json" && f.type !== "boolean")) &&
+    !(a.startsWith("--format=") && local.some((f) => f.name === "format")));
+  const tail = normalize(rest, flags, !!cmd.dynamicFlags);
+  const args = [...leading, ...tail.args];
+  const extra = [...prefix.extra, ...tail.extra];
+  const options: Record<string, { type: "string" | "boolean"; multiple?: boolean }> = Object.create(null);
   for (const f of flags) options[f.name] = { type: f.type === "boolean" ? "boolean" : "string", ...(f.multiple ? { multiple: true } : {}) };
   let parsed;
   try {
@@ -150,8 +156,9 @@ function parse(cmd: CommandSpec, rest: string[], pre: string[]) {
     throw new CliError((e as Error).message.split("\n")[0]);
   }
   const values: Record<string, any> = {};
+  const parsedValues = parsed.values as Record<string, any>;
   for (const f of flags) {
-    const v = (parsed.values as Record<string, any>)[f.name];
+    const v = Object.hasOwn(parsedValues, f.name) ? parsedValues[f.name] : undefined;
     if (v === undefined) {
       if (f.default !== undefined) values[f.name] = f.default;
       else if (f.multiple) values[f.name] = [];
@@ -160,7 +167,7 @@ function parse(cmd: CommandSpec, rest: string[], pre: string[]) {
     values[f.name] = f.type === "boolean" ? v : f.multiple ? (v as string[]).map((x) => convert(f, x)) : convert(f, v);
   }
   // Positionals to named args.
-  const pos = parsed.positionals.filter((p) => p !== "--");
+  const pos = parsed.positionals;
   const named: Record<string, any> = {};
   const specs = cmd.args ?? [];
   let k = 0;
@@ -306,6 +313,7 @@ export async function run(argv: string[], io: Io = defaultIo(), opts: RunOptions
     const loc = locate(argv);
     if (loc.unknown) throw new CliError(`unknown command "${loc.unknown}". Run \`etude --help\` or \`etude commands\`.`);
     if (!loc.cmd) {
+      normalize([...loc.pre, ...loc.rest], GLOBAL_FLAGS, false);
       io.stdout(loc.group ? groupHelp(loc.group) : topHelp(VERSION));
       return 0;
     }
@@ -315,15 +323,16 @@ export async function run(argv: string[], io: Io = defaultIo(), opts: RunOptions
       return 0;
     }
     const { values, named, extra } = parse(cmd, loc.rest, loc.pre);
-    if (values.json) values.format = "json";
-    if (values.pretty) pretty = true;
-    if (values.compact) pretty = false;
-    if (cmd.confirm && !values.yes && !values["dry-run"]) throw new CliError(`\`etude ${cmd.name}\` is destructive; add --yes to confirm (or --dry-run to preview)`);
+    const ownVal = (k: string) => (Object.hasOwn(values, k) ? values[k] : undefined);
+    const outputFormat = ownVal("json") === true ? "json" : ownVal("format");
+    if (ownVal("pretty")) pretty = true;
+    if (ownVal("compact")) pretty = false;
+    if (cmd.confirm && !ownVal("yes") && !ownVal("dry-run")) throw new CliError(`\`etude ${cmd.name}\` is destructive; add --yes to confirm (or --dry-run to preview)`);
 
     const home = shared ? shared.home : resolve(io.env.ETUDE_HOME ?? join(homedir(), ".etude"));
     const envFile = join(home, ".env");
     if (!shared && existsSync(envFile) && io.env === process.env) process.loadEnvFile(envFile);
-    const dbPath = shared ? shared.path : resolve(values.db ?? io.env.ETUDE_DB ?? join(home, "etude.db"));
+    const dbPath = shared ? shared.path : resolve(ownVal("db") ?? io.env.ETUDE_DB ?? join(home, "etude.db"));
     if (shared) etude = shared;
     else if (!cmd.noDb) etude = await Etude.open(dbPath, { home });
 
@@ -335,7 +344,7 @@ export async function run(argv: string[], io: Io = defaultIo(), opts: RunOptions
       dbPath,
       home,
       env: io.env,
-      dry: !!values["dry-run"],
+      dry: !!ownVal("dry-run"),
       agent: !!opts.agent,
       mcp: !!opts.mcp,
       attachmentDir: opts.attachmentDir,
@@ -352,19 +361,20 @@ export async function run(argv: string[], io: Io = defaultIo(), opts: RunOptions
     };
 
     let result: unknown;
-    if (ctx.dry && cmd.dryRun === true && etude) {
+    if (ctx.dry && Object.hasOwn(cmd, "dryRun") && cmd.dryRun === true && etude) {
       const e = etude;
-      try {
-        e.db.tx(() => {
-          const r = cmd.run(ctx);
-          if (r instanceof Promise) throw new Error(`${cmd.name}: async commands can't use the generic dry run`);
-          result = r;
-          throw new DryRunRollback();
-        });
-      } catch (err) {
-        if (!(err instanceof DryRunRollback)) throw err;
+      // Shared stores cache schema initialization. Rolling it back would leave them pointing at missing tables.
+      if (shared) {
+        const notes = cmd.name.startsWith("note ") || (cmd.name === "etudim render" && values.note);
+        if (notes) void e.notes;
+        if (notes || cmd.name.startsWith("folder ")) e.folders.orderStamp();
+        if (cmd.name.startsWith("calendar ")) void e.calendar;
       }
-      result = withDryRun(result);
+      result = e.db.dryRunTx(() => {
+        const r = cmd.run(ctx);
+        if (r instanceof Promise) throw new Error(`${cmd.name}: async commands can't use the generic dry run`);
+        return withDryRun(r);
+      });
     } else result = await cmd.run(ctx);
 
     if (result === KEEP_OPEN) {
@@ -372,10 +382,10 @@ export async function run(argv: string[], io: Io = defaultIo(), opts: RunOptions
       return 0;
     }
     if (result instanceof Failed) {
-      if (result.output !== undefined) print(io, result.output, values.format, pretty);
+      if (result.output !== undefined) print(io, result.output, outputFormat, pretty);
       throw result.error;
     }
-    if (result !== undefined) print(io, result, values.format, pretty);
+    if (result !== undefined) print(io, result, outputFormat, pretty);
     return 0;
   } catch (e) {
     const err = errorCode(e);
@@ -407,5 +417,5 @@ function print(io: Io, v: unknown, format: string | undefined, pretty: boolean) 
       return;
     }
   }
-  io.stdout(JSON.stringify(v, null, pretty ? 2 : undefined) + "\n");
+  io.stdout(JSON.stringify(v, null, pretty ? 2 : undefined) + "\n", "json");
 }

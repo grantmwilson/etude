@@ -1,24 +1,34 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Action, CommandItem, CompactMenu } from "@/components/ui/workspace";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Calendar,
+  ChevronDown,
   CircleCheck,
   Clock3,
-  CopyPlus,
   FilePlus2,
   FileText,
   Layers,
   ListFilter,
-  MessageSquare,
   MoreHorizontal,
   Play,
   Plus,
   Search,
   SlidersHorizontal,
-  Upload,
+  Store,
+  Settings2,
+  Lightbulb,
 } from "lucide-react";
+import type { ComposerHandle } from "@/components/card-composer";
+import { BatchReceipt } from "@/components/batch-receipt";
+import { HomeEntry } from "@/components/home-entry";
+import { ACCOUNT_EVENT } from "@/lib/account";
+import { onWindowWake } from "@/lib/focus-wake";
+import { STATUS_EVENT, type SyncSeen } from "@/lib/sync";
+import { DATA_EVENT } from "@/lib/agent";
+import "./home-entry.css";
 import { toast } from "sonner";
-import { api, type DeckNode, type NoteSummary, type TypeSummary } from "@/lib/api";
+import { api, type DeckNode, type ItemReceipt } from "@/lib/api";
 import {
   homeApi,
   publishHomeSummary,
@@ -28,18 +38,18 @@ import {
   writeSeasonedDiscoveryShown,
   type HomeDeckRow,
   type HomeSummary,
-  type HomeUpcomingItem,
 } from "@/lib/home";
-import { homeNotes } from "@/lib/home-notes";
+import { HomeCalendar } from "@/components/home-calendar";
 import { usePhone } from "@/lib/phone";
 import { navigate } from "@/lib/router";
 import { isNativeApp } from "@/lib/platform";
 import { useI18n } from "@/lib/i18n";
-import { FINDER_KEY, openDeckFinder } from "@/components/deck-finder";
-import { AGENT_SHORTCUT, announceDataChange, prefillAskEtude } from "@/components/agent-panel";
-import { useImportPicker } from "@/pages/deck-helpers";
-import { NewItemDialog } from "@/components/item-editor";
-import { Button } from "@/components/ui/button";
+import { openDeckFinder } from "@/components/deck-finder";
+import { announceDataChange } from "@/lib/agent-events";
+import { studyRemainingCounts } from "@/lib/study-counts";
+
+import { LazyHomeShelf } from "@/lib/lazy-pages";
+const LazyNewItemDialog = lazy(() => import("@/components/item-editor").then((m) => ({ default: m.NewItemDialog })));
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,18 +66,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  HomeAsk,
   HomeBreakdown,
   HomeCoverShelf,
   HomeErrorBlock,
   HomeLoadingSkeleton,
-  HomeNotebook,
-  HomeOpenList,
+  HomeHand,
   HomePathList,
   HomeProgress,
   HomeSection,
-  HomeShowcase,
-  HomeTimeline,
+  HomeRings,
   type HomePathRow,
 } from "@/components/home-primitives";
 
@@ -102,7 +109,7 @@ function useSidebarCollapsed(): boolean {
   return collapsed;
 }
 
-export function DesktopHome() {
+export function DesktopHome({ active = true, onEntry }: { active?: boolean; onEntry?(entry: boolean): void }) {
   const { t, fmtDate, fmtNumber } = useI18n();
   const native = isNativeApp();
   const phone = usePhone();
@@ -110,15 +117,20 @@ export function DesktopHome() {
 
   const [summary, setSummary] = useState<HomeSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pins, setPins] = useState<NoteSummary[]>([]);
-  const [showAllPins, setShowAllPins] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [hideEarlyDiscovery, setHideEarlyDiscovery] = useState<boolean>(readEarlyDiscoveryHidden);
   const [showSeasonedDiscovery, setShowSeasonedDiscovery] = useState<boolean>(readSeasonedDiscoveryShown);
 
-  const [tourBusy, setTourBusy] = useState(false);
-  const [installingSlug, setInstallingSlug] = useState<string | null>(null);
+  const composer = useRef<ComposerHandle>(null);
+  const [inSession, setInSession] = useState(false);
+  const [receipt, setReceipt] = useState<ItemReceipt[]>([]);
+  const receiptDoneBaseline = useRef(0);
+  const [moreDeck, setMoreDeck] = useState<string>();
+  const entry = inSession || summary?.lead === "entry";
+  useEffect(() => { if (active) onEntry?.(!summary || entry); }, [active, onEntry, entry, summary]);
+  const creatingNote = useRef(false);
+  const root = useRef<HTMLDivElement>(null);
 
   const [spreadOpen, setSpreadOpen] = useState(false);
   const [spreadBusy, setSpreadBusy] = useState(false);
@@ -127,22 +139,31 @@ export function DesktopHome() {
   const [pausingDeck, setPausingDeck] = useState<string | null>(null);
 
   const [newCardOpen, setNewCardOpen] = useState(false);
-  const [cardDecks, setCardDecks] = useState<string[]>([]);
-  const [cardTypes, setCardTypes] = useState<TypeSummary[]>([]);
+  const [cardMounted, setCardMounted] = useState(false);
+
+  // In-app navigation keeps this pane alive. Leaving the document entirely
+  // (including a switch to a different collection host) cannot carry the draft.
+  useEffect(() => {
+    if (!inSession && !newCardOpen) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [inSession, newCardOpen]);
 
   const request = useRef(0);
   const load = useCallback(async () => {
     const current = ++request.current;
-    // The study queue is ready independently of local file pins.
-    void api.pinnedNotes().then((items) => {
-      if (current === request.current) setPins(items);
-    }).catch(() => {});
     try {
       const data = await homeApi.summary();
       if (current !== request.current) return;
+      if (!data?.lead || !data.writableEmptyDecks) throw new Error("Home data unavailable");
       setSummary(data);
       setError(null);
       publishHomeSummary(data);
+      if (data.today.done > receiptDoneBaseline.current) setReceipt([]);
     } catch (e) {
       if (current === request.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -151,94 +172,54 @@ export function DesktopHome() {
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     void load();
-    const onFocus = () => void load();
-    window.addEventListener("focus", onFocus);
+    let frame = 0;
+    let received = 0;
+    const refresh = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => void load());
+    };
+    const onSync = (event: Event) => {
+      const n = (event as CustomEvent<SyncSeen>).detail?.received;
+      if (n && n !== received) refresh();
+      received = n ?? 0;
+    };
+    const offWake = onWindowWake(() => { if (document.visibilityState === "visible") refresh(); }, { visibility: true, cooldownMs: 1500 });
+    window.addEventListener(ACCOUNT_EVENT, refresh);
+    window.addEventListener(DATA_EVENT, refresh);
+    window.addEventListener(STATUS_EVENT, onSync);
     return () => {
       request.current++;
-      window.removeEventListener("focus", onFocus);
+      cancelAnimationFrame(frame);
+      offWake();
+      window.removeEventListener(ACCOUNT_EVENT, refresh);
+      window.removeEventListener(DATA_EVENT, refresh);
+      window.removeEventListener(STATUS_EVENT, onSync);
     };
-  }, [load]);
+  }, [load, active]);
 
-  const pickImport = useImportPicker(announceDataChange);
-
-  const openQuickCard = useCallback(async () => {
-    try {
-      const [decks, types] = await Promise.all([api.decks(), api.types()]);
-      setCardDecks(decks.filter((d) => !d.archived).map((d) => d.name));
-      setCardTypes(types);
-      setNewCardOpen(true);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("home.error.title"));
-    }
-  }, [t]);
+  const openQuickCard = useCallback((deck?: string) => {
+    if (entry) return composer.current?.focusQuestion();
+    setMoreDeck(deck);
+    setCardMounted(true);
+    setNewCardOpen(true);
+  }, [entry]);
 
   const createQuickNote = useCallback(async () => {
+    if (creatingNote.current) return;
+    creatingNote.current = true;
+    const origin = location.href;
     try {
       const note = await api.createNote({ title: "" });
       announceDataChange();
-      navigate(`/notes?id=${enc(note.id)}`);
+      if (location.href === origin && root.current?.getClientRects().length) navigate(`/notes?id=${enc(note.id)}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("home.error.title"));
+    } finally {
+      creatingNote.current = false;
     }
   }, [t]);
-
-  const launchShowcaseTour = useCallback(async () => {
-    if (tourBusy) return;
-    setTourBusy(true);
-    try {
-      const decks = await api.decks();
-      const existing = decks.find((d) => d.name === "Etude Showcase" && !d.archived);
-      if (!existing) {
-        const pack = JSON.parse((await import("../../../examples/showcase.pack.json?raw")).default);
-        await api.importPack(pack);
-        announceDataChange();
-      }
-      navigate(`/watch?deck=${enc("Etude Showcase")}`);
-    } catch (e) {
-      toast.error(t("settings.onboarding.showcaseFailed"), {
-        description: e instanceof Error ? e.message.slice(0, 240) : undefined,
-      });
-    } finally {
-      setTourBusy(false);
-    }
-  }, [tourBusy, t]);
-
-  const handleInstallMarketDeck = useCallback(
-    async (deck: HomeSummary["discovery"]["freeMarketDecks"][number]) => {
-      if (deck.installed && deck.deckName) {
-        navigate(`/deck?name=${enc(deck.deckName)}`);
-        return;
-      }
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        toast.info(t("home.market.offlineNotice"));
-        return;
-      }
-      setInstallingSlug(deck.slug);
-      try {
-        const res = await api.marketInstall(deck.slug, "deck");
-        announceDataChange();
-        const installedName = res.ids?.[0] ?? deck.title;
-        toast.success(t("home.market.installedToast", { title: deck.title }), {
-          action: {
-            label: t("home.market.open"),
-            onClick: () => navigate(`/deck?name=${enc(installedName)}`),
-          },
-        });
-      } catch (e) {
-        if (typeof navigator !== "undefined" && navigator.onLine === false) {
-          toast.info(t("home.market.offlineNotice"));
-        } else {
-          toast.error(t("home.market.installFailed"), {
-            description: e instanceof Error ? e.message : undefined,
-          });
-        }
-      } finally {
-        setInstallingSlug(null);
-      }
-    },
-    [t],
-  );
 
   const handleSpreadBacklog = useCallback(async () => {
     if (spreadBusy) return;
@@ -273,8 +254,11 @@ export function DesktopHome() {
     setTriageOpen(true);
     try {
       const all = await api.decks();
-      const roots = all.filter((d) => !d.archived && d.depth === 0 && d.mode !== "watch" && d.review + d.learning + d.new > 0);
-      roots.sort((a, b) => b.review + b.learning - (a.review + a.learning));
+      const roots = all.filter((d) => !d.archived && d.depth === 0 && d.mode !== "watch" && studyRemainingCounts(d).total > 0);
+      roots.sort((a, b) => {
+        const ra = studyRemainingCounts(a), rb = studyRemainingCounts(b);
+        return rb.review + rb.learning - (ra.review + ra.learning);
+      });
       setTriageDecks(roots);
     } catch {
       setTriageDecks([]);
@@ -286,7 +270,17 @@ export function DesktopHome() {
       if (!summary) return;
       setPausingDeck(deckName);
       try {
-        await api.updateDeck(deckName, { config: { todayLimits: { day: summary.today.day, newPerDay: 0 } } });
+        const detail = await api.deck(deckName);
+        await api.updateDeck(deckName, {
+          config: {
+            ...detail.config,
+            todayLimits: {
+              ...(detail.config.todayLimits?.day === summary.today.day ? detail.config.todayLimits : {}),
+              day: summary.today.day,
+              newPerDay: 0,
+            },
+          },
+        });
         setTriageDecks((rows) => rows?.map((d) => d.name === deckName ? { ...d, new: 0 } : d) ?? null);
         announceDataChange();
         toast.success(t("home.returning.pausedNewToast", { deck: deckName.split("::").pop() ?? deckName }));
@@ -301,7 +295,8 @@ export function DesktopHome() {
 
   const toggleDiscovery = useCallback(() => {
     if (!summary) return;
-    if (summary.state === "early") {
+    const earlyLike = summary.state === "early" || (summary.state === "caught_up" && summary.progress.totalDecks <= 1);
+    if (earlyLike) {
       setHideEarlyDiscovery((prev) => {
         const next = !prev;
         writeEarlyDiscoveryHidden(next);
@@ -316,39 +311,40 @@ export function DesktopHome() {
     }
   }, [summary]);
 
-  // Both the button and R use the current session mode.
+  // Both the button and R use the current session mode. Never treat zero due as zero cards.
   const triggerPrimaryAction = useCallback(() => {
     if (!summary) return;
-    if (summary.state === "blank") {
-      void launchShowcaseTour();
-      return;
+    if (entry) return composer.current?.focusQuestion();
+    switch (summary.lead) {
+      case "notes": {
+        const note = summary.progress.latestNote;
+        return navigate(note ? `/notes?id=${enc(note.id)}` : "/notes");
+      }
+      case "agenda": return navigate("/agenda");
+      case "archive": return navigate("/?library=1&archive=1");
+      case "course": return navigate(`/course?id=${enc(summary.course!.id)}`);
+      case "watch": return navigate(`/watch?deck=${enc(summary.watchDeck!)}`);
     }
-    if (summary.state === "returning") {
-      navigate("/study?mode=warmup&limit=15&noNew=1&order=retrievability");
-      return;
-    }
+    if (summary.state === "returning") return navigate("/study?mode=warmup&limit=15&noNew=1&order=retrievability");
     if (summary.state === "caught_up") {
-      navigate("/study?ahead=1");
-      return;
+      if (summary.canStudyAhead) return navigate("/study?ahead=1");
+      return navigate(summary.studyDeck ? `/deck?name=${enc(summary.studyDeck)}` : "/?library=1");
     }
-    if (summary.progress.totalCards === 0) {
-      if (summary.progress.latestNote) navigate(`/notes?id=${enc(summary.progress.latestNote.id)}`);
-      else void createQuickNote();
-      return;
-    }
-    navigate("/study");
-  }, [summary, launchShowcaseTour, createQuickNote]);
-
-  const root = useRef<HTMLDivElement>(null);
+    const only = summary.today.topDecks.length === 1 && summary.today.topDecks[0];
+    navigate(only ? `/study?deck=${enc(only.name)}` : "/study");
+  }, [summary, entry]);
 
   // Desktop-only Home shortcuts: R (primary CTA), N (new note), C (new card). Never bound on native mobile.
   useEffect(() => {
-    if (native) return;
+    if (native || !active || !summary) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (isTypingTarget(e.target)) return;
-      if (root.current?.closest(".notes-split.is-multi .note-pane:not(.is-focus)")) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      const home = root.current;
+      if (!home?.getClientRects().length || e.keyCode === 229 || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
+      if (home.closest("[inert], [hidden], .is-backgrounded, .notes-split.is-multi .note-pane:not(.is-focus)")) return;
+      const target = e.target instanceof Element ? e.target : document.activeElement;
+      if (target && !home.contains(target) && target.closest(".note-pane, [data-screen-pane], [data-agent-panel], [role=dialog], [role=menu], [role=listbox]")) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]')) return;
       const k = e.key.toLowerCase();
       if (k === "r") {
         e.preventDefault();
@@ -363,14 +359,7 @@ export function DesktopHome() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [native, triggerPrimaryAction, createQuickNote, openQuickCard]);
-
-  const greetingText = useMemo(() => {
-    if (!summary?.greetingName) return "";
-    const h = new Date().getHours();
-    const bucket = h < 12 ? "morning" : h < 18 ? "afternoon" : "evening";
-    return t(`home.greeting.${bucket}Named`, { name: summary.greetingName });
-  }, [summary, t]);
+  }, [native, active, summary, triggerPrimaryAction, createQuickNote, openQuickCard]);
 
   if (loading && !summary) return <HomeLoadingSkeleton />;
   if (error && !summary) {
@@ -380,25 +369,24 @@ export function DesktopHome() {
           setLoading(true);
           void load();
         }}
-        onOpenLibrary={() => navigate("/")}
+        onOpenLibrary={() => navigate("/?library=1")}
         onOpenNotebook={() => navigate("/notes")}
       />
     );
   }
   if (!summary) return null;
 
-  const { today, progress, state: st } = summary;
+  const refreshError = error && (
+    <div className="home-refresh-error" role="alert">
+      {t("home.error.title")} <button className="home-tool" onClick={() => void load()}>{t("home.error.tryAgain")}</button>
+    </div>
+  );
+  const { today, progress, state: st, lead, watchDeck, course, studyDeck } = summary;
   const date = fmtDate(new Date(), { weekday: "long", month: "short", day: "numeric" });
-  const blank = st === "blank";
   const returning = st === "returning";
   const caughtUp = st === "caught_up";
-  const notesOnly = !blank && progress.totalCards === 0;
-  const studying = !blank && !returning && !caughtUp && !notesOnly;
-  const { notes, hidden } = homeNotes(pins, summary.jumpBackIn, showAllPins);
-  const chat = summary.jumpBackIn.find((item) => item.kind === "chat");
+  const studying = lead === "study" && !returning && !caughtUp;
   const latest = progress.latestNote;
-  const untouched = progress.hasUntouchedDeck;
-  const kbdHint = (key: string) => native || phone ? null : <kbd aria-hidden="true">{key}</kbd>;
   const openNote = (id: string) => navigate(`/notes?id=${enc(id)}`);
   const openMarket = () => navigate("/market?kind=deck&filter=free");
   const openDeck = (deck: HomeDeckRow) => {
@@ -407,36 +395,6 @@ export function DesktopHome() {
     else if (st === "caught_up") navigate(`/deck?name=${enc(deck.name)}`);
     else navigate(`/study?deck=${enc(deck.name)}`);
   };
-
-  const openUpcoming = (item: HomeUpcomingItem) => {
-    if (item.kind === "exam") navigate(`/study?deck=${enc(item.deck)}`);
-    else if (item.kind === "task") openNote(item.noteId);
-    else navigate("/agenda");
-  };
-
-  const day0Paths: HomePathRow[] = [
-    {
-      id: "market",
-      icon: <Layers className="size-[19px]" strokeWidth={1.85} />,
-      title: t("home.blank.pathMarketTitle"),
-      description: t("home.blank.pathMarketDesc"),
-      onClick: openMarket,
-    },
-    {
-      id: "notes",
-      icon: <FileText className="size-[19px]" strokeWidth={1.85} />,
-      title: t("home.blank.pathNotesTitle"),
-      description: t("home.blank.pathNotesDesc"),
-      onClick: () => navigate("/notes"),
-    },
-    {
-      id: "anki",
-      icon: <Upload className="size-[19px]" strokeWidth={1.85} />,
-      title: t("home.blank.pathImportTitle"),
-      description: t("home.blank.pathImportDesc"),
-      onClick: pickImport,
-    },
-  ];
 
   const pillarRows: HomePathRow[] = summary.discovery.unactivatedPillars
     .filter((p) => p !== "ask" && !(native && p === "types"))
@@ -469,234 +427,253 @@ export function DesktopHome() {
       };
     });
 
-  const showSuggestionsToggle = !blank && !returning;
+  const tinyCollection = progress.totalDecks <= 1;
+  const showSuggestionsToggle = lead === "study" && !returning;
   const discoveryExpanded =
-    st === "early" ? !hideEarlyDiscovery : (st === "seasoned" || st === "caught_up") && showSeasonedDiscovery;
+    st === "early" || (st === "caught_up" && tinyCollection)
+      ? !hideEarlyDiscovery
+      : (st === "seasoned" || st === "caught_up") && showSeasonedDiscovery;
 
   const decks = returning ? today.warmupDecks : caughtUp ? today.tomorrowDecks : today.topDecks;
   const deckTitle = returning ? t("home.returning.warmupLabel") : caughtUp ? t("home.caughtUp.tomorrowLabel") : t("home.hero.upNext");
-  const primaryLabel = blank ? t("home.blank.cta")
+  const quiet = caughtUp && !summary.canStudyAhead;
+  const primaryLabel = lead === "notes" ? t("home.entry.continue")
+    : lead === "agenda" ? t("home.entry.agenda")
+    : lead === "archive" ? t("home.entry.archive")
+    : lead === "course" ? t("home.entry.course")
+    : lead === "watch" ? t("decks.common.watch")
     : returning ? t("home.returning.cta")
-    : caughtUp ? t("home.caughtUp.practiceAhead")
-    : notesOnly ? t(latest ? "home.notesOnly.openLatestNote" : "home.notesOnly.newNote")
-    : t(today.done ? "home.hero.continueCta" : "home.hero.startCta");
+    : quiet ? t(studyDeck ? "notes.editor.cards.openDeck" : "decks.common.decks")
+    : caughtUp ? t("home.caughtUp.practiceAhead") : t(today.done ? "home.hero.continueCta" : "home.hero.startCta");
+  const deckCount = returning ? today.warmupDeckCount : decks.length + (studying ? today.extraDueDecksCount : 0);
+  const minutes = returning ? 4 : today.estimatedMinutes;
+  const duration = `≈ ${t("stats.duration.minutes", { count: minutes, n: fmtNumber(minutes) })}`;
+  const studyTitle = returning ? t("home.returning.headlineB")
+    : studying && today.dueTotal > 0 ? t("home.upcoming.cardsTotal", { count: today.dueTotal, n: fmtNumber(today.dueTotal) })
+    : undefined;
+  const warmupTotal = returning ? today.warmupDecks.reduce((sum, d) => sum + d.due, 0) : 0;
+  const progressDue = returning ? Math.max(0, warmupTotal - today.done) : today.dueTotal;
+  const showProgress = (studying || returning) && today.done + progressDue > 0;
   const primaryAction = (
-    <button type="button" className="home-cta" disabled={tourBusy} onClick={triggerPrimaryAction}
+    <button type="button" className="home-cta" onClick={triggerPrimaryAction}
       aria-keyshortcuts={native ? undefined : "R"}>
-      {caughtUp ? <ArrowRight size={17} /> : notesOnly ? <FileText size={17} /> : <Play size={15} fill="currentColor" />}
+      {lead === "notes" ? <FileText size={17} /> : studying || returning || lead === "watch" ? <Play size={15} fill="currentColor" /> : <ArrowRight size={17} />}
       <span>{primaryLabel}</span>
-      {kbdHint("R")}
     </button>
   );
 
   const market = (
     <HomeSection title={t("home.market.title")} link={t("home.market.seeAll")} onOpen={openMarket}>
-      <HomeCoverShelf compact decks={summary.discovery.freeMarketDecks} installingSlug={installingSlug}
-        onSelect={(deck) => void handleInstallMarketDeck(deck)} />
+      <HomeCoverShelf compact decks={summary.discovery.freeMarketDecks}
+        onSelect={(deck) => navigate(deck.installed && deck.deckName ? `/deck?name=${enc(deck.deckName)}`
+          : `/market?kind=deck&filter=free&entry=deck/${enc(deck.slug)}`)} />
     </HomeSection>
   );
   const showPillars = st === "early" && discoveryExpanded && pillarRows.length > 0;
 
+  const destinations = [];
+  if (watchDeck && lead !== "watch") destinations.push({
+    icon: <Play size={15} />, label: t("decks.common.watch"), name: watchDeck, href: `/watch?deck=${enc(watchDeck)}`,
+  });
+  if (course && lead !== "course") destinations.push({
+    icon: <Layers size={16} />, label: t("home.entry.course"), name: course.name, href: `/course?id=${enc(course.id)}`,
+  });
+  const shelf = summary.hasNotes && <Suspense fallback={null}>
+    <LazyHomeShelf items={summary.jumpBackIn} onOpen={openNote} />
+  </Suspense>;
+  // The dialog owns a separate expanded session, including its receipt, even if the last deck disappears.
+  const dialog = cardMounted && <Suspense key="home-add-cards" fallback={null}>
+    <LazyNewItemDialog open={newCardOpen} onOpenChange={setNewCardOpen} defaultDeck={moreDeck}
+      onCreated={() => { setReceipt([]); announceDataChange(); }} />
+  </Suspense>;
+  if (entry) return (
+    <div ref={root} className="home-root home-entry" data-home-state={st}>
+      <div className="home-col">
+        {refreshError}
+        {dialog}
+        <HomeEntry summary={summary} phone={phone} composer={composer} onSessionChange={setInSession}
+          onNote={createQuickNote} onFinish={(saved) => {
+            setInSession(false);
+            if (saved.length) {
+              receiptDoneBaseline.current = summary.today.done;
+              setReceipt(saved);
+              announceDataChange();
+            }
+          }} />
+        <div className="home-destinations">
+          {destinations.map(({ icon, label, name, href }) => (
+            <button key={href} type="button" className="home-tool" onClick={() => navigate(href)}>
+              {icon}{label} · {name}
+            </button>
+          ))}
+          {summary.hasArchive && <button type="button" className="home-tool" onClick={() => navigate("/?library=1&archive=1")}>{t("home.entry.archive")}</button>}
+        </div>
+        {summary.hasCalendarEvents && <HomeCalendar summary={summary} />}
+        {shelf}
+      </div>
+    </div>
+  );
   return (
-    <div ref={root} className="home-root" data-home-state={st}>
+    <div ref={root} className="home-root" data-home-state={st} data-home-lead={lead}>
       <div className="home-col">
         <header className="home-head">
           <div className="home-day">
+            <div className="home-greeting">{t("home.returning.headlineA")}</div>
             <button type="button" className="home-date" onClick={() => navigate("/agenda")} title={t("shell.nav.agenda")}>
-              <Calendar size={16} aria-hidden="true" />
               {date.charAt(0).toUpperCase() + date.slice(1)}
             </button>
-            {summary.greetingName && !blank && <span className="home-greeting">{greetingText}</span>}
           </div>
           <div className="home-tools">
             {(sidebarCollapsed || phone) && !native && (
-              <button type="button" className="home-tool home-search" onClick={() => openDeckFinder()}
+              <Action variant="ghost" className="home-tool home-search" onClick={() => openDeckFinder()}
                 aria-label={t("home.header.search")} title={t("home.header.search")}>
-                <Search size={17} /><span>{t("home.header.search")}</span>{kbdHint(FINDER_KEY)}
-              </button>
+                <Search size={17} /><span>{t("home.header.search")}</span>
+              </Action>
             )}
-            <button type="button" className="home-tool" onClick={() => void createQuickNote()}
+            <Action variant="ghost" className="home-tool" onClick={() => void createQuickNote()}
               aria-label={t("home.notesOnly.newNote")} title={t("home.notesOnly.newNote")} aria-keyshortcuts={native ? undefined : "N"}>
-              <FilePlus2 size={17} /><span>{t("home.actions.note")}</span>{kbdHint("N")}
-            </button>
-            <button type="button" className="home-tool" onClick={() => void openQuickCard()}
-              aria-label={t("editor.browse.newCard")} title={t("editor.browse.newCard")} aria-keyshortcuts={native ? undefined : "C"}>
-              <CopyPlus size={17} /><span>{t("home.actions.card")}</span>{kbdHint("C")}
-            </button>
-            {!phone && (
-              <button type="button" className="home-tool" onClick={() => prefillAskEtude("")}
-                aria-label={t("shell.dock.askAria")} title={t("shell.dock.askAria")}>
-                <MessageSquare size={17} /><span>{t("home.actions.ask")}</span>{kbdHint(AGENT_SHORTCUT)}
-              </button>
-            )}
+              <FilePlus2 size={17} /><span>{t("home.actions.note")}</span>
+            </Action>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" className="home-tool" aria-label={t("home.header.optionsAria")}>
+                <Action variant="ghost" icon className="home-tool" aria-label={t("home.header.optionsAria")}>
                   <MoreHorizontal size={19} />
-                </button>
+                </Action>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-60">
+              <CompactMenu align="end">
+                {destinations.map(({ icon, label, name, href }) => (
+                  <CommandItem key={href} icon={icon} detail={name} onSelect={() => navigate(href)} title={name}>{label}</CommandItem>
+                ))}
+                {destinations.length > 0 && <DropdownMenuSeparator />}
                 {showSuggestionsToggle && (
-                  <DropdownMenuItem onSelect={toggleDiscovery}>
+                  <CommandItem icon={<Lightbulb />} onSelect={toggleDiscovery}>
                     {discoveryExpanded ? t("home.footer.hideSuggestions") : t("home.footer.showSuggestions")}
-                  </DropdownMenuItem>
+                  </CommandItem>
                 )}
-                <DropdownMenuItem onSelect={openMarket}>{t("home.footer.exploreFreeMarket")}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void launchShowcaseTour()}>{t("home.menu.runInteractiveTour")}</DropdownMenuItem>
+                <CommandItem icon={<Store />} onSelect={openMarket}>{t("home.footer.exploreFreeMarket")}</CommandItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => navigate("/settings#appearance")}>
+                <CommandItem icon={<Settings2 />} onSelect={() => navigate("/settings#appearance")}>
                   {t("home.menu.defaultStartScreen")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
+                </CommandItem>
+              </CompactMenu>
             </DropdownMenu>
           </div>
         </header>
 
-        {blank ? (
-          <>
-            <div className="home-hero home-welcome">
-              <div>
-                <h1>{t("home.greeting.welcome")}</h1>
-                <p className="home-copy">{t("home.blank.body")}</p>
-                <div className="home-actions">
-                  {primaryAction}
-                  <button type="button" className="home-tool" onClick={() => navigate("/")}>
-                    <Plus size={16} />{t("home.blank.startFromScratch")}
-                  </button>
-                </div>
-              </div>
-              <HomeShowcase />
-            </div>
-            <div className="home-grid">
-              <HomeSection title={t("home.blank.startHere")}><HomePathList rows={day0Paths} /></HomeSection>
-              {market}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="home-hero">
-              <div className="min-w-0">
-                {studying && (
-                  <>
-                    <h1 className="home-session">
-                      <span className="sr-only">{t(st === "early" ? "home.hero.earlyKicker" : "home.hero.seasonedKicker")} </span>
-                      <span>{fmtNumber(today.dueTotal)} {t("home.hero.cardsWord", { count: today.dueTotal })}</span>
-                      <span className="home-duration">
-                        <Clock3 size={17} />
-                        ≈ {t("stats.duration.minutes", { count: today.estimatedMinutes, n: fmtNumber(today.estimatedMinutes) })}
-                      </span>
-                    </h1>
-                    <HomeBreakdown review={today.dueReview} learning={today.dueLearning} news={today.dueNew} />
-                  </>
-                )}
-                {returning && (
-                  <>
-                    <h1>{t("home.returning.headlineB")}</h1>
-                    <p className="home-copy">{t("home.returning.warmupFootnote")}</p>
-                  </>
-                )}
-                {caughtUp && (
-                  <>
-                    <h1 className="home-complete">
-                      <CircleCheck size={34} strokeWidth={1.6} className="text-review" />
-                      {t(today.done ? "home.caughtUp.headlineDone" : "home.caughtUp.headlineIdle")}
-                    </h1>
-                    <p className="home-copy">
-                      {today.done > 0 && t("home.caughtUp.reviewedCount", { count: today.done, n: fmtNumber(today.done) })}{" "}
-                      {today.tomorrowDue > 0
-                        ? t("home.caughtUp.tomorrowScheduled", { count: today.tomorrowDue, n: fmtNumber(today.tomorrowDue) })
-                        : t("home.caughtUp.tomorrowEmpty")}
-                    </p>
-                  </>
-                )}
-                {notesOnly && (
-                  <>
-                    <h1>{latest?.title || t("home.notesOnly.headline")}</h1>
-                    <p className="home-copy">{t("home.notesOnly.body")}</p>
-                  </>
-                )}
-              </div>
-              <div className="home-launch">
-                {primaryAction}
-                {studying && today.done > 0 && <HomeProgress done={today.done} due={today.dueTotal} />}
-                {returning && <span className="home-progress"><Clock3 size={15} />{t("home.returning.warmupMinutes")}</span>}
-              </div>
-              {returning && (
-                <div className="home-options">
-                  <button type="button" className="home-tool" onClick={() => setSpreadOpen(true)}>
-                    <SlidersHorizontal size={16} />{t("home.returning.spreadAction")}
-                  </button>
-                  <button type="button" className="home-tool" onClick={() => void openTriage()}>
-                    <ListFilter size={16} />{t("home.returning.triageAction")}
-                  </button>
-                </div>
-              )}
-              {caughtUp && (latest || untouched) && (
-                <div className="home-options">
-                  {latest && (
-                    <button type="button" className="home-tool" onClick={() => openNote(latest.id)}>
-                      <FileText size={16} />{t("home.caughtUp.openRecentNote")}
-                    </button>
-                  )}
-                  {untouched && (
-                    <button type="button" className="home-tool"
-                      onClick={() => navigate(`/${untouched.mode === "watch" ? "watch" : "study"}?deck=${enc(untouched.name)}`)}>
-                      <Layers size={16} />{t("home.caughtUp.playUntouchedDeck")}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="home-grid">
-              {decks.length > 0 && (
-                <HomeSection title={deckTitle} link={t("shell.nav.library")} onOpen={() => navigate("/")}>
-                  <HomeOpenList decks={decks} onSelect={openDeck} />
-                  {returning && (
-                    <p className="home-footnote">
-                      {today.overdueDeckCount === 1
-                        ? t("editor.common.reviewCount", { count: today.overdueReview, n: fmtNumber(today.overdueReview) })
-                        : t("home.returning.body", { overdue: fmtNumber(today.overdueReview), decks: fmtNumber(today.overdueDeckCount) })}
-                    </p>
-                  )}
-                  {studying && today.extraDueDecksCount > 0 && (
-                    <button type="button" className="home-link" onClick={() => navigate("/")}>
-                      {t("home.hero.moreDecks", { count: today.extraDueDecksCount, n: fmtNumber(today.extraDueDecksCount) })}
-                    </button>
-                  )}
-                </HomeSection>
-              )}
-              {summary.upcoming.length > 0 && (
-                <HomeSection title={t("home.upcoming.title")} link={t("shell.nav.agenda")} onOpen={() => navigate("/agenda")}>
-                  <HomeTimeline items={summary.upcoming} onOpen={openUpcoming} />
-                </HomeSection>
-              )}
-              {notes.length > 0 && (
-                <HomeSection title={t("home.notebook.title")} link={t("shell.nav.notebook")} onOpen={() => navigate("/notes")}>
-                  <HomeNotebook notes={notes} hidden={hidden} onExpand={() => setShowAllPins(true)} onOpen={openNote} />
-                </HomeSection>
-              )}
-              <HomeSection title={t("home.discovery.pillarAskTitle")} link={t("agent.newChat")} onOpen={() => prefillAskEtude("")}>
-                <HomeAsk chat={chat} onAsk={(text, convId) => prefillAskEtude(text, { convId })} />
-              </HomeSection>
-              {showPillars && (
-                <HomeSection title={t("home.discovery.alsoInEtude")} link={t("home.discovery.hide")} onOpen={toggleDiscovery}>
-                  <HomePathList rows={pillarRows} />
-                </HomeSection>
-              )}
-              {discoveryExpanded && market}
-            </div>
-            {st === "early" && !discoveryExpanded && (
-              <footer className="home-footer">
-                <button type="button" onClick={toggleDiscovery}>
-                  <Plus size={15} />{t("home.footer.showSuggestions")}
-                </button>
-                <button type="button" onClick={openMarket}>{t("home.footer.exploreFreeMarket")}</button>
-                <button type="button" onClick={() => void launchShowcaseTour()}>{t("home.footer.interactiveShowcase")}</button>
-              </footer>
-            )}
-          </>
+        {refreshError}
+        {dialog}
+        {receipt.length > 0 && today.done <= receiptDoneBaseline.current && (
+          <BatchReceipt saved={receipt} onAddMore={openQuickCard} onReviewed={() => setReceipt([])} />
         )}
+        <div className="home-desk">
+          <div className="home-focus" data-studying={studying}>
+            {lead === "study" && decks.length > 0 && (
+              <HomeHand decks={decks} deckCount={deckCount} title={deckTitle} reviews={returning} tomorrow={caughtUp} onSelect={openDeck} />
+            )}
+            {studying && (
+              <>
+                <div className="home-session">
+                  <h1>
+                    <span className="sr-only">{t(st === "early" ? "home.hero.earlyKicker" : "home.hero.seasonedKicker")} </span>
+                    <HomeRings today={today} />
+                    <span>{studyTitle}</span>
+                  </h1>
+                  <span className="home-duration"><Clock3 size={16} />{duration}</span>
+                </div>
+                <HomeBreakdown review={today.dueReview} learning={today.dueLearning} news={today.dueNew} />
+              </>
+            )}
+            {returning && (
+              <>
+                <div className="home-session">
+                  <h1>
+                    <HomeRings today={today} />
+                    <span>{studyTitle}</span>
+                  </h1>
+                  <span className="home-duration"><Clock3 size={16} />{duration}</span>
+                </div>
+                <p className="home-copy home-brief">
+                  <span>{t("editor.common.deckCount", { count: deckCount, n: fmtNumber(deckCount) })}</span>
+                  <span>{t("home.returning.noNew")}</span>
+                </p>
+              </>
+            )}
+            {caughtUp && (
+              <>
+                <h1 className="home-complete">
+                  <CircleCheck size={34} strokeWidth={1.6} className="text-review" />
+                  {t(today.done ? "home.caughtUp.headlineDone" : "home.caughtUp.headlineIdle")}
+                </h1>
+                <p className="home-copy">
+                  {today.done > 0 && t("home.caughtUp.reviewedCount", { count: today.done, n: fmtNumber(today.done) })}{" "}
+                  {today.tomorrowDue > 0
+                    ? t("home.caughtUp.tomorrowScheduled", { count: today.tomorrowDue, n: fmtNumber(today.tomorrowDue) })
+                    : t("home.caughtUp.tomorrowEmpty")}
+                </p>
+              </>
+            )}
+            {lead !== "study" && <h1>{lead === "notes" ? latest ? latest.title || t("notes.untitled.page") : t("shell.nav.notebook")
+              : lead === "agenda" ? t("shell.nav.agenda") : lead === "archive" ? t("shell.nav.archive")
+              : lead === "watch" ? watchDeck : course?.name}</h1>}
+            {lead === "study" && !decks.length && studyDeck && (
+              <button type="button" className="home-tool home-deck-name" onClick={() => navigate(`/deck?name=${enc(studyDeck)}`)}>{studyDeck}</button>
+            )}
+            <div className="home-launch">
+              {returning ? (
+                <div className="home-split">
+                  {primaryAction}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button type="button" className="home-disclose" aria-label={t("home.returning.options")}>
+                        <ChevronDown size={17} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setSpreadOpen(true)}>
+                        <SlidersHorizontal size={16} />{t("home.returning.spreadAction")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void openTriage()}>
+                        <ListFilter size={16} />{t("home.returning.triageAction")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              ) : primaryAction}
+              {showProgress && <HomeProgress done={today.done} due={progressDue} />}
+              <button type="button" className="home-tool home-add" onClick={() => openQuickCard()} aria-keyshortcuts={native ? undefined : "C"}>
+                <Plus size={16} />{t(lead === "study" ? "decks.detail.addCards" : "wave1.makeCard")}
+              </button>
+              {caughtUp && latest && <button type="button" className="home-tool" onClick={() => openNote(latest.id)}>
+                <FileText size={16} />{t("home.caughtUp.openRecentNote")}
+              </button>}
+              {tinyCollection && (
+                <button
+                  type="button"
+                  data-home-market-shortcut
+                  onClick={openMarket}
+                  className="mt-1 inline-flex min-h-11 max-w-full items-center gap-2.5 rounded-[10px] border border-[var(--home-line)] bg-transparent px-3.5 py-2 text-left text-[13.5px] font-medium text-foreground hover:bg-[var(--home-hover)]"
+                >
+                  <Store size={15} className="text-[var(--home-muted)]" aria-hidden="true" />
+                  <span className="truncate">{t("home.footer.exploreFreeMarket")}</span>
+                  <ArrowRight size={14} className="text-[var(--home-muted)]" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+          <HomeCalendar summary={summary} />
+        </div>
+
+        {showSuggestionsToggle && discoveryExpanded && (
+          <div className="home-grid">
+            {showPillars && (
+              <HomeSection title={t("home.discovery.alsoInEtude")} link={t("home.discovery.hide")} onOpen={toggleDiscovery}>
+                <HomePathList rows={pillarRows} />
+              </HomeSection>
+            )}
+            {market}
+          </div>
+        )}
+        {shelf}
       </div>
 
       {/* Spread Backlog Confirmation Dialog */}
@@ -711,12 +688,12 @@ export function DesktopHome() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setSpreadOpen(false)} disabled={spreadBusy}>
+            <Action variant="outline" onClick={() => setSpreadOpen(false)} disabled={spreadBusy}>
               {t("decks.common.cancel")}
-            </Button>
-            <Button onClick={() => void handleSpreadBacklog()} disabled={spreadBusy}>
+            </Action>
+            <Action onClick={() => void handleSpreadBacklog()} disabled={spreadBusy}>
               {t("home.returning.spreadDialogConfirm")}
-            </Button>
+            </Action>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -742,24 +719,22 @@ export function DesktopHome() {
                       <div className="truncate text-sm font-medium text-foreground">{leaf}</div>
                       <div className="text-xs text-muted-foreground tabular-nums">
                         {t("home.returning.triageCounts", {
-                          review: fmtNumber(d.review + d.learning),
+                          review: fmtNumber(d.review + studyRemainingCounts(d).learning),
                           newCount: fmtNumber(d.new),
                         })}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       {d.new > 0 && (
-                        <Button
-                          size="sm"
+                        <Action
                           variant="ghost"
                           disabled={pausingDeck === d.name}
                           onClick={() => void pauseDeckNewToday(d.name)}
                         >
                           {t("home.returning.pauseNewToday")}
-                        </Button>
+                        </Action>
                       )}
-                      <Button
-                        size="sm"
+                      <Action
                         variant="outline"
                         onClick={() => {
                           setTriageOpen(false);
@@ -767,7 +742,7 @@ export function DesktopHome() {
                         }}
                       >
                         {t("home.returning.studyDeck")}
-                      </Button>
+                      </Action>
                     </div>
                   </div>
                 );
@@ -777,15 +752,6 @@ export function DesktopHome() {
         </DialogContent>
       </Dialog>
 
-      {/* Quick-add Card Modal (+ Card / C shortcut) */}
-      <NewItemDialog
-        open={newCardOpen}
-        onOpenChange={setNewCardOpen}
-        decks={cardDecks}
-        types={cardTypes}
-        defaultDeck={summary.today.topDecks[0]?.name}
-        onCreated={announceDataChange}
-      />
     </div>
   );
 }

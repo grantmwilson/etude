@@ -40,18 +40,20 @@ const CANONICAL_URL = document.querySelector('link[rel="canonical"]')?.getAttrib
 // 2. Copy code buttons
 {
   const CHECK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
-  const COPY_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
   document.querySelectorAll("[data-copy-code]").forEach((btn) => {
+    const defaultHtml = btn.innerHTML;
+    let timer;
     btn.addEventListener("click", async () => {
       const code = btn.closest(".docs-code")?.querySelector("pre code")?.textContent ?? "";
       if (!code) return;
       try {
         await navigator.clipboard.writeText(code);
+        clearTimeout(timer);
         btn.classList.add("is-copied");
         btn.innerHTML = `${CHECK_SVG}<span>Copied</span>`;
-        setTimeout(() => {
+        timer = setTimeout(() => {
           btn.classList.remove("is-copied");
-          btn.innerHTML = `${COPY_SVG}<span>Copy</span>`;
+          btn.innerHTML = defaultHtml;
         }, 1600);
       } catch {}
     });
@@ -61,6 +63,8 @@ const CANONICAL_URL = document.querySelector('link[rel="canonical"]')?.getAttrib
 // 3. Page Actions split button (Copy page as Markdown + contextual AI dropdown)
 {
   const copyBtn = document.querySelector("[data-copy-page]");
+  const copyLabel = copyBtn?.innerHTML;
+  let copyTimer;
   const moreBtn = document.querySelector("[data-page-menu-toggle]");
   const menu = document.getElementById("docs-action-menu");
   let cachedMd = null;
@@ -76,15 +80,15 @@ const CANONICAL_URL = document.querySelector('link[rel="canonical"]')?.getAttrib
 
   async function copyPageMarkdown() {
     if (!copyBtn) return;
-    const orig = copyBtn.innerHTML;
     try {
       const md = await loadPageMarkdown();
       await navigator.clipboard.writeText(md);
+      clearTimeout(copyTimer);
       copyBtn.classList.add("is-copied");
       copyBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>Copied</span>`;
-      setTimeout(() => {
+      copyTimer = setTimeout(() => {
         copyBtn.classList.remove("is-copied");
-        copyBtn.innerHTML = orig;
+        copyBtn.innerHTML = copyLabel;
       }, 1800);
     } catch {
       if (MD_URL) window.open(MD_URL, "_blank", "noopener");
@@ -170,8 +174,13 @@ const CANONICAL_URL = document.querySelector('link[rel="canonical"]')?.getAttrib
   function loadIndex() {
     if (!indexPromise) {
       indexPromise = fetch(`${DOCS_ROOT}search-index.json`)
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => []);
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((index) => {
+          if (Array.isArray(index)) return index;
+          indexPromise = null;
+          return [];
+        });
     }
     return indexPromise;
   }
@@ -181,12 +190,20 @@ const CANONICAL_URL = document.querySelector('link[rel="canonical"]')?.getAttrib
   }
 
   function highlight(text, terms) {
-    let out = escapeHtml(text);
-    for (const t of terms) {
-      if (t.length < 2) continue;
-      const re = new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
-      out = out.replace(re, "<mark>$1</mark>");
+    const raw = String(text ?? "");
+    const clean = [...new Set((terms || []).filter((t) => typeof t === "string" && t.length >= 2))]
+      .sort((a, b) => b.length - a.length);
+    if (!clean.length) return escapeHtml(raw);
+    const re = new RegExp(clean.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
+    let out = "";
+    let last = 0;
+    for (const m of raw.matchAll(re)) {
+      const idx = m.index ?? 0;
+      if (idx > last) out += escapeHtml(raw.slice(last, idx));
+      out += `<mark>${escapeHtml(m[0])}</mark>`;
+      last = idx + m[0].length;
     }
+    if (last < raw.length) out += escapeHtml(raw.slice(last));
     return out;
   }
 
@@ -303,13 +320,16 @@ const CANONICAL_URL = document.querySelector('link[rel="canonical"]')?.getAttrib
 
   triggers.forEach((btn) => btn.addEventListener("click", () => openSearch("")));
   closeEls.forEach((el) => el.addEventListener("click", closeSearch));
+  resultsEl?.addEventListener("click", (e) => {
+    if (e.target.closest(".docs-search-item")) closeSearch();
+  });
   input?.addEventListener("input", () => renderResults(input.value));
   input?.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); moveSelection(1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); moveSelection(-1); }
     else if (e.key === "Enter") {
       const sel = resultsEl?.querySelector('.docs-search-item[aria-selected="true"]');
-      if (sel) { e.preventDefault(); location.href = sel.getAttribute("href"); }
+      if (sel) { e.preventDefault(); sel.click(); }
     } else if (e.key === "Escape") {
       e.preventDefault();
       closeSearch();
