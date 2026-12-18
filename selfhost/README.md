@@ -56,6 +56,7 @@ Paste each check's ping URL when `setup.sh` asks. To change one later, edit `sel
 - **Pin or go back:** `./selfhost/update.sh v3.8.13` runs that release. If a new release changed the database and you go back, restore the backup taken just before the update.
 - **The server itself:** Ubuntu's automatic security updates cover the system. `setup.sh` offers automatic reboots at 08:30 UTC when an update needs one. Docker comes from Docker's own package source, which those updates skip, so run `sudo apt update && sudo apt upgrade` about monthly.
 - **Don't** use the in-app Update button on the server; updates come from these scripts.
+- **A branch instead of a release:** see "Running a branch" below.
 - **This folder:** changes to it on `main` reach the server by themselves (next section). The weekly update doesn't pull them, and a deploy never changes the Etude release.
 
 ## Automatic deploys
@@ -111,6 +112,19 @@ The forced command runs the copy of `deploy.sh` in the checkout, so a change to 
 7. Test it: in **Actions**, open **Self-host**, choose **Run workflow** on `main`, and check that the `deploy` job ends with "Deployed".
 
 The server's firewall must allow SSH (port 22) from GitHub's runners, as the checklist app's deploys already need. To stop automatic deploys, remove the `etude-actions-deploy` line from `~/.ssh/authorized_keys` on the server; to pause them, delete the `ETUDE_SSH_KEY` secret. Until the secrets exist, the deploy job is skipped with a notice. Since `main` deploys straight to the server, keep two-factor sign-in on your GitHub account.
+
+## Running a branch
+
+To try work that isn't released yet, add `selfhost/pin.env` on `main` with the repository and branch to run:
+
+```
+ETUDE_PIN_SOURCE=https://github.com/grantmwilson/etude.git
+ETUDE_PIN_BRANCH=tests
+```
+
+The deploy that brings the file in backs up, builds that branch's newest commit, and restarts, with the usual health check and rollback. After that, the weekly update rebuilds the branch's newest commit instead of a release. New commits on the branch don't deploy by themselves: run the **Self-host** workflow from the Actions tab (Run workflow on `main`) to build them now. While the file is there, `update.sh vX.Y.Z` refuses, so a release can't replace the branch by accident.
+
+To go back, delete `selfhost/pin.env` on `main`. That deploy builds the newest release again. If the branch added data that releases don't know about, clear it out first (for the `tests` branch: delete each test on the Tests page, or its questions show up as an ordinary deck). If the branch changed the database in a way releases can't read, restore the backup taken just before the first branch deploy (see Backups).
 
 ## Backups
 
