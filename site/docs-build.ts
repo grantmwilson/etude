@@ -15,7 +15,7 @@ import { COMMANDS, EXIT_CODES, GLOBAL_FLAGS, GROUPS, flagsOf, type CommandSpec, 
 import "../src/cli/commands/index.ts";
 import { argsLabel, flagLabel } from "../src/cli/help.ts";
 
-const SITE_ORIGIN = "https://etude.study";
+import { head, languages, modified, releases, origin as SITE_ORIGIN } from "./seo.ts";
 const REPO_URL = "https://github.com/Zibhelina/etude";
 
 const SECTION_ORDER = [
@@ -29,7 +29,6 @@ const SECTION_ORDER = [
 ] as const;
 
 export interface BuiltDocsResult {
-  sitemapEntries: { url: string; priority: string }[];
   htmlDirs: string[];
   pageCount: number;
   cliGroupCount: number;
@@ -61,7 +60,7 @@ const escAttr = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const escHtml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 const stripTags = (s: string) =>
   s
@@ -80,8 +79,6 @@ const slugify = (s: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-
-const safeJsonLd = (obj: unknown) => JSON.stringify(obj).replace(/</g, "\\u003c");
 
 function parseFrontMatter(raw: string, fileLabel: string) {
   const m = /^---\n([\s\S]*?)\n---\n?/.exec(raw);
@@ -103,39 +100,59 @@ function parseFrontMatter(raw: string, fileLabel: string) {
   return { meta, body: raw.slice(m[0].length).trim() };
 }
 
+function replaceTokens(
+  raw: string,
+  re: RegExp,
+  renderMatch: (m: RegExpExecArray) => string,
+): string {
+  let out = "";
+  let last = 0;
+  for (const m of raw.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out += escHtml(raw.slice(last, idx));
+    out += renderMatch(m);
+    last = idx + m[0].length;
+  }
+  if (last < raw.length) out += escHtml(raw.slice(last));
+  return out;
+}
+
 // Lightweight build-time syntax highlighter (zero external deps, clean semantic spans)
-function highlightCode(raw: string, langRaw: string): string {
+export function highlightCode(raw: string, langRaw: string): string {
   const lang = (langRaw || "").toLowerCase().trim();
-  const code = escHtml(raw);
-  if (!lang || lang === "text" || lang === "plain" || lang === "txt") return code;
+  if (!lang || lang === "text" || lang === "plain" || lang === "txt") return escHtml(raw);
 
   if (lang === "json" || lang === "jsonc") {
-    return code.replace(
-      /(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)\s*(:)|(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)|\b(true|false|null)\b|\b(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b|(\/\/[^\n]*)/g,
-      (m, key, colon, str, kw, num, com) => {
-        if (key) return `<span class="tok-key">${key}</span>${colon}`;
-        if (str) return `<span class="tok-str">${str}</span>`;
-        if (kw) return `<span class="tok-kw">${kw}</span>`;
-        if (num) return `<span class="tok-num">${num}</span>`;
-        if (com) return `<span class="tok-com">${com}</span>`;
-        return m;
+    return replaceTokens(
+      raw,
+      /("(?:\\.|[^"\\\n])*")(\s*:)|("(?:\\.|[^"\\\n])*")|(\/\/[^\n]*)|\b(true|false|null)\b|(?<![\w])(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b/g,
+      (m) => {
+        const [, key, colon, str, com, kw, num] = m;
+        if (key) return `<span class="tok-key">${escHtml(key)}</span>${escHtml(colon)}`;
+        if (str) return `<span class="tok-str">${escHtml(str)}</span>`;
+        if (com) return `<span class="tok-com">${escHtml(com)}</span>`;
+        if (kw) return `<span class="tok-kw">${escHtml(kw)}</span>`;
+        if (num) return `<span class="tok-num">${escHtml(num)}</span>`;
+        return escHtml(m[0]);
       },
     );
   }
 
   if (lang === "sh" || lang === "bash" || lang === "shell" || lang === "zsh") {
-    return code
+    return raw
       .split("\n")
       .map((line) => {
-        if (/^\s*#/.test(line)) return `<span class="tok-com">${line}</span>`;
-        return line.replace(
-          /(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;|'[^']*?')|(\s--?[a-zA-Z0-9_-]+)|(\b(?:etude|npm|npx|node|git|claude|curl|brew|winget|export|cd|mkdir|cat|echo)\b)|(#[^\n]*$)/g,
-          (m, str, flag, cmd, com) => {
-            if (str) return `<span class="tok-str">${str}</span>`;
-            if (flag) return `<span class="tok-key">${flag}</span>`;
-            if (cmd) return `<span class="tok-fn">${cmd}</span>`;
-            if (com) return `<span class="tok-com">${com}</span>`;
-            return m;
+        if (/^\s*#/.test(line)) return `<span class="tok-com">${escHtml(line)}</span>`;
+        return replaceTokens(
+          line,
+          /("(?:\\.|[^"\\])*"|'[^']*')|((?:^|\s)#[^\n]*$)|(\s--?[a-zA-Z0-9_-]+)|(\b(?:etude|npm|npx|node|git|claude|curl|brew|winget|export|cd|mkdir|cat|echo)\b)/g,
+          (m) => {
+            const [, str, com, flag, cmd] = m;
+            if (str) return `<span class="tok-str">${escHtml(str)}</span>`;
+            if (com) return `<span class="tok-com">${escHtml(com)}</span>`;
+            if (flag) return `<span class="tok-key">${escHtml(flag)}</span>`;
+            if (cmd) return `<span class="tok-fn">${escHtml(cmd)}</span>`;
+            return escHtml(m[0]);
           },
         );
       })
@@ -143,55 +160,63 @@ function highlightCode(raw: string, langRaw: string): string {
   }
 
   if (lang === "js" || lang === "javascript" || lang === "ts" || lang === "typescript") {
-    return code.replace(
-      /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;|'[^'\n]*'|`[^`]*`)|\b(const|let|var|function|return|if|else|for|of|in|while|async|await|export|import|from|default|type|interface|new|throw|try|catch|true|false|null|undefined)\b|\b(\d+(?:\.\d+)?)\b/g,
-      (m, com, str, kw, num) => {
-        if (com) return `<span class="tok-com">${com}</span>`;
-        if (str) return `<span class="tok-str">${str}</span>`;
-        if (kw) return `<span class="tok-kw">${kw}</span>`;
-        if (num) return `<span class="tok-num">${num}</span>`;
-        return m;
+    return replaceTokens(
+      raw,
+      /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\b(const|let|var|function|return|if|else|for|of|in|while|async|await|export|import|from|default|type|interface|new|throw|try|catch|true|false|null|undefined)\b|\b(\d+(?:\.\d+)?)\b/g,
+      (m) => {
+        const [, com, str, kw, num] = m;
+        if (com) return `<span class="tok-com">${escHtml(com)}</span>`;
+        if (str) return `<span class="tok-str">${escHtml(str)}</span>`;
+        if (kw) return `<span class="tok-kw">${escHtml(kw)}</span>`;
+        if (num) return `<span class="tok-num">${escHtml(num)}</span>`;
+        return escHtml(m[0]);
       },
     );
   }
 
   if (lang === "http") {
-    return code.replace(
+    return replaceTokens(
+      raw,
       /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b|(\/api\/[^\s]*|\/embed[^\s]*|\/frame[^\s]*)|^([A-Za-z-]+)(:)/gm,
-      (m, method, path, header, colon) => {
-        if (method) return `<span class="tok-kw">${method}</span>`;
-        if (path) return `<span class="tok-fn">${path}</span>`;
-        if (header) return `<span class="tok-key">${header}</span>${colon}`;
-        return m;
+      (m) => {
+        const [, method, path, header, colon] = m;
+        if (method) return `<span class="tok-kw">${escHtml(method)}</span>`;
+        if (path) return `<span class="tok-fn">${escHtml(path)}</span>`;
+        if (header) return `<span class="tok-key">${escHtml(header)}</span>${escHtml(colon)}`;
+        return escHtml(m[0]);
       },
     );
   }
 
   if (lang === "html" || lang === "xml") {
-    return code.replace(
-      /(&lt;!--[\s\S]*?--&gt;)|(&lt;\/?[a-zA-Z0-9-]+)|(\s[a-zA-Z0-9:-]+)(=)(&quot;[^&]*?&quot;)/g,
-      (m, com, tag, attrName, eq, val) => {
-        if (com) return `<span class="tok-com">${com}</span>`;
-        if (tag) return `<span class="tok-kw">${tag}</span>`;
-        if (attrName) return `<span class="tok-key">${attrName}</span>${eq}<span class="tok-str">${val}</span>`;
-        return m;
+    return replaceTokens(
+      raw,
+      /(<!--[\s\S]*?-->)|(<\/?[a-zA-Z0-9-]+)|(\s[a-zA-Z0-9:-]+)(=)("[^"]*"|'[^']*')/g,
+      (m) => {
+        const [, com, tag, attrName, eq, val] = m;
+        if (com) return `<span class="tok-com">${escHtml(com)}</span>`;
+        if (tag) return `<span class="tok-kw">${escHtml(tag)}</span>`;
+        if (attrName) return `<span class="tok-key">${escHtml(attrName)}</span>${escHtml(eq)}<span class="tok-str">${escHtml(val)}</span>`;
+        return escHtml(m[0]);
       },
     );
   }
 
   if (lang === "css") {
-    return code.replace(
+    return replaceTokens(
+      raw,
       /(\/\*[\s\S]*?\*\/)|(--[a-zA-Z0-9-]+)|([a-z-]+)(\s*:)/g,
-      (m, com, varName, prop, colon) => {
-        if (com) return `<span class="tok-com">${com}</span>`;
-        if (varName) return `<span class="tok-fn">${varName}</span>`;
-        if (prop) return `<span class="tok-key">${prop}</span>${colon}`;
-        return m;
+      (m) => {
+        const [, com, varName, prop, colon] = m;
+        if (com) return `<span class="tok-com">${escHtml(com)}</span>`;
+        if (varName) return `<span class="tok-fn">${escHtml(varName)}</span>`;
+        if (prop) return `<span class="tok-key">${escHtml(prop)}</span>${escHtml(colon)}`;
+        return escHtml(m[0]);
       },
     );
   }
 
-  return code;
+  return escHtml(raw);
 }
 
 const CALLOUT_ICONS: Record<string, { label: string; cls: string; svg: string }> = {
@@ -239,7 +264,7 @@ function preprocessCardsBlocks(md: string): string {
 
 function renderMarkdown(
   srcMd: string,
-  options: { faqMode?: boolean } = {},
+  options: { faqMode?: boolean; cli?: boolean } = {},
 ): { html: string; headings: TocHeading[]; faqItems: { q: string; a: string }[]; howToSteps: { name: string; text: string }[] } {
   const headings: TocHeading[] = [];
   const usedIds = new Map<string, number>();
@@ -253,6 +278,7 @@ function renderMarkdown(
   const md = new Marked({
     gfm: true,
     renderer: {
+      html({ text }) { return options.cli ? escHtml(text) : text; },
       heading({ tokens, depth }) {
         const inner = this.parser.parseInline(tokens);
         const plain = stripTags(inner);
@@ -265,6 +291,10 @@ function renderMarkdown(
       },
       code({ text, lang }) {
         const cleanLang = (lang || "").trim().split(/\s+/)[0] || "";
+        if (cleanLang === "agent-prompt") {
+          const sparkIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`;
+          return `<div class="docs-code docs-agent-prompt"><div class="docs-code-head docs-agent-prompt-head"><span class="docs-agent-prompt-meta"><span class="docs-agent-prompt-title">${sparkIcon}<span>Copy and paste into your agent</span></span><span class="docs-agent-prompt-sub">Claude Code · Codex · Cursor · Gemini CLI · Hermes · OpenClaw</span></span><button type="button" class="docs-code-copy docs-agent-prompt-copy" data-copy-code>${COPY_ICON}<span>Copy prompt</span></button></div><pre><code>${escHtml(text)}</code></pre></div>\n`;
+        }
         const highlighted = highlightCode(text, cleanLang);
         const langBadge = cleanLang ? `<span class="docs-code-lang">${escHtml(cleanLang)}</span>` : `<span class="docs-code-lang">text</span>`;
         return `<div class="docs-code"><div class="docs-code-head">${langBadge}<button type="button" class="docs-code-copy" data-copy-code>${COPY_ICON}<span>Copy</span></button></div><pre><code>${highlighted}</code></pre></div>\n`;
@@ -330,7 +360,7 @@ function renderMarkdown(
   for (const m of srcMd.matchAll(/^## ([^\n]+)\n+([^\n#][^\n]*)/gm)) {
     const name = m[1].replace(/^\d+\.\s*/, "").trim();
     const text = m[2].replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
-    if (name && text) howToSteps.push({ name, text });
+    if (/^\d+\./.test(m[1]) && name && text) howToSteps.push({ name, text });
   }
 
   const preprocessed = preprocessCardsBlocks(srcMd);
@@ -339,7 +369,7 @@ function renderMarkdown(
 }
 
 // Generate live CLI docs directly from src/cli/registry.ts
-function buildCliPages(version: string, today: string): DocPage[] {
+function buildCliPages(version: string, lastUpdated: string): DocPage[] {
   const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
   const visible = COMMANDS.filter((c) => !c.legacy);
   const legacy = COMMANDS.filter((c) => c.legacy);
@@ -480,7 +510,7 @@ function buildCliPages(version: string, today: string): DocPage[] {
     order: 24,
     kicker: "Reference · CLI",
     schema: "article",
-    lastUpdated: today,
+    lastUpdated,
     editPath: "docs/cli.md",
     bodyMd: cliOverviewMd,
   });
@@ -509,7 +539,7 @@ function buildCliPages(version: string, today: string): DocPage[] {
       order: order++,
       kicker: "CLI Group",
       schema: "article",
-      lastUpdated: today,
+      lastUpdated,
       editPath: "docs/cli.md",
       bodyMd,
       isCliGroup: true,
@@ -532,7 +562,7 @@ function buildCliPages(version: string, today: string): DocPage[] {
     order: order++,
     kicker: "CLI Group",
     schema: "article",
-    lastUpdated: today,
+    lastUpdated,
     editPath: "docs/cli.md",
     bodyMd: [
       `Top-level commands that run directly as \`etude <command>\` without a group prefix. See [CLI Reference](../cli) for global flags and exit codes.`,
@@ -628,104 +658,13 @@ function buildSidebarHtml(pages: DocPage[], currentSlug: string, siteRoot: strin
   <div class="docs-sidebar-backdrop" id="docs-sidebar-backdrop"></div>`;
 }
 
-function buildPageSchemas(
-  p: DocPage,
-  version: string,
-  faqItems: { q: string; a: string }[],
-  howToSteps: { name: string; text: string }[],
-): unknown[] {
-  const url = `${SITE_ORIGIN}${docCanonicalPath(p.slug)}`;
-  const docsHome = `${SITE_ORIGIN}/docs/`;
-  const crumbs: unknown[] = [
-    { "@type": "ListItem", position: 1, name: "Etude", item: `${SITE_ORIGIN}/` },
-    { "@type": "ListItem", position: 2, name: "Documentation", item: docsHome },
-  ];
-  if (p.isCliGroup) {
-    crumbs.push({ "@type": "ListItem", position: 3, name: "CLI Reference", item: `${SITE_ORIGIN}/docs/cli` });
-    crumbs.push({ "@type": "ListItem", position: 4, name: p.title, item: url });
-  } else if (p.slug !== "index") {
-    crumbs.push({ "@type": "ListItem", position: 3, name: p.title, item: url });
-  }
-
-  const schemas: unknown[] = [
-    {
-      "@context": "https://schema.org",
-      "@type": p.schema === "collection" ? "CollectionPage" : "TechArticle",
-      headline: p.title,
-      name: `${p.title} · Etude Documentation`,
-      description: p.description,
-      url,
-      inLanguage: "en",
-      dateModified: p.lastUpdated,
-      version,
-      about: {
-        "@type": "SoftwareApplication",
-        name: "Etude",
-        applicationCategory: "EducationalApplication",
-        operatingSystem: "macOS, Windows, Linux, Web",
-        softwareVersion: version,
-        license: "https://www.gnu.org/licenses/agpl-3.0.html",
-        isAccessibleForFree: true,
-        url: SITE_ORIGIN,
-      },
-      author: { "@type": "Organization", name: "Etude", url: SITE_ORIGIN },
-      publisher: {
-        "@type": "Organization",
-        name: "Etude",
-        url: SITE_ORIGIN,
-        logo: { "@type": "ImageObject", url: `${SITE_ORIGIN}/icon-512.png` },
-      },
-      isPartOf: { "@type": "WebSite", name: "Etude Documentation", url: docsHome },
-    },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: crumbs,
-    },
-  ];
-
-  if (p.slug === "index") {
-    schemas.push({
-      "@context": "https://schema.org",
-      "@type": "WebSite",
-      name: "Etude Documentation",
-      url: docsHome,
-      potentialAction: {
-        "@type": "SearchAction",
-        target: `${docsHome}?q={search_term_string}`,
-        "query-input": "required name=search_term_string",
-      },
-    });
-  }
-
-  if (p.schema === "howto" && howToSteps.length >= 2) {
-    schemas.push({
-      "@context": "https://schema.org",
-      "@type": "HowTo",
-      name: p.title,
-      description: p.description,
-      step: howToSteps.map((s, i) => ({
-        "@type": "HowToStep",
-        position: i + 1,
-        name: s.name,
-        text: s.text,
-      })),
-    });
-  }
-
-  if (faqItems.length) {
-    schemas.push({
-      "@context": "https://schema.org",
-      "@type": "FAQPage",
-      mainEntity: faqItems.map(({ q, a }) => ({
-        "@type": "Question",
-        name: q,
-        acceptedAnswer: { "@type": "Answer", text: a },
-      })),
-    });
-  }
-
-  return schemas;
+// A link in the combined corpus has no page-relative base. Keep code examples literal.
+function markdownBody(p: DocPage, version: string) {
+  const url = SITE_ORIGIN + docCanonicalPath(p.slug);
+  return p.bodyMd.replaceAll("{{VERSION}}", version)
+    .replace(/^:::cards\n([\s\S]*?)^:::\s*$/gm, (_, block: string) => block.trim() + "\n")
+    .replace(/^```[\s\S]*?^```[ \t]*$|`[^`\n]+`|\]\(((?:\.\.\/)?[\w-]+(?:\/[\w-]*)?(?:\.(?:html|txt|md))?(?:#[\w-]+)?)\)/gm,
+      (match, href) => href && href !== "src" ? `](${new URL(href, url).href})` : match);
 }
 
 function buildCompanionMarkdown(p: DocPage, version: string): string {
@@ -744,9 +683,7 @@ function buildCompanionMarkdown(p: DocPage, version: string): string {
     `- **Full Docs Index:** ${SITE_ORIGIN}/docs/sitemap.md`,
     `- **Complete AI Corpus:** ${SITE_ORIGIN}/llms-full.txt`,
     "",
-    p.bodyMd
-      .replaceAll("{{VERSION}}", version)
-      .replace(/^:::cards\n([\s\S]*?)^:::\s*$/gm, (_, block: string) => block.trim() + "\n"),
+    markdownBody(p, version),
     "",
   ].join("\n");
 }
@@ -769,17 +706,15 @@ function renderDocHtml(
     : p.slug === "index"
       ? "index.md"
       : `${p.slug.split("/").pop()}.md`;
-  const canonicalUrl = `${SITE_ORIGIN}${docCanonicalPath(p.slug)}`;
-  const mdAbsUrl = `${SITE_ORIGIN}${docMarkdownPath(p.slug)}`;
   const editUrl = `${REPO_URL}/blob/main/${p.editPath}`;
 
   const bodySource = asDirIndex
     ? p.bodyMd.replaceAll("{{VERSION}}", version).replaceAll(`](${p.slug}/`, "](")
     : p.bodyMd.replaceAll("{{VERSION}}", version);
   const { html: contentHtml, headings, faqItems, howToSteps } = renderMarkdown(bodySource, {
-    faqMode: p.schema === "faq",
+    faqMode: p.schema === "faq", cli: p.slug === "cli" || p.isCliGroup,
   });
-  const schemas = buildPageSchemas(p, version, faqItems, howToSteps);
+
 
   const sidebarHtml = buildSidebarHtml(pages, p.slug, siteRoot, docsRoot, fromSlug);
 
@@ -832,10 +767,10 @@ function renderDocHtml(
 
   const footerRewritten = footerHtml
     .replace(/\b(href|src)="\.\/(#[^"]*)?"/g, (_, attrName, hash) => `${attrName}="${siteRoot}${hash ?? ""}"`)
-    .replace(/\b(href|src)="(favicon\.svg|favicon\.ico|favicon-48x48\.png|favicon-192x192\.png|apple-touch-icon\.png|icon-512\.png|app\/|download\.html|sync|support|compare|vs\/[a-z0-9-]+|terms|privacy|refunds|creators|llms\.txt|llms-full\.txt|docs\/[^"]*)"/g, `$1="${siteRoot}$2"`);
+    .replace(/\b(href|src)="(favicon\.svg|favicon\.ico|favicon-48x48\.png|favicon-192x192\.png|apple-touch-icon\.png|icon-512\.png|app\/|download\.html|sync|support|tutorials|gallery|compare|for|vs\/[a-z0-9-]+|terms|privacy|refunds|creators|llms\.txt|llms-full\.txt|screenshots\.json|docs\/[^"]*)"/g, `$1="${siteRoot}$2"`);
 
   const titleTag = p.slug === "index" ? "Etude Documentation — Guides, Card Types, CLI & MCP" : `${p.title} · Etude Docs`;
-  const ldTags = schemas.map((obj) => `<script type="application/ld+json">${safeJsonLd(obj)}</script>`).join("\n");
+
 
   const html = `<!doctype html>
 <html lang="en" data-theme="dark" data-site-root="${siteRoot}" data-locale-root="${siteRoot}" data-docs-root="${docsRoot}" data-md-url="${mdRelHref}">
@@ -845,17 +780,9 @@ function renderDocHtml(
 <title>${escAttr(titleTag)}</title>
 <meta name="description" content="${escAttr(p.description)}">
 <meta name="theme-color" content="#0d0e10" id="meta-theme">
-<meta property="og:type" content="${p.slug === "index" ? "website" : "article"}">
-<meta property="og:site_name" content="Etude">
-<meta property="og:locale" content="en_US">
-<meta property="og:title" content="${escAttr(titleTag)}">
-<meta property="og:description" content="${escAttr(p.description)}">
-<meta property="og:url" content="${canonicalUrl}">
-<meta property="og:image" content="${SITE_ORIGIN}/assets/og.png">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="canonical" href="${canonicalUrl}">
-<link rel="alternate" type="text/markdown" title="${escAttr(p.title)} (Markdown)" href="${mdAbsUrl}">
-<link rel="describedby" type="text/plain" title="Etude LLM Documentation Index" href="${SITE_ORIGIN}/llms.txt">
+${head({ path: docCanonicalPath(p.slug), title: titleTag, description: p.description, markdown: docMarkdownPath(p.slug), date: p.lastUpdated,
+  parents: p.slug === "index" ? [] : p.isCliGroup ? [["Documentation", "/docs/"], ["CLI Reference", "/docs/cli"]] : [["Documentation", "/docs/"]],
+  kind: p.schema === "collection" ? "CollectionPage" : "TechArticle", faq: faqItems, steps: p.schema === "howto" ? howToSteps : [] })}
 <link rel="icon" href="${siteRoot}favicon.ico" sizes="48x48">
 <link rel="icon" type="image/svg+xml" href="${siteRoot}favicon.svg">
 <link rel="icon" type="image/png" sizes="48x48" href="${siteRoot}favicon-48x48.png">
@@ -867,7 +794,6 @@ function renderDocHtml(
 <link rel="stylesheet" href="${siteRoot}assets/pages.css">
 <link rel="stylesheet" href="${siteRoot}assets/docs.css">
 <link rel="stylesheet" href="${siteRoot}assets/mobile.css">
-${ldTags}
 <script>(function(){try{var t=localStorage.getItem("etude.site.theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var m=document.getElementById("meta-theme");if(m)m.content=t==="dark"?"#0d0e10":"#ffffff";}}catch(e){}})();</script>
 <script type="module" src="${siteRoot}assets/page.js"></script>
 <script type="module" src="${siteRoot}assets/docs.js"></script>
@@ -888,11 +814,7 @@ ${ldTags}
     </nav>
     <div class="nav-end">
       <a class="nav-gh" href="${REPO_URL}" aria-label="Etude on GitHub"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
-      <a class="btn btn-ghost btn-sm nav-open" href="${siteRoot}app/">Web app</a>
-      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch color theme" title="Switch light / dark theme">
-        <svg class="ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-        <svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-      </button>
+      <a class="nav-donate" href="https://ko-fi.com/jhca" target="_blank" rel="noopener noreferrer" aria-label="Support Etude on Ko-fi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg><span>Donate</span></a>
       <a class="btn btn-sm nav-mobile-app" href="${siteRoot}app/">Open app</a>
       <a class="btn btn-primary btn-sm nav-dl" href="${siteRoot}download.html">Download</a>
       <button type="button" class="nav-menu-btn" data-nav-toggle aria-expanded="false" aria-controls="nav-drawer" aria-label="Menu">
@@ -992,6 +914,7 @@ function buildRedirectHtml(target: string, title = "Etude Documentation"): strin
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex, follow">
 <title>Redirecting to ${escAttr(title)}…</title>
 <meta http-equiv="refresh" content="0; url=${escAttr(target)}">
 <link rel="canonical" href="${SITE_ORIGIN}${target}">
@@ -1009,7 +932,7 @@ function buildDocsLlmsTxt(pages: DocPage[], version: string): string {
   const lines: string[] = [
     `# Etude Documentation (v${version})`,
     "",
-    `> Official user and developer documentation for Etude (v${version}) — free, open-source (AGPL-3.0), local-first spaced-repetition flashcards (FSRS-6), Markdown notebooks, programmable HTML/CSS/JS card types, AI grading, 356+ CLI commands, HTTP API, and MCP server.`,
+    `> Official user and developer documentation for Etude (v${version}) — free, open-source (AGPL-3.0), intuitive, gamified spaced-repetition flashcards (FSRS-6), local-first Markdown notebooks & databases, built-in Ask AI guide, 9 bilingual tutorials, programmable HTML/CSS/JS card types, 410+ CLI commands, HTTP API, and 21-tool MCP server.`,
     "",
     `- Full single-file corpus: ${SITE_ORIGIN}/llms-full.txt`,
     `- Root site summary: ${SITE_ORIGIN}/llms.txt`,
@@ -1054,8 +977,6 @@ function buildDocsSitemapMd(pages: DocPage[], version: string): string {
 }
 
 function buildLlmsFullTxt(pages: DocPage[], version: string, baseLlmsTxt: string): string {
-  const mainPages = pages.filter((p) => !p.isCliGroup);
-  const cliPages = pages.filter((p) => p.isCliGroup);
   const parts: string[] = [
     `# Etude — Complete Documentation Corpus (v${version})`,
     "",
@@ -1074,7 +995,7 @@ function buildLlmsFullTxt(pages: DocPage[], version: string, baseLlmsTxt: string
     baseLlmsTxt.trim(),
   ];
 
-  for (const p of mainPages) {
+  for (const p of pages) {
     parts.push(
       "",
       "---",
@@ -1086,23 +1007,9 @@ function buildLlmsFullTxt(pages: DocPage[], version: string, baseLlmsTxt: string
       "",
       `> ${p.description}`,
       "",
-      p.bodyMd
-        .replaceAll("{{VERSION}}", version)
-        .replace(/^:::cards\n([\s\S]*?)^:::\s*$/gm, (_, block: string) => block.trim() + "\n"),
+      markdownBody(p, version),
     );
   }
-
-  parts.push(
-    "",
-    "---",
-    "",
-    "# Per-Group CLI Reference URLs",
-    "",
-    "Full flag-by-flag reference for every CLI command group is published as clean Markdown at:",
-    "",
-    ...cliPages.map((p) => `- **${p.title}** (${p.cliCount} commands): ${SITE_ORIGIN}${docMarkdownPath(p.slug)}`),
-    "",
-  );
 
   return parts.join("\n");
 }
@@ -1114,7 +1021,9 @@ function verifyInternalLinks(outDir: string, docsOutDir: string, pages: DocPage[
     if (!clean || /^(https?:|mailto:|tel:|javascript:)/.test(clean)) return null;
     const baseDir = fromSlug.includes("/") ? join(docsOutDir, dirname(fromSlug)) : docsOutDir;
     const candidate = clean.startsWith("/") ? join(outDir, clean.slice(1)) : join(baseDir, clean);
-    const relFromOut = candidate.startsWith(outDir) ? candidate.slice(outDir.length + 1).replace(/\/$/, "") : "";
+    const relFromOut = candidate.startsWith(outDir)
+      ? candidate.slice(outDir.length + 1).replace(/\\/g, "/").replace(/\/$/, "")
+      : "";
     if (relFromOut === "app" || relFromOut.startsWith("app/")) return null;
     if (existsSync(candidate)) return null;
     if (existsSync(`${candidate}.html`)) return null;
@@ -1156,14 +1065,15 @@ export function buildDocsSite(opts: {
   outDir: string;
   footerHtml: string;
   version: string;
+  mirrors?: Map<string, string>;
 }): BuiltDocsResult {
-  const { siteDir, outDir, footerHtml, version } = opts;
+  const { siteDir, outDir, footerHtml, version, mirrors = new Map<string, string>() } = opts;
   const docsSrcDir = join(siteDir, "docs");
   const docsOutDir = join(outDir, "docs");
   const cliOutDir = join(docsOutDir, "cli");
   mkdirSync(cliOutDir, { recursive: true });
 
-  const today = new Date().toISOString().slice(0, 10);
+  const cliDate = modified("src/cli/registry.ts", "src/cli/commands");
   const curatedPages: DocPage[] = [];
 
   if (existsSync(docsSrcDir)) {
@@ -1179,14 +1089,14 @@ export function buildDocsSite(opts: {
         order: Number(meta.order ?? 99),
         kicker: meta.kicker || meta.section,
         schema: (meta.schema as DocPage["schema"]) || "article",
-        lastUpdated: meta["last-updated"] || today,
+        lastUpdated: meta["last-updated"] || modified(`site/docs/${file}`),
         editPath: meta.source || `site/docs/${file}`,
         bodyMd: body,
       });
     }
   }
 
-  const cliPages = buildCliPages(version, today);
+  const cliPages = buildCliPages(version, cliDate);
   const allMain = [...curatedPages, cliPages[0]].sort((a, b) => {
     const si = SECTION_ORDER.indexOf(a.section as (typeof SECTION_ORDER)[number]);
     const sj = SECTION_ORDER.indexOf(b.section as (typeof SECTION_ORDER)[number]);
@@ -1242,8 +1152,15 @@ export function buildDocsSite(opts: {
   writeFileSync(join(docsOutDir, "sitemap.md"), buildDocsSitemapMd(allPages, version));
 
   const rootLlmsPath = join(outDir, "llms.txt");
-  const rootLlmsTxt = existsSync(rootLlmsPath) ? readFileSync(rootLlmsPath, "utf8") : "";
-  const fullCorpus = buildLlmsFullTxt(allPages, version, rootLlmsTxt);
+  const overview = readFileSync(rootLlmsPath, "utf8").trim()
+    .replaceAll("{{RELEASES}}", releases).replaceAll("{{LANGUAGES}}", languages.length.toString())
+    .replaceAll("{{COMMANDS}}", COMMANDS.filter(c => !c.legacy).length.toString());
+  const rootLlmsTxt = [overview, "", "## Product pages and guides", "",
+    ...[...mirrors].map(([path, body]) => `- [${body.split("\n")[0].replace(/^# /, "")}](${SITE_ORIGIN}${path})`),
+    "", "## Documentation", "", ...allPages.map(p => `- [${p.title}](${SITE_ORIGIN}${docMarkdownPath(p.slug)})`), ""].join("\n");
+  writeFileSync(rootLlmsPath, rootLlmsTxt);
+  const guides = [...mirrors].map(([path, body]) => `Source: ${SITE_ORIGIN}${path}\n\n${body}`).join("\n---\n\n");
+  const fullCorpus = buildLlmsFullTxt(allPages, version, `${overview}\n\n---\n\n${guides}`);
   writeFileSync(join(outDir, "llms-full.txt"), fullCorpus);
 
   const wellKnownDir = join(outDir, ".well-known");
@@ -1260,13 +1177,7 @@ export function buildDocsSite(opts: {
   // Verify every relative link inside all generated docs pages
   verifyInternalLinks(outDir, docsOutDir, allPages);
 
-  const sitemapEntries = allPages.map((p) => ({
-    url: `${SITE_ORIGIN}${docCanonicalPath(p.slug)}`,
-    priority: p.slug === "index" ? "0.9" : p.isCliGroup ? "0.6" : p.section === "Start here" ? "0.8" : "0.7",
-  }));
-
   return {
-    sitemapEntries,
     htmlDirs: [docsOutDir, cliOutDir],
     pageCount: allPages.length,
     cliGroupCount: cliGroups.length,

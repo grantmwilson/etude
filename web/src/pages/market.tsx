@@ -2,16 +2,16 @@
 // Discover is a featured entry and one shelf per kind; each entry opens its own page (?entry=kind/id).
 // Themes can be tried on: the whole app repaints until you keep it or take it off. Publish opens a pull
 // request with the user's GitHub CLI.
+import { Action, ChoiceContent, ChoiceTrigger, Field, SearchField, PageTitle } from "@/components/ui/workspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownUp, Blocks, Check, ChevronLeft, ChevronRight, CloudDownload, Download, ExternalLink, Eye, GitPullRequest, GraduationCap, Hourglass, Layers, Loader2, Palette, Puzzle, RefreshCw, Search, Upload, X } from "lucide-react";
+import { ArrowDownUp, Blocks, Check, ChevronLeft, ChevronRight, CloudDownload, Download, ExternalLink, Eye, GitPullRequest, GraduationCap, Hourglass, Layers, Loader2, Palette, Puzzle, RefreshCw, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Field, Page } from "@/components/page";
+import { Select, SelectItem, SelectValue } from "@/components/ui/select";
+import { Field as FormRow, Page } from "@/components/page";
 import { fmtFixed, fmtList, fmtNumber, t, useI18n } from "@/lib/i18n";
 import { ThemeMiniature, ThemeSwatches } from "@/components/settings-theme-preview";
 import { CardPreview } from "@/components/card-preview";
@@ -27,6 +27,7 @@ import { useMarketStats } from "@/lib/market-social";
 import { HArrows, nearestIndex, useHScroll } from "@/lib/hscroll";
 import { applyTheme, currentTheme, setPreviewing, type Theme } from "@/lib/theme";
 import { navigate, useLocation } from "@/lib/router";
+import { announceDataChange } from "@/lib/agent-events";
 import { cn } from "@/lib/utils";
 import { serverless } from "@/lib/native";
 import { LibraryView, PaidDetail, prefetchPaidGallery, SellingView, usePaidIndex } from "@/components/market-paid";
@@ -71,21 +72,38 @@ function firstSentence(d: string, max = 96) {
   if (s.length > max) s = s.slice(0, max - 3).replace(/\s\S*$/, "") + "…";
   return s;
 }
+function deckCountSegments(items: number, cards: unknown, hasCustomTypes: boolean): string[] {
+  const cardCount = typeof cards === "number" && Number.isFinite(cards) && cards > 0 ? cards : null;
+  if (cardCount != null && cardCount !== items) {
+    return [
+      t("editor.common.itemCount", { count: items, n: fmtNumber(items) }),
+      t("market.count.cards", { count: cardCount, n: fmtNumber(cardCount) }),
+    ];
+  }
+  if (hasCustomTypes) {
+    return [t("editor.common.itemCount", { count: items, n: fmtNumber(items) })];
+  }
+  return [t("market.count.cards", { count: items, n: fmtNumber(items) })];
+}
+
 function itemMeta(it: AnyItem): string {
   if (isSoon(it)) {
     return it.e.facts.slice(0, 2).map((f) => `${f.value} ${f.label.toLowerCase()}`).join(" · ") || t("market.shelf.comingSoonTitle");
   }
   if (it.paid) {
-    const n = it.e.summary?.items ?? 0;
+    const s = it.e.summary as { items?: number; cards?: number; types?: unknown[] } | undefined;
+    const n = s?.items ?? 0;
     const by = isOfficial(it.e.author, it.e.soldBy) ? "Etude" : it.e.author;
-    return `${t("market.count.cards", { count: n, n: fmtNumber(n) })} · ${by}`;
+    return `${deckCountSegments(n, s?.cards, (s?.types?.length ?? 0) > 0).join(" · ")} · ${by}`;
   }
   return metaLine(it.e);
 }
 function openInstalledEntry(e: MarketEntry) {
   const s = s_(e);
-  if (e.kind === "deck") navigate(`/deck?name=${encodeURIComponent(s.decks[0])}`);
-  else if (e.kind === "course") navigate(`/course?id=${encodeURIComponent(e.installedIds[0] ?? e.id)}`);
+  if (e.kind === "deck") {
+    const name = e.installedIds[0] ?? s.decks[0];
+    navigate(name ? `/deck?name=${encodeURIComponent(name)}` : "/?library=1");
+  } else if (e.kind === "course") navigate(`/course?id=${encodeURIComponent(e.installedIds[0] ?? e.id)}`);
   else if (e.kind === "plugin") navigate("/settings#plugins");
   else if (e.kind === "theme") navigate("/settings#appearance");
   else navigate(`/types/${encodeURIComponent(s.types[0].id)}`);
@@ -118,7 +136,7 @@ function metaLine(e: MarketEntry): string {
     return n > 0 ? t("market.meta.courseWithLessons", { count: n, n: fmtNumber(n) }) : t("market.meta.interactiveCourse");
   }
   const p = parts(s.decks).length;
-  const segments = [t("market.count.cards", { count: s.items, n: fmtNumber(s.items) })];
+  const segments = deckCountSegments(Number(s.items ?? 0), s.cards, Array.isArray(s.types) && s.types.length > 0);
   if (p > 1) segments.push(t("market.count.parts", { count: p, n: fmtNumber(p) }));
   if (s.watch) segments.push(t("market.meta.tour"));
   return segments.join(" · ");
@@ -158,20 +176,24 @@ export function MarketPage() {
   const [publishing, setPublishing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const loadVersion = useRef(0);
 
   const load = useCallback(async (refresh = false) => {
+    const version = ++loadVersion.current;
     setRefreshing(refresh);
     try {
       const d = await api.market(refresh);
+      if (version !== loadVersion.current) return null;
       setData(d);
       setError(null);
       return d;
     } catch (e) {
-      setError((e as Error).message);
+      if (version === loadVersion.current) setError((e as Error).message);
       return null;
     } finally {
-      setRefreshing(false);
+      if (version === loadVersion.current) setRefreshing(false);
     }
   }, []);
   useEffect(() => {
@@ -232,8 +254,9 @@ export function MarketPage() {
   const soon = useMemo<Soon[]>(() => (canShowPurchases() && !freeOnly ? (data?.comingSoon ?? []).map((e): Soon => ({ paid: false, soon: true, key: `soon/${e.id}`, e: { ...e, author: "Etude", installed: null } })) : []), [data, freeOnly]);
   const openSoon = useMemo(() => (want?.startsWith("soon/") ? soon.find((x) => x.e.id === want.slice(5))?.e ?? null : null), [soon, want]);
   // Keys are the ?entry= value: kind/id, paid/<listing> or soon/<id>.
-  const open = (it: AnyItem) => navigate(`/market?entry=${it.key}`);
-  const leaveDetail = () => navigate(listUrl(filter, sort));
+  const list = listUrl(filter, sort);
+  const open = useCallback((it: AnyItem) => navigate(`${list}${list.includes("?") ? "&" : "?"}entry=${it.key}`), [list]);
+  const leaveDetail = () => navigate(list);
 
   // ---- authors you hid: left out of every list here (Discover, shelves, search); Yours and a direct link still reach them.
   const hiddenAuthors = data?.hiddenAuthors ?? [];
@@ -272,11 +295,45 @@ export function MarketPage() {
     for (const it of [...items, ...soon]) (c.all++, c[kindOf(it)]++);
     return c;
   }, [items, soon]);
-  const sorted = <T extends AnyItem>(list: T[]) => [...list].sort((a, b) => featRank(a.key, !!a.e.installed, kindOf(a)) - featRank(b.key, !!b.e.installed, kindOf(b)));
+  const sorted = useCallback(<T extends AnyItem>(list: T[]) => [...list].sort((a, b) => featRank(a.key, !!a.e.installed, kindOf(a)) - featRank(b.key, !!b.e.installed, kindOf(b))), []);
   // Curated order first, then the chosen sort on top of it (stable, so ties and entries without counts stay curated).
-  const ordered = <T extends AnyItem>(list: T[], by: MarketSort) =>
-    sortMarket(sorted(list), by, (it) => ({ name: it.e.name, updated: "updated" in it.e ? it.e.updated : undefined, downloads: stats[it.key]?.downloads, likes: stats[it.key]?.likes }));
-  const shown = useMemo(() => ordered([...items, ...soon].filter((it) => (filter === "all" || kindOf(it) === filter) && matches(it.e, words(query))), sort), [items, soon, filter, query, sort, stats]);
+  const ordered = useCallback(
+    <T extends AnyItem>(list: T[], by: MarketSort) =>
+      sortMarket(sorted(list), by, (it) => ({ name: it.e.name, updated: "updated" in it.e ? it.e.updated : undefined, downloads: stats[it.key]?.downloads, likes: stats[it.key]?.likes })),
+    [sorted, stats],
+  );
+  const shown = useMemo(() => ordered([...items, ...soon].filter((it) => (filter === "all" || kindOf(it) === filter) && matches(it.e, words(query))), sort), [items, soon, filter, query, sort, ordered]);
+  const shelves = useMemo(() => {
+    const freeDecks: Item[] = [];
+    const freeCourses: Item[] = [];
+    const paidItems: Item[] = [];
+    const freeTypes: Item[] = [];
+    const freePlugins: Item[] = [];
+    const freeThemes: Item[] = [];
+    for (const it of items) {
+      if (it.paid) {
+        paidItems.push(it);
+      } else if (it.e.kind === "deck") {
+        freeDecks.push(it);
+      } else if (it.e.kind === "course") {
+        freeCourses.push(it);
+      } else if (it.e.kind === "type") {
+        freeTypes.push(it);
+      } else if (it.e.kind === "plugin") {
+        freePlugins.push(it);
+      } else if (it.e.kind === "theme") {
+        freeThemes.push(it);
+      }
+    }
+    return {
+      decks: ordered(freeDecks, DEFAULT_MARKET_SORT),
+      courses: sorted(freeCourses),
+      paid: paidItems,
+      types: sorted(freeTypes),
+      plugins: sorted(freePlugins),
+      themes: sorted(freeThemes),
+    };
+  }, [items, ordered, sorted]);
   // Featured: paid decks (Human Anatomy 3D, etc.) always lead, then the free picks in FEATURED order, then the most
   // liked of the rest, up to eight. Only entries with a cover, so every card has a picture.
   const featured = useMemo(() => {
@@ -293,7 +350,10 @@ export function MarketPage() {
   const setSort = (s: MarketSort) => navigate(listUrl(filter, s), { replace: true });
   const sortLabel: Record<MarketSort, string> = { popular: t("market.sort.popular"), liked: t("market.sort.liked"), new: t("market.sort.new"), name: t("market.sort.name") };
   const tabLabel: Record<Tab, string> = { browse: t("market.tab.discover"), library: t("market.tab.yours"), selling: t("market.tab.selling") };
-  const yoursCount = (data?.entries ?? []).filter((e) => e.installed && e.kind !== "theme").length + paid.entries.filter((e) => e.owned).length;
+  const yoursCount = useMemo(
+    () => (data?.entries ?? []).filter((e) => e.installed && e.kind !== "theme").length + paid.entries.filter((e) => e.owned).length,
+    [data?.entries, paid.entries],
+  );
   const detail = !!want && (openFree || openPaid || openSoon);
 
   // Warm the lead featured entry's showcase gallery right after Browse loads so opening it is instant.
@@ -312,7 +372,7 @@ export function MarketPage() {
   const handleQuickAction = useCallback(async (it: AnyItem) => {
     if (isSoon(it)) return void open(it);
     if (it.paid) {
-      if (it.e.installed === "installed") return void navigate("/");
+      if (it.e.installed === "installed") return void navigate("/?library=1");
       return void open(it);
     }
     const f = it.e;
@@ -326,8 +386,13 @@ export function MarketPage() {
     try {
       const r = await api.marketInstall(f.id, f.kind);
       if (f.kind === "plugin") notifyPluginsChanged();
+      if (f.kind === "deck") announceDataChange();
       toast.success(r.result === "updated" ? t("market.toast.updatedEntry", { name: f.name }) : t("market.toast.installedEntry", { name: f.name }), {
-        description: f.kind === "deck" || f.kind === "course" ? t("market.toast.inLibrary") : undefined,
+        description: f.kind === "deck" && r.report?.items
+          ? installDescription("deck", r.report, false)
+          : f.kind === "deck" || f.kind === "course"
+            ? t("market.toast.inLibrary")
+            : undefined,
       });
       void load(true);
       void reloadStats();
@@ -336,33 +401,38 @@ export function MarketPage() {
     } finally {
       setBusyKey(null);
     }
-  }, [load, reloadStats, t]);
+  }, [load, reloadStats, t, open]);
 
   // "/" searches; Esc takes a theme off, then leaves an entry's page.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      const typing = !!el?.closest?.("input, textarea, select, [contenteditable=true]");
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey) return;
+      if (rootRef.current?.closest("[inert], .notes-split.is-multi .note-pane:not(.is-focus)")) return;
+      const el = e.target instanceof Element ? e.target : document.activeElement;
+      const typing = !!el?.closest("input, textarea, select, [contenteditable], [role=textbox], .cm-editor");
       // An open dialog or menu (the entry's …) takes Escape for itself.
-      if (document.querySelector("[role=dialog], [role=menu]")) return;
+      if (document.querySelector("[role=dialog], [role=alertdialog], [role=menu], [role=listbox], dialog[open]")) return;
       if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && tab === "browse" && !detail) {
         e.preventDefault();
         searchRef.current?.focus();
       } else if (e.key === "Escape") {
-        if (typing) return void el!.blur();
+        if (typing) {
+          if (el === searchRef.current) searchRef.current?.blur();
+          return;
+        }
         if (trying) return void (e.preventDefault(), takeOff());
         if (detail) return void (e.preventDefault(), leaveDetail());
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [tab, detail, trying, takeOff, filter]);
+  }, [tab, detail, trying, takeOff, list]);
 
   const tryBar = trying && (
     <div className="mk-trybar" role="status" data-tryon={trying.id}>
       <span><ThemeSwatches theme={s_(trying).theme} />{withSlot(t("market.tryBar.tryingOn", { name: "\0" }), <b className="truncate">{trying.name}</b>)}</span>
-      <Button variant="outline" onClick={takeOff} data-tryoff>{t("market.tryBar.takeOff")}</Button>
-      <Button onClick={() => void keep()} disabled={keeping} data-keep>{keeping && <Loader2 className="size-4 animate-spin" />}{t("market.tryBar.keep")}</Button>
+      <Action variant="outline" onClick={takeOff} data-tryoff>{t("market.tryBar.takeOff")}</Action>
+      <Action onClick={() => void keep()} disabled={keeping} data-keep>{keeping && <Loader2 className="size-4 animate-spin" />}{t("market.tryBar.keep")}</Action>
     </div>
   );
 
@@ -397,44 +467,39 @@ export function MarketPage() {
   } else {
     body = (
       <>
+        {tab !== "browse" && (
+          <button type="button" className="mk-ghost-btn mk-back-top" onClick={() => setTab("browse")}>
+            <ChevronLeft className="size-4" />Market
+          </button>
+        )}
         <header className="mk-head-bar">
-          <div className="min-w-0 flex-1">
-            {tab !== "browse" && (
-              <button type="button" className="mk-ghost-btn mk-back-top" onClick={() => setTab("browse")}>
-                <ChevronLeft className="size-4" />
-                Market
-              </button>
-            )}
-            <h1 className="mk-serif">{tab === "browse" ? "Market" : tabLabel[tab]}</h1>
-          </div>
+          <PageTitle>{tab === "browse" ? "Market" : tabLabel[tab]}</PageTitle>
           <div className="mk-head-actions" data-market-tabs>
             {tab === "browse" && (
-              <label className="mk-search">
-                <Search className="size-[15px]" />
-                <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("market.search.ariaLabel")} aria-label={t("market.search.ariaLabel")} autoComplete="off" />
-                {query && <button type="button" aria-label={t("market.search.clear")} onClick={() => (setQuery(""), searchRef.current?.focus())}><X className="size-3.5" /></button>}
-              </label>
+              <SearchField containerClassName="mk-search" ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("market.search.ariaLabel")} aria-label={t("market.search.ariaLabel")} autoComplete="off" aria-keyshortcuts="/"
+                clear={query ? { label: t("market.search.clear"), run: () => setQuery("") } : undefined} />
             )}
             {tab !== "library" && (
-              <button type="button" className="mk-ghost-btn" onClick={() => setTab("library")}>
+              <Action variant="ghost" onClick={() => setTab("library")}>
                 {tabLabel.library}
-                {yoursCount > 0 && <span className="mk-ghost-count">{yoursCount}</span>}
-              </button>
+                {yoursCount > 0 && <span className="mk-ghost-count">{fmtNumber(yoursCount)}</span>}
+              </Action>
             )}
             {tabs.includes("selling") && tab !== "selling" && (
-              <button type="button" className="mk-ghost-btn" onClick={() => setTab("selling")}>
+              <Action variant="ghost" onClick={() => setTab("selling")}>
                 {tabLabel.selling}
-              </button>
+              </Action>
             )}
             {tab === "browse" && !serverless() && (
-              <button type="button" className="mk-ghost-btn max-md:w-9 max-md:px-0" onClick={() => setPublishing(true)} aria-label={t("market.action.publish")}>
+              <Action variant="ghost" className="mk-publish" onClick={() => setPublishing(true)} aria-label={t("market.action.publish")}>
                 <Upload className="size-4" />
                 <span className="max-md:hidden">{t("market.action.publish")}</span>
-              </button>
+              </Action>
             )}
-            <button type="button" className="mk-ghost-btn mk-ghost-icon" aria-label={t("market.action.refresh")} onClick={() => load(true)} disabled={refreshing}>
+            <Action icon variant="ghost" aria-label={t("market.action.refresh")} onClick={() => load(true)} disabled={refreshing}>
               <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
-            </button>
+            </Action>
           </div>
         </header>
 
@@ -462,7 +527,7 @@ export function MarketPage() {
                   type="button"
                   aria-pressed="true"
                   onClick={() => navigate(listUrl(filter, sort, false), { replace: true })}
-                  className="inline-flex items-center gap-1"
+                  className="mk-free-only"
                 >
                   <span>{t("home.market.freeOnlyChip")}</span>
                   <X className="size-3" aria-hidden="true" />
@@ -473,8 +538,15 @@ export function MarketPage() {
             {error ? (
               <section className="mk-panel mk-none">
                 <h3 className="mk-serif">{t("market.error.offlineTitle")}</h3>
-                <p>{t("market.error.offlineBody", { error })}</p>
-                <div className="flex flex-wrap items-center gap-3"><Button variant="outline" onClick={() => load(true)}>{t("market.action.tryAgain")}</Button><Button variant="ghost" onClick={() => setTab("library")}>{t("market.error.seeWhatYouHave")}</Button></div>
+                <p role="alert">{t("market.error.offlineBody", { error })}</p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Action variant="outline" disabled={refreshing} onClick={() => load(true)}>{t("market.action.retry")}</Action>
+                  {freeOnly ? (
+                    <Action variant="ghost" onClick={() => navigate("/start")}>{t("market.action.back")}</Action>
+                  ) : (
+                    <Action variant="ghost" onClick={() => setTab("library")}>{t("market.error.seeWhatYouHave")}</Action>
+                  )}
+                </div>
               </section>
             ) : !data ? (
               <div className="space-y-8" aria-busy="true">
@@ -507,8 +579,8 @@ export function MarketPage() {
                     <h3 className="mk-serif">{t("market.search.emptyTitle", { query })}</h3>
                     <p>{t("market.search.emptyBody")}</p>
                     <div className="flex flex-wrap items-center gap-3">
-                      <Button variant="outline" onClick={() => (setQuery(""), setFilter("all"))}>{t("market.search.clear")}</Button>
-                      {!serverless() && <Button variant="ghost" onClick={() => setPublishing(true)}>{t("market.search.publishOne")}</Button>}
+                      <Action variant="outline" onClick={() => (setQuery(""), setFilter("all"))}>{t("market.search.clear")}</Action>
+                      {!serverless() && <Action variant="ghost" onClick={() => setPublishing(true)}>{t("market.search.publishOne")}</Action>}
                     </div>
                   </section>
                 ) : (
@@ -522,19 +594,20 @@ export function MarketPage() {
                       {filter !== "all" && <button type="button" className="mk-ghost-btn h-8 px-3 text-[13px]" onClick={() => setFilter("all")}>{t("market.search.showEverything")}</button>}
                       {shown.length > 1 && (
                         <Select value={sort} onValueChange={(v) => setSort(v as MarketSort)}>
-                          <SelectTrigger size="sm" className="mk-sort ml-auto" aria-label={t("market.sort.label")} data-market-sort>
+                          <ChoiceTrigger className="mk-sort ml-auto" aria-label={t("market.sort.label")} data-market-sort>
                             <ArrowDownUp className="size-3.5" />
                             <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent position="popper" align="end">
+                          </ChoiceTrigger>
+                          <ChoiceContent align="end">
                             {MARKET_SORTS.map((s) => <SelectItem key={s} value={s}>{sortLabel[s]}</SelectItem>)}
-                          </SelectContent>
+                          </ChoiceContent>
                         </Select>
                       )}
                     </div>
                     <div className="mk-list-grid">
                       {shown.map((it) => (
-                        <AppStoreRow key={it.key} it={it} busy={busyKey === it.key} onOpen={() => open(it)} onQuickAction={() => void handleQuickAction(it)} divider />
+                        <AppStoreRow key={it.key} it={it} busy={busyKey === it.key} onOpen={() => open(it)}
+                          onQuickAction={freeOnly && kindOf(it) === "deck" ? undefined : () => void handleQuickAction(it)} divider />
                       ))}
                     </div>
                   </>
@@ -543,19 +616,19 @@ export function MarketPage() {
             ) : (
               <div key="mk-home" className="mk-tab-in">
                 <Featured items={featured} busyKey={busyKey} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} />
-                <AppStoreShelf title={t("market.filter.decks")} items={ordered(items.filter((it) => !it.paid && it.e.kind === "deck"), DEFAULT_MARKET_SORT)} busyKey={busyKey} onAll={() => setFilter("deck")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} data-decks-grid />
-                <AppStoreShelf title={t("market.filter.courses")} items={sorted(items.filter((it) => !it.paid && it.e.kind === "course"))} busyKey={busyKey} onAll={() => setFilter("course")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} />
+                <AppStoreShelf title={t("market.filter.decks")} items={shelves.decks} busyKey={busyKey} onAll={() => setFilter("deck")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} data-decks-grid />
+                <AppStoreShelf title={t("market.filter.courses")} items={shelves.courses} busyKey={busyKey} onAll={() => setFilter("course")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} />
                 <SpotlightShelf
                   title={canShowPurchases() ? t("market.shelf.paidDecksTitle") : t("market.shelf.yourDecksTitle")}
-                  items={items.filter((it) => it.paid)}
+                  items={shelves.paid}
                   busyKey={busyKey}
                   onOpen={open}
                   onQuickAction={(it) => void handleQuickAction(it)}
                   data-paid-section
                 />
-                <VisualShelf title={t("market.filter.types")} items={sorted(items.filter((it) => !it.paid && it.e.kind === "type"))} busyKey={busyKey} onAll={() => setFilter("type")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} />
-                {!isNativeApp() && <SpotlightShelf title={t("market.filter.plugins")} items={sorted(items.filter((it) => !it.paid && it.e.kind === "plugin"))} busyKey={busyKey} onAll={() => setFilter("plugin")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} />}
-                <VisualShelf title={t("market.filter.themes")} items={sorted(items.filter((it) => !it.paid && it.e.kind === "theme"))} busyKey={busyKey} onAll={() => setFilter("theme")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} themes />
+                <VisualShelf title={t("market.filter.types")} items={shelves.types} busyKey={busyKey} onAll={() => setFilter("type")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} />
+                {!isNativeApp() && <SpotlightShelf title={t("market.filter.plugins")} items={shelves.plugins} busyKey={busyKey} onAll={() => setFilter("plugin")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} />}
+                <VisualShelf title={t("market.filter.themes")} items={shelves.themes} busyKey={busyKey} onAll={() => setFilter("theme")} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} themes />
                 <SpotlightShelf title={t("market.shelf.comingSoonTitle")} items={soon} busyKey={busyKey} onOpen={open} onQuickAction={(it) => void handleQuickAction(it)} data-soon-section />
               </div>
             )}
@@ -573,13 +646,13 @@ export function MarketPage() {
   }
 
   return (
-    <Page wide className="mk-page">
+    <Page ref={rootRef} wide className="ui-page mk-page">
       {tryBar}
       {want && !detail && data && (!want.startsWith("paid/") || paid.loaded) ? (
         <section className="mk-panel mk-none">
           <h3 className="mk-serif">{t("market.notFound.title")}</h3>
           <p>{t("market.notFound.body")}</p>
-          <Button variant="outline" onClick={() => navigate("/market")}>{t("market.notFound.back")}</Button>
+          <Action variant="outline" onClick={leaveDetail}>{t("market.notFound.back")}</Action>
         </section>
       ) : want && !detail && !error ? (
         <div className="space-y-6" aria-busy="true">
@@ -706,7 +779,7 @@ function RowActionPill({ it, busy, onAction, tone = "surface" }: { it: AnyItem; 
 }
 
 /** One App Store list row: 56px squircle + title & 1-line subtitle + right pill CTA. */
-function AppStoreRow({ it, busy, onOpen, onQuickAction, divider }: { it: AnyItem; busy: boolean; onOpen(): void; onQuickAction(): void; divider?: boolean }) {
+function AppStoreRow({ it, busy, onOpen, onQuickAction, divider }: { it: AnyItem; busy: boolean; onOpen(): void; onQuickAction?(): void; divider?: boolean }) {
   const showSeal = !isSoon(it) && (it.paid ? isOfficial(it.e.author, it.e.soldBy) : it.e.kind !== "theme" && official(it.e.author));
   const subtitle = isSoon(it) ? it.e.tagline || itemMeta(it) : firstSentence(it.e.description, 72) || itemMeta(it);
   return (
@@ -729,14 +802,11 @@ function AppStoreRow({ it, busy, onOpen, onQuickAction, divider }: { it: AnyItem
           </div>
           <p className="mk-as-row-sub">{subtitle}</p>
         </div>
-        <RowActionPill
-          it={it}
-          busy={busy}
-          onAction={(e) => {
-            e.stopPropagation();
-            onQuickAction();
-          }}
-        />
+        {onQuickAction ? (
+          <RowActionPill it={it} busy={busy} onAction={(e) => { e.stopPropagation(); onQuickAction(); }} />
+        ) : (
+          <span className="mk-row-cta">{t("market.action.details")}</span>
+        )}
       </div>
     </div>
   );
@@ -1165,6 +1235,8 @@ function Yours({ data, showBought, onOpen, onChanged, onThemes }: { data: { sele
     try {
       for (const e of list) {
         const r = await api.marketInstall(e.id, e.kind, { use });
+        if (e.kind === "plugin") notifyPluginsChanged();
+        if (e.kind === "deck") announceDataChange();
         if (use && e.kind === "theme") {
           const themesRes = await api.themes();
           const sel = themesRes.themes.find((x) => x.id === r.ids[0]);
@@ -1218,7 +1290,7 @@ function Yours({ data, showBought, onOpen, onChanged, onThemes }: { data: { sele
         </div>
       </section>
       <section className="mk-lsec">
-        <div className="mk-lhead"><span>{t("market.filter.themes")}{themes.length > 0 && <i>{themes.length}</i>}</span><Button variant="ghost" size="sm" className="text-foreground" onClick={onThemes}>{t("market.yours.browseThemes")}</Button></div>
+        <div className="mk-lhead"><span>{t("market.filter.themes")}{themes.length > 0 && <i>{themes.length}</i>}</span><Action variant="ghost" className="text-foreground" onClick={onThemes}>{t("market.yours.browseThemes")}</Action></div>
         <div className="mk-panel mk-list">
           {themes.length === 0 && <div className="px-3 py-3 text-sm text-muted-foreground">{t("market.yours.noThemes", { name: currentTheme().name })}</div>}
           {themes.map((e) => {
@@ -1241,10 +1313,31 @@ function Yours({ data, showBought, onOpen, onChanged, onThemes }: { data: { sele
 
 // ------------------------------------------------------------------ detail
 
+function installDescription(kind: MarketKind, report: Awaited<ReturnType<typeof api.marketInstall>>["report"], use: boolean) {
+  if (kind === "theme") return use ? t("market.toast.themeOnNow") : t("market.toast.themePickSettings");
+  if (kind === "course") return t("market.toast.courseInLibrary");
+  if (kind === "plugin") return report.pausedForPermissions ? t("market.toast.pluginPaused") : t("market.toast.pluginManage");
+  const { created, updated } = report.items;
+  const typesCreated = report.types.created;
+  const base = typesCreated
+    ? t("market.toast.itemsAndTypesReport", { count: updated, created: fmtNumber(created), updated: fmtNumber(updated), types: t("market.count.cardTypes", { count: typesCreated, n: fmtNumber(typesCreated) }) })
+    : t("market.toast.itemsReport", { count: updated, created: fmtNumber(created), updated: fmtNumber(updated) });
+  const cardsCreated = typeof report.cardsCreated === "number" && Number.isFinite(report.cardsCreated) ? report.cardsCreated : 0;
+  if (cardsCreated > 0 && cardsCreated !== created) {
+    const cardsLabel = t("market.count.cards", { count: cardsCreated, n: fmtNumber(cardsCreated) });
+    return `${base.replace(/\.$/, "")} (${cardsLabel}).`;
+  }
+  return base;
+}
+
 function EntryDetail({ entry, all, repo, inUse, trying, signedIn, menu, notice, onTry, onKeep, onBack, onOpen, onInstalled }: { entry: MarketEntry; all: MarketEntry[]; repo: string; inUse: boolean; trying: boolean; signedIn: boolean; menu: React.ReactNode; notice: React.ReactNode; onTry(): void; onKeep(): void; onBack(): void; onOpen(e: MarketEntry): void; onInstalled(): void }) {
   const { t } = useI18n();
   const [file, setFile] = useState<MarketFile | null>(null);
   const [busy, setBusy] = useState<null | "install" | "use">(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const { params } = useLocation();
+  const starter = entry.kind === "deck" && params.get("filter") === "free";
+  const actionsRef = useRef<HTMLDivElement>(null);
   const s = s_(entry);
   const sKey = `${entry.kind}/${entry.id}`;
   const [stats, setStats] = useEntryStats(sKey);
@@ -1254,6 +1347,8 @@ function EntryDetail({ entry, all, repo, inUse, trying, signedIn, menu, notice, 
   }, [entry.kind, entry.id, t]);
 
   const install = async (use = false) => {
+    if (busy) return;
+    const from = location.href;
     setBusy(use ? "use" : "install");
     try {
       const r = await api.marketInstall(entry.id, entry.kind, { use });
@@ -1263,40 +1358,38 @@ function EntryDetail({ entry, all, repo, inUse, trying, signedIn, menu, notice, 
         if (sel) applyTheme(sel);
       }
       if (entry.kind === "plugin") notifyPluginsChanged();
-      const created = r.report.items.created;
-      const updated = r.report.items.updated;
-      const typesCreated = r.report.types.created;
       toast.success(r.result === "unchanged" ? t(ALREADY_LATEST_KEY[entry.kind]) : r.result === "updated" ? t("market.toast.updatedEntry", { name: entry.name }) : t("market.toast.installedEntry", { name: entry.name }), {
-        description:
-          entry.kind === "theme"
-            ? use ? t("market.toast.themeOnNow") : t("market.toast.themePickSettings")
-            : entry.kind === "course"
-              ? t("market.toast.courseInLibrary")
-              : entry.kind === "plugin"
-                ? r.report?.pausedForPermissions ? t("market.toast.pluginPaused") : t("market.toast.pluginManage")
-                : typesCreated
-                  ? t("market.toast.itemsAndTypesReport", { count: updated, created: fmtNumber(created), updated: fmtNumber(updated), types: t("market.count.cardTypes", { count: typesCreated, n: fmtNumber(typesCreated) }) })
-                  : t("market.toast.itemsReport", { count: updated, created: fmtNumber(created), updated: fmtNumber(updated) }),
+        description: installDescription(entry.kind, r.report, use),
       });
-      onInstalled();
+      setInstallError(null);
+      if (entry.kind === "deck") announceDataChange();
+      // Respect a Back while downloading. Deck Overview decides whether to offer Study or Watch.
+      if (starter && location.href === from && actionsRef.current?.isConnected) {
+        openInstalledEntry({ ...entry, installedIds: r.ids });
+      } else {
+        onInstalled();
+      }
     } catch (e) {
-      toast.error(t("market.toast.installFailed"), { description: (e as Error).message });
+      if (starter) setInstallError((e as Error).message || t("market.error.requestFailed"));
+      else toast.error(t("market.toast.installFailed"), { description: (e as Error).message });
     } finally {
       setBusy(null);
     }
   };
 
-  const goTo = () => {
-    if (entry.kind === "deck") navigate(`/deck?name=${encodeURIComponent(s.decks[0])}`);
-    else if (entry.kind === "course") navigate(`/course?id=${encodeURIComponent(entry.installedIds[0] ?? entry.id)}`);
-    else if (entry.kind === "type") navigate(`/types/${encodeURIComponent(s.types[0].id)}`);
-    else if (entry.kind === "plugin") navigate("/settings#plugins");
-    else navigate("/settings#appearance");
-  };
+  const goTo = () => openInstalledEntry(entry);
 
   const spin = <Loader2 className="size-4 animate-spin" />;
   let actions: React.ReactNode;
-  if (entry.kind === "theme") {
+  if (starter && installError) {
+    actions = (
+      <>
+        <p role="alert" className="basis-full text-sm text-danger [overflow-wrap:anywhere]">{t("market.toast.installFailed")} {installError}</p>
+        <Action disabled={!!busy} onClick={() => install(false)}>{busy && spin}{t("market.action.retry")}</Action>
+        <Action variant="ghost" onClick={onBack}>{t("market.action.back")}</Action>
+      </>
+    );
+  } else if (entry.kind === "theme") {
     actions = (
       <>
         {inUse ? (
@@ -1326,7 +1419,7 @@ function EntryDetail({ entry, all, repo, inUse, trying, signedIn, menu, notice, 
   } else {
     actions = (
       <Button className="mk-big gap-2" disabled={!!busy} onClick={() => install(false)} data-install={entry.id}>
-        {busy ? spin : <Download className="size-4" />}{t("market.action.getIt")}<span className="rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[12px] font-semibold opacity-90">{t("market.state.free")}</span>
+        {busy ? spin : <Download className="size-4" />}{starter ? t("market.action.install") : t("market.action.getIt")}<span aria-hidden={starter} className="rounded-full bg-primary-foreground/20 px-2 py-0.5 text-[12px] font-semibold opacity-90">{t("market.state.free")}</span>
       </Button>
     );
   }
@@ -1335,8 +1428,19 @@ function EntryDetail({ entry, all, repo, inUse, trying, signedIn, menu, notice, 
   const types: { id: string; name: string }[] = entry.kind === "deck" ? s.types : [];
   // The numbers row, App Store style: what people think first, then what you get, then the file facts.
   const info: InfoCell[] = [...socialCells(stats), AGE_CELL];
-  // Parts and card types have their own sections below, so the row only counts the cards.
-  if (entry.kind === "deck") info.push({ label: t("market.detail.cardsLabel", { count: Number(s.items) }), value: fmtNumber(Number(s.items)) });
+  // Parts and card types have their own sections below; keep item vs card counts explicit when multi-face types apply.
+  if (entry.kind === "deck") {
+    const itemsCount = Number(s.items);
+    const cardsCount = typeof s.cards === "number" && Number.isFinite(s.cards) && s.cards > 0 ? s.cards : null;
+    if (cardsCount != null && cardsCount !== itemsCount) {
+      info.push({ label: t("market.detail.included"), value: t("editor.common.itemCount", { count: itemsCount, n: fmtNumber(itemsCount) }) });
+      info.push({ label: t("market.detail.cardsLabel", { count: cardsCount }), value: fmtNumber(cardsCount) });
+    } else if (types.length > 0) {
+      info.push({ label: t("market.detail.included"), value: t("editor.common.itemCount", { count: itemsCount, n: fmtNumber(itemsCount) }) });
+    } else {
+      info.push({ label: t("market.detail.cardsLabel", { count: itemsCount }), value: fmtNumber(itemsCount) });
+    }
+  }
   if (entry.kind === "course" && Number(s.course?.lessons ?? 0) > 0) info.push({ label: t("market.detail.lessonsLabel", { count: Number(s.course.lessons) }), value: fmtNumber(Number(s.course.lessons)) });
   if (entry.kind === "type") info.push({ label: t("market.detail.checks"), value: (s.types as any[]).map((ty) => graderWord(ty.grader)).join(", ") });
   if (entry.kind === "theme") info.push({ label: t("market.detail.look"), value: s.theme.scheme === "light" ? t("market.detail.schemeLight") : t("market.detail.schemeDark") });
@@ -1364,7 +1468,7 @@ function EntryDetail({ entry, all, repo, inUse, trying, signedIn, menu, notice, 
       gallery={<MarketGallery entry={entry} cover={entry.kind === "theme" ? <div className="mk-theme-big"><ThemeMiniature theme={s.theme} /></div> : entry.cover ? <TitledEntryCover entry={entry} /> : <Cover entry={entry} />} />}
       actions={
         <>
-          <div className="mk-actions">{actions}</div>
+          <div ref={actionsRef} className="mk-actions">{actions}</div>
           <Votes k={sKey} stats={stats} setStats={setStats} signedIn={signedIn} />
           {entry.kind === "theme" && !entry.installed && <Button variant="link" className="h-auto basis-full justify-start p-0 text-xs text-muted-foreground" disabled={!!busy} onClick={() => install(false)}>{t("market.detail.installThemeQuiet")}</Button>}
           {entry.kind === "theme" && <p className="mk-fine">{t("market.detail.themeTryNote")}</p>}
@@ -1587,7 +1691,7 @@ function PublishDialog({ open, repo, onClose }: { open: boolean; repo: string; o
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={onClose}>{t("market.action.close")}</Button>
+            <Action variant="outline" onClick={onClose}>{t("market.action.close")}</Action>
             <Button className="gap-1.5" asChild>
               <a href={done.url} target="_blank" rel="noreferrer"><GitPullRequest className="size-4" /> {t("market.publish.seePr", { number: done.number })}</a>
             </Button>
@@ -1614,32 +1718,32 @@ function PublishDialog({ open, repo, onClose }: { open: boolean; repo: string; o
               })}
             </ToggleGroup>
 
-            <Field label={kindLabel(kind)} hint={list.length === 0 && options ? (kind === "theme" ? t("market.publish.emptyTheme") : kind === "course" ? t("market.publish.emptyCourse") : kind === "type" ? t("market.publish.emptyType") : t("market.publish.emptyDeck")) : undefined}>
+            <FormRow label={kindLabel(kind)} hint={list.length === 0 && options ? (kind === "theme" ? t("market.publish.emptyTheme") : kind === "course" ? t("market.publish.emptyCourse") : kind === "type" ? t("market.publish.emptyType") : t("market.publish.emptyDeck")) : undefined}>
               <Select value={ref} onValueChange={setRef} disabled={!list.length}>
-                <SelectTrigger className="h-10 w-full"><SelectValue placeholder={options ? t("market.publish.chooseOne") : t("market.publish.loading")} /></SelectTrigger>
-                <SelectContent>
+                <ChoiceTrigger className="w-full"><SelectValue placeholder={options ? t("market.publish.chooseOne") : t("market.publish.loading")} /></ChoiceTrigger>
+                <ChoiceContent>
                   {list.map((o) => <SelectItem key={o.value} value={o.value}><span className="whitespace-pre">{o.label}</span></SelectItem>)}
-                </SelectContent>
+                </ChoiceContent>
               </Select>
-            </Field>
+            </FormRow>
 
-            <Field label={t("market.form.name")} hint={t("market.publish.nameHint")}>
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={preview?.entry.name} className="h-10" />
-            </Field>
-            <Field label={t("market.form.description")}>
+            <FormRow label={t("market.form.name")} hint={t("market.publish.nameHint")}>
+              <Field value={name} onChange={(e) => setName(e.target.value)} placeholder={preview?.entry.name} />
+            </FormRow>
+            <FormRow label={t("market.form.description")}>
               <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={preview?.entry.description || t("market.publish.descriptionPlaceholder")} rows={3} />
-            </Field>
+            </FormRow>
             <div className="grid grid-cols-[1fr_auto] gap-3">
-              <Field label={t("market.form.tags")} hint={t("market.publish.tagsHint")}>
-                <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder={t("market.publish.tagsPlaceholder")} className="h-10" />
-              </Field>
-              <Field label={t("market.detail.version")}>
-                <Input value={version} onChange={(e) => setVersion(e.target.value)} className="h-10 w-20" />
-              </Field>
+              <FormRow label={t("market.form.tags")} hint={t("market.publish.tagsHint")}>
+                <Field value={tags} onChange={(e) => setTags(e.target.value)} placeholder={t("market.publish.tagsPlaceholder")} />
+              </FormRow>
+              <FormRow label={t("market.detail.version")}>
+                <Field value={version} onChange={(e) => setVersion(e.target.value)} className="w-20" />
+              </FormRow>
             </div>
-            <Field label={t("market.publish.creditAs")} hint={gh?.ok ? t("market.publish.creditHint", { login: gh.login }) : undefined}>
-              <Input value={author} onChange={(e) => setAuthor(e.target.value)} placeholder={gh?.login ?? t("market.publish.creditPlaceholder")} className="h-10" />
-            </Field>
+            <FormRow label={t("market.publish.creditAs")} hint={gh?.ok ? t("market.publish.creditHint", { login: gh.login }) : undefined}>
+              <Field value={author} onChange={(e) => setAuthor(e.target.value)} placeholder={gh?.login ?? t("market.publish.creditPlaceholder")} />
+            </FormRow>
 
             {problem && <p className="rounded-md border border-destructive/30 px-3 py-2 text-[13px] text-destructive">{problem}</p>}
             {preview && (
@@ -1655,20 +1759,20 @@ function PublishDialog({ open, repo, onClose }: { open: boolean; repo: string; o
           </div>
 
           <DialogFooter className="sticky -bottom-[calc(1.25rem+env(safe-area-inset-bottom))] -mx-5 -mb-[calc(1.25rem+env(safe-area-inset-bottom))] gap-2 border-t bg-background/95 px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] backdrop-blur sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6">
-            <Button variant="ghost" onClick={onClose}>{t("market.action.cancel")}</Button>
+            <Action variant="ghost" onClick={onClose}>{t("market.action.cancel")}</Action>
             {preview && (
-              <Button variant="outline" className="gap-1.5" onClick={saveFile}>
+              <Action variant="outline" onClick={saveFile}>
                 <Download className="size-4" /> {t("market.publish.saveFile")}
-              </Button>
+              </Action>
             )}
             {gh && !gh.ok && preview ? (
               <Button className="gap-1.5" asChild>
                 <a href={preview.manualUrl} target="_blank" rel="noreferrer"><ExternalLink className="size-4" /> {t("market.publish.addOnGithub")}</a>
               </Button>
             ) : (
-              <Button className="gap-1.5" disabled={!preview || sending || !gh?.ok} onClick={send}>
+              <Action disabled={!preview || sending || !gh?.ok} onClick={send}>
                 {sending ? <Loader2 className="size-4 animate-spin" /> : <GitPullRequest className="size-4" />} {t("market.publish.openPr")}
-              </Button>
+              </Action>
             )}
           </DialogFooter>
         </DialogContent>

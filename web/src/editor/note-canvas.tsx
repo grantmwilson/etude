@@ -4,15 +4,17 @@
 // the canvas, so they show wherever the canvas is.
 import { Node, mergeAttributes } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { ArrowUpRight, Maximize2, Minimize2 } from "lucide-react";
-import { api, type CanvasScene, type Note, type NoteSummary } from "@/lib/api";
+import { api, ApiError, type CanvasScene, type Note, type NoteSummary } from "@/lib/api";
+import { Action } from "@/components/ui/workspace";
+import { copyScene, createEditorWriters, draftRecoveryActions, missingEditorTarget, saveEditorPatch } from "@/lib/local-save";
 import { isLocal } from "@/lib/transport";
 import { navigate } from "@/lib/router";
 import { useScheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { useI18n } from "@/lib/i18n";
+import { t as tr, useI18n } from "@/lib/i18n";
 import { CanvasBoard, loadExcalidraw, sceneForBoard } from "./canvas-board";
 import { RESIZE_ATTRS, useResizable } from "./note-resize";
 
@@ -28,6 +30,22 @@ export interface CanvasEmbedOptions {
 }
 
 const SAVE_MS = 600;
+
+const writers = createEditorWriters<CanvasScene, Note>({
+  delay: SAVE_MS,
+  recovery: {
+    kind: "canvas",
+    create: (scene, title) => api.createNote({ kind: "canvas", title, scene }),
+    copy: copyScene,
+  },
+  error: (error) => toast.error(tr("notes.editor.canvas.saveError", { error: error.message })),
+  async save(id, scene, base, keepalive) {
+    const saved = await saveEditorPatch(id, { scene, base }, keepalive, api.updateNote, ApiError);
+    if (saved.archived || !saved.scene) throw new ApiError(tr("notes.editor.canvas.missing"), 404);
+    return saved;
+  },
+});
+
 const DEFAULT_H = 460;
 
 /** The drawing as an SVG picture, in the page's scheme (also the start page's canvas cards). */
@@ -100,32 +118,75 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
   const [rev, setRev] = useState(0);
   const rs = useResizable(node.attrs, (a) => editable && updateAttributes(a));
   const wrap = useRef<HTMLDivElement>(null);
-  const pending = useRef<CanvasScene | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadSeq = useRef(0);
+  const target = useRef(id);
+  target.current = id;
   const stamp = useRef<string | null>(null);
-  const saving = useRef(false);
+  const busy = useCallback(() => {
+    const writer = writers.get(id);
+    return writer?.pending || !!writer?.inFlight.current;
+  }, [id]);
   const inViewRef = useRef(typeof IntersectionObserver === "undefined");
 
   useEffect(() => {
     if (!editable) setEditing(false);
   }, [editable]);
 
+  const subscribe = useCallback((notify: () => void) => id ? writers.attach(id, (saved) => {
+    loadSeq.current++;
+    stamp.current = saved.updated;
+    setNote(saved);
+  }, notify) : () => {}, [id]);
+  const showBoard = (editing && editable) || full;
+  // The live surface owns its strokes. Only previews and recovery controls need updates.
+  const visibleDraft = useSyncExternalStore(subscribe, () => {
+    const pending = writers.get(id)?.draft;
+    return pending && (!showBoard || pending.conflict || pending.failure) ? pending : null;
+  });
+  const draft = visibleDraft ?? writers.get(id)?.draft;
+  const conflict = draft?.conflict ?? draft?.failure;
   useEffect(() => {
+    if (draft?.missing) {
+      setFull(false);
+      setEditing(false);
+    }
+  }, [draft?.missing]);
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     if (!id) {
       stamp.current = null;
       return setNote(null);
     }
-    let live = true;
-    api
-      .note(id)
-      .then((n) => {
-        if (!live) return;
-        stamp.current = n.updated;
-        setNote(n.kind === "canvas" && !n.archived ? n : "missing");
-      })
-      .catch(() => live && setNote("missing"));
-    return () => void (live = false);
+    const writer = writers.get(id);
+    try {
+      const n = await api.note(id);
+      if (seq !== loadSeq.current) return;
+      if (n.kind !== "canvas" || n.archived) throw new ApiError(tr("notes.editor.canvas.missing"), 404);
+      writer?.observe(n.updated);
+      stamp.current = n.updated;
+      setNote(n);
+    } catch (error) {
+      if (seq !== loadSeq.current) return;
+      if (missingEditorTarget(error)) writer?.missing(error);
+      setNote("missing");
+    }
   }, [id]);
+  useEffect(() => {
+    void load();
+    return () => { loadSeq.current++; };
+  }, [load]);
+
+  // Discard and save-as-new both retire the old surface in every mounted copy.
+  const hadConflict = useRef<string | null>(null);
+  useEffect(() => {
+    if (id && !draft && hadConflict.current === id) {
+      setEditing(false);
+      setFull(false);
+      setNote(null);
+      void load();
+    }
+    hadConflict.current = conflict ? id : null;
+  }, [id, conflict, draft, load]);
 
   // Reload when the canvas changes outside this block (CLI, an agent, another tab), even if left open.
   useEffect(() => {
@@ -133,13 +194,15 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
     let live = true;
     let checking = false;
     const check = async () => {
-      if (checking || document.visibilityState !== "visible" || saving.current || pending.current || timer.current || !stamp.current) return;
+      if (checking || document.visibilityState !== "visible" || busy() || !stamp.current) return;
       checking = true;
+      const seq = loadSeq.current;
       try {
         const { updated } = await api.noteStamp(id);
-        if (!live || updated === stamp.current || saving.current || pending.current || timer.current) return;
+        if (!live || seq !== loadSeq.current || updated === stamp.current || busy()) return;
         const latest = await api.note(id);
-        if (!live || saving.current || pending.current || timer.current) return;
+        if (!live || seq !== loadSeq.current || busy()) return;
+        writers.get(id)?.observe(latest.updated);
         stamp.current = latest.updated;
         setNote(latest.kind === "canvas" && !latest.archived ? latest : "missing");
         setRev((r) => r + 1);
@@ -178,36 +241,38 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
       window.removeEventListener("etude:notes-changed", now);
       document.removeEventListener("visibilitychange", now);
     };
-  }, [id]);
+  }, [id, busy]);
 
-  const flush = useCallback(async () => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-    const s = pending.current;
-    if (!s || !id) return;
-    pending.current = null;
-    saving.current = true;
-    try {
-      const n = await api.updateNote(id, { scene: s });
-      stamp.current = n.updated;
-      setNote((cur) => (cur && cur !== "missing" ? { ...cur, scene: n.scene, title: n.title, updated: n.updated } : cur));
-    } catch (e) {
-      toast.error(t("notes.editor.canvas.saveError", { error: (e as Error).message }));
-    } finally {
-      saving.current = false;
-    }
-  }, [id]);
-  useEffect(() => () => void flush(), [flush]);
+  const flush = useCallback((opts?: { keepalive?: boolean }) => writers.get(id)?.flush(opts) ?? Promise.resolve(), [id]);
+  useEffect(() => {
+    if (!id) return;
+    const onUnload = () => void flush({ keepalive: true });
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") void flush({ keepalive: true });
+    };
+    window.addEventListener("pagehide", onUnload);
+    if (!isLocal()) window.addEventListener("beforeunload", onUnload);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", onUnload);
+      window.removeEventListener("beforeunload", onUnload);
+      document.removeEventListener("visibilitychange", onVisibility);
+      onUnload();
+    };
+  }, [flush, id]);
 
-  const queue = useCallback(
-    (s: CanvasScene) => {
-      if (!editableRef.current) return;
-      pending.current = s;
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void flush(), SAVE_MS);
-    },
-    [flush],
-  );
+  const queue = useCallback((scene: CanvasScene | (() => Promise<CanvasScene>), preview?: CanvasScene) => {
+    const writer = writers.get(id);
+    if (!editableRef.current || !writer || target.current !== id || writer.draft?.recovering) return;
+    if (!writer.draft && (!note || note === "missing" || note.id !== id)) return;
+    loadSeq.current++;
+    // The exact preview object owns any pending picture bytes in sceneForBoard.
+    const base = writer.draft?.base ?? stamp.current ?? (note && note !== "missing" ? note.updated : null);
+    if (!base) return;
+    const title = (note && note !== "missing" && note.title) || node.attrs.title || tr("notes.editor.canvas.defaultName");
+    if (typeof scene === "function") writer.queue(base, scene, { prepare: true, preview, title });
+    else writer.queue(base, () => scene, { preview: scene, title });
+  }, [id, note, node.attrs.title]);
 
   // Opening the board moves the focus into it, so keys (space, tool letters) are the board's and never type into the page.
   useEffect(() => {
@@ -230,8 +295,9 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
     const done = () => {
       setEditing(false);
       setFull(false);
+      const seq = loadSeq.current;
       void flush().then(() => {
-        if (id) api.note(id).then((n) => setNote(n)).catch(() => {});
+        if (id && seq === loadSeq.current && !busy()) void load();
       });
     };
     const down = (e: PointerEvent) => {
@@ -256,7 +322,7 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("keydown", key, true);
     };
-  }, [editing, flush, id, full]);
+  }, [editing, flush, id, full, busy, load]);
 
   const makeNew = async () => {
     if (!editor.isEditable) return;
@@ -265,6 +331,7 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
       const n = await api.createNote({ unique: true, kind: "canvas", title: page?.title ? t("notes.editor.canvas.newTitleFromPage", { page: page.title }) : t("notes.editor.canvas.defaultName"), parentId: page?.id ?? null });
       window.dispatchEvent(new Event("etude:notes-changed"));
       updateAttributes({ id: n.id, title: n.title });
+      stamp.current = n.updated;
       setNote(n);
       setEditing(true);
     } catch (e) {
@@ -274,10 +341,34 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
 
   const height = rs.height ?? DEFAULT_H;
   const title = note && note !== "missing" ? note.title.trim() || t("notes.editor.canvas.untitled") : t("notes.editor.canvas.defaultName");
-  const showBoard = (editing && editable) || full;
+  const writer = writers.get(id);
+  const scene = draft?.preview ?? (note && note !== "missing" && note.id === id ? note.scene : null);
+  const actions = writer && draft && conflict && id ? draftRecoveryActions(t, toast, {
+    newNote: t("notes.menu.newCanvas"),
+    busy: !!(draft.recovering || writer.inFlight.current),
+    read: async () => copyScene(draft.preview ?? await draft.read(), draft.title),
+    discard: () => writer.discard(draft),
+    save: async () => {
+      const saved = await writer.recover(draft, node.attrs.title || title);
+      if (!saved) return;
+      window.dispatchEvent(new window.Event("etude:notes-changed"));
+      if (target.current === id && editor.isEditable && !editor.isDestroyed && wrap.current?.isConnected) {
+        updateAttributes({ id: saved.id, title: saved.title });
+      }
+    },
+  }) : null;
   return (
     <NodeViewWrapper ref={(el: HTMLDivElement | null) => ((rs.box as any).current = el, (wrap.current = el))} className={cn("note-cards note-canvas", selected && "is-on", showBoard && "is-editing", full && "is-full", rs.resizing && "is-resizing")} style={{ width: rs.width ?? undefined }} onDragStart={(e: React.DragEvent) => showBoard && e.preventDefault()}>
-      {note && note !== "missing" && (
+      {actions && (
+        <div role="alert" contentEditable={false} className="note-cards-setup flex flex-wrap items-center gap-2 p-3 text-sm">
+          <span>{draft?.missing ? t("notes.editor.canvas.missing") : t("notes.save.error")}</span>
+          {actions.map(({ label, onClick, disabled, destructive }) => (
+            <Action key={label} variant="outline" className={cn("h-auto min-h-10 max-w-full whitespace-normal py-2", destructive && "text-destructive")}
+              disabled={disabled} onClick={onClick}>{label}</Action>
+          ))}
+        </div>
+      )}
+      {note && note !== "missing" && note.id === id && !draft?.missing && (
         <div className="note-canvas-acts" contentEditable={false}>
           <button
             type="button"
@@ -304,17 +395,17 @@ function CanvasView({ node, updateAttributes, deleteNode, selected, extension, e
         ) : (
           <div className="note-canvas-empty" contentEditable={false}>{t("notes.editor.canvas.emptyReadOnly")}</div>
         )
-      ) : note === "missing" ? (
+      ) : draft?.missing ? null : !scene && note === "missing" ? (
         <div className="note-canvas-empty" contentEditable={false}>{t("notes.editor.canvas.missing")}</div>
-      ) : note === null ? (
+      ) : !scene ? (
         <div className="note-canvas-empty" contentEditable={false} style={{ height }}>{t("notes.editor.common.loading")}</div>
       ) : showBoard ? (
         <div className="note-cards-frame" contentEditable={false} style={full ? undefined : { height }}>
-          <CanvasBoard key={`${id}:${rev}`} scene={note.scene!} onChange={editable ? queue : () => {}} name={title} embedded readOnly={!editable} />
+          <CanvasBoard key={`${id}:${rev}`} canvasId={id} scene={scene} onChange={queue} onPrepare={queue} name={title} embedded readOnly={!editable || draft?.recovering} />
         </div>
       ) : (
         <button type="button" className="note-cards-frame note-canvas-rest" contentEditable={false} style={{ height }} onClick={() => editable && setEditing(true)} aria-label={editable ? t("notes.editor.canvas.drawOnAria", { title }) : title}>
-          <Preview scene={note.scene!} dark={dark} />
+          <Preview scene={scene} dark={dark} />
         </button>
       )}
       {editable && rs.handles}

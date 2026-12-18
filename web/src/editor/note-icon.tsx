@@ -4,7 +4,8 @@ import { useMemo, useRef, useState } from "react";
 import { ImagePlus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
-import { artUrl, DECK_ART, EMOJI_SUGGESTIONS, parseDeckIcon } from "@/lib/deck-icons";
+import { artUrl, DECK_ART, EMOJI_SUGGESTIONS, parseDeckIcon, type DeckIconValue } from "@/lib/deck-icons";
+import { isValidEmojiIcon, sanitizeBareNoteIcon } from "@/lib/note-icon-sanitize";
 import { useEtudeSrc } from "@/lib/local-url";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
@@ -23,19 +24,39 @@ const ART_GROUP_KEYS: Record<string, string> = {
   Study: "decks.icon.artGroup.study",
 };
 
-/** The icon at `size` px, or a page glyph when the page has none (`fallback`). */
+/** Resolves a stored note icon (`art:<id>`, `emoji:<emoji>`, `media:files/<image>`, or a valid bare emoji/symbol). */
+export function resolveNoteIcon(icon: string | null | undefined): DeckIconValue {
+  if (!icon) return null;
+  const parsed = parseDeckIcon(icon);
+  if (parsed) return parsed;
+  const bare = sanitizeBareNoteIcon(icon);
+  return bare ? { kind: "emoji", emoji: bare } : null;
+}
+
+/** The icon at `size` px, or a page glyph when the page has none or the icon is unrecognized (`fallback`). */
 export function NoteIcon({ icon, size = 18, fallback = "📄", className }: { icon: string | null | undefined; size?: number; fallback?: string | null; className?: string }) {
-  const v = icon ? (parseDeckIcon(icon) ?? (/^(art|emoji|media):/.test(icon) ? null : { kind: "emoji" as const, emoji: icon })) : null;
+  const v = resolveNoteIcon(icon);
   const media = useEtudeSrc(v?.kind === "media" ? v.src : null);
-  if (!v) return fallback ? <span aria-hidden className={cn("av-emoji-glyph inline-flex items-center justify-center leading-none", className)} style={{ width: size, height: size, fontSize: Math.round(size * 0.86) }}>{fallback}</span> : null;
+  const box = { width: size, height: size, maxWidth: size, maxHeight: size };
+  if (!v) {
+    return fallback ? (
+      <span
+        aria-hidden
+        className={cn("av-emoji-glyph inline-flex shrink-0 items-center justify-center overflow-hidden leading-none select-none whitespace-nowrap", className)}
+        style={{ ...box, fontSize: Math.round(size * 0.86) }}
+      >
+        {fallback}
+      </span>
+    ) : null;
+  }
   return (
-    <span aria-hidden className={cn("inline-flex shrink-0 items-center justify-center select-none", className)} style={{ width: size, height: size }}>
+    <span aria-hidden className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden select-none whitespace-nowrap", className)} style={box}>
       {v.kind === "art" ? (
         <img src={v.src} alt="" draggable={false} className="size-full object-contain" />
       ) : v.kind === "media" ? (
         media && <img src={media} alt="" draggable={false} className="size-full rounded-[22%] object-cover" />
       ) : (
-        <span className="av-emoji-glyph leading-none" style={{ fontSize: Math.round(size * 0.86) }}>{v.emoji}</span>
+        <span className="av-emoji-glyph max-w-full overflow-hidden leading-none" style={{ fontSize: Math.round(size * 0.86) }}>{v.emoji}</span>
       )}
     </span>
   );
@@ -89,14 +110,14 @@ export function NoteIconPicker({ icon, onPick, onRemove }: { icon: string | null
   return (
     <div className="flex w-[20rem] flex-col gap-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div role="tablist" className="flex gap-0.5 rounded-full bg-muted p-0.5 text-[12.5px]">
+        <div role="tablist" className="flex gap-0.5 rounded-[8px] bg-muted p-0.5 text-[12.5px]">
           {tabs.map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("h-7 rounded-full px-3", tab === k ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+            <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("h-7 rounded-[6px] px-2.5 transition-colors", tab === k ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}>
               {l}
             </button>
           ))}
         </div>
-        {icon && <button type="button" onClick={onRemove} className="h-7 rounded-full px-2.5 text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground">{t("notes.editor.common.remove")}</button>}
+        {icon && <button type="button" onClick={onRemove} className="h-7 rounded-[8px] px-2.5 text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground">{t("notes.editor.common.remove")}</button>}
       </div>
       {tab === "emoji" && (
         <>
@@ -105,7 +126,18 @@ export function NoteIconPicker({ icon, onPick, onRemove }: { icon: string | null
               <button key={e} type="button" aria-label={e} onClick={() => onPick(`emoji:${e}`)} className="av-emoji-glyph flex aspect-square items-center justify-center rounded-[7px] text-[20px] hover:bg-accent">{e}</button>
             ))}
           </div>
-          <input value={custom} onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => e.key === "Enter" && custom.trim() && onPick(`emoji:${custom.trim()}`)} placeholder={t("notes.editor.icon.customEmojiPlaceholder")} aria-label={t("notes.editor.icon.customEmojiAria")} className="note-cards-input h-9" />
+          <input
+            value={custom}
+            onChange={(e) => setCustom(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              const trimmed = custom.trim();
+              if (isValidEmojiIcon(trimmed)) onPick(`emoji:${trimmed}`);
+            }}
+            placeholder={t("notes.editor.icon.customEmojiPlaceholder")}
+            aria-label={t("notes.editor.icon.customEmojiAria")}
+            className="note-cards-input h-9"
+          />
         </>
       )}
       {tab === "art" && (

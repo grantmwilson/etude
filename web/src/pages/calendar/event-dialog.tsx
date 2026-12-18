@@ -1,13 +1,12 @@
 // Full Event Editor dialog with lightweight natural-language quick-add parsing,
 // curated color swatches, Repeat preset + custom RRULE builder, reminders, linked note/deck,
 // and inline 3-option recurring scope chooser on save or delete.
+import { Action, ChoiceContent, ChoiceTrigger, Field } from "@/components/ui/workspace";
 import { useEffect, useMemo, useState } from "react";
 import { Bell, Check, Copy, Sparkles, Trash2, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectItem, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type {
@@ -139,7 +138,7 @@ export function EventDialog({
       const isAll = Boolean(seed.allDay);
       const today = dayKey(new Date());
       setTitle(seed.title ?? "");
-      setCalendarId(seed.calendarId ?? defaultCalId);
+      setCalendarId(seed.calendarId ?? "");
       setColor(null);
       setAllDay(isAll);
       if (isAll) {
@@ -171,6 +170,11 @@ export function EventDialog({
       setLinkedNoteId(null);
       setLinkedDeck(null);
     }
+  }, [seed]);
+
+  // Calendars can arrive after the dialog opens. Filling in the default must not reset an in-progress draft.
+  useEffect(() => {
+    if (seed && defaultCalId) setCalendarId((id) => id || defaultCalId);
   }, [seed, defaultCalId]);
 
   // Lightweight natural-language quick-add suggestion (only when creating a new event).
@@ -183,7 +187,8 @@ export function EventDialog({
     if (!quickSuggestion) return;
     setTitle(quickSuggestion.title);
     setStartDate(quickSuggestion.dateKey);
-    setEndDate(quickSuggestion.dateKey);
+    const overnight = quickSuggestion.startTime && quickSuggestion.endTime && quickSuggestion.endTime < quickSuggestion.startTime;
+    setEndDate(overnight ? addDaysKey(quickSuggestion.dateKey, 1) : quickSuggestion.dateKey);
     if (quickSuggestion.allDay) {
       setAllDay(true);
     } else {
@@ -212,8 +217,9 @@ export function EventDialog({
       // Canonical storage convention: all-day endAt is EXCLUSIVE.
       endAt = addDaysKey(incEnd, 1);
     } else {
-      startAt = combineLocalDateTime(startDate, startTime || "09:00");
-      endAt = combineLocalDateTime(endDate || startDate, endTime || startTime || "10:00");
+      const original = seed?.event?.allDay ? undefined : seed?.event;
+      startAt = combineLocalDateTime(startDate, startTime || "09:00", original?.startAt);
+      endAt = combineLocalDateTime(endDate || startDate, endTime || startTime || "10:00", original?.endAt);
       if (Date.parse(endAt) < Date.parse(startAt)) {
         setError("End time must be on or after start time.");
         return null;
@@ -230,7 +236,7 @@ export function EventDialog({
       startAt,
       endAt,
       allDay,
-      timezone: allDay ? "" : localTimezoneName(),
+      timezone: allDay ? "" : seed?.event && !seed.event.allDay ? seed.event.timezone : localTimezoneName(),
       rrule,
       status,
       color,
@@ -259,6 +265,7 @@ export function EventDialog({
 
   const commitDelete = async (scope: CalendarEditScope) => {
     if (!seed?.event || !onDelete) return;
+    setError(null);
     setBusy(true);
     try {
       await onDelete(seed.event, scope);
@@ -273,7 +280,7 @@ export function EventDialog({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!buildPayload()) return;
+    if (busy || !buildPayload()) return;
     if (isRecurringEdit) {
       setPendingAction("save");
       return;
@@ -300,26 +307,25 @@ export function EventDialog({
   const selectedCal = calendars.find((c) => c.id === calendarId);
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[520px]">
+    <Dialog open={open} onOpenChange={(v) => !v && !busy && onClose()}>
+      <DialogContent showCloseButton={!busy} className="cal-dialog max-h-[90dvh] overflow-y-auto sm:max-w-[520px]">
         <DialogHeader>
-          <DialogTitle className="text-[15px] font-semibold">
+          <DialogTitle className="text-base font-semibold">
             {seed?.mode === "edit" ? "Edit event" : "New event"}
           </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3.5 pt-1">
+        <form onSubmit={handleSubmit} inert={busy} aria-busy={busy} className="flex flex-col gap-3.5 pt-1">
           {/* Title + smart natural-language quick-add suggestion */}
           <div className="flex flex-col gap-1.5">
-            <Input
+            <Field
               autoFocus
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={seed?.mode === "create" ? 'Event title (e.g. "Study group Thu 2pm-3:30pm")' : "Event title"}
-              className="h-10 text-sm font-medium"
             />
             {quickSuggestion && (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cal-hairline)] bg-card px-2.5 py-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2 px-1 py-1 text-xs">
                 <button
                   type="button"
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-foreground hover:text-primary"
@@ -355,7 +361,7 @@ export function EventDialog({
           </div>
 
           {/* All-day toggle & Date/Time */}
-          <div className="flex flex-col gap-2 rounded-xl border border-[var(--cal-hairline)] bg-card/60 p-3">
+          <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <Label htmlFor="cal-ev-allday" className="text-xs font-medium text-muted-foreground">
                 All day
@@ -370,11 +376,12 @@ export function EventDialog({
               />
             </div>
 
-            <div className="grid grid-cols-[54px_1fr_auto] items-center gap-2">
+            <div className="cal-date-fields">
               <span className="text-xs text-muted-foreground">Starts</span>
               <input
                 type="date"
                 className="cal-native-input w-full"
+                aria-label="Start date"
                 value={startDate}
                 onChange={(e) => {
                   const next = e.target.value;
@@ -387,13 +394,15 @@ export function EventDialog({
                 <input
                   type="time"
                   className="cal-native-input w-[112px]"
+                  aria-label="Start time"
                   value={startTime}
                   onChange={(e) => {
                     const next = e.target.value;
                     setStartTime(next);
                     if (startDate === endDate && next > endTime) {
                       const [h, m] = next.split(":").map(Number);
-                      const endMin = Math.min(23 * 60 + 55, h * 60 + m + 60);
+                      const endMin = (h * 60 + m + 60) % 1440;
+                      if (endMin < 60) setEndDate(addDaysKey(startDate, 1));
                       setEndTime(`${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`);
                     }
                   }}
@@ -401,11 +410,12 @@ export function EventDialog({
               )}
             </div>
 
-            <div className="grid grid-cols-[54px_1fr_auto] items-center gap-2">
+            <div className="cal-date-fields">
               <span className="text-xs text-muted-foreground">Ends</span>
               <input
                 type="date"
                 className="cal-native-input w-full"
+                aria-label="End date"
                 value={endDate}
                 min={startDate}
                 onChange={(e) => setEndDate(e.target.value)}
@@ -415,6 +425,7 @@ export function EventDialog({
                 <input
                   type="time"
                   className="cal-native-input w-[112px]"
+                  aria-label="End time"
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
                 />
@@ -427,10 +438,10 @@ export function EventDialog({
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs text-muted-foreground">Calendar</Label>
               <Select value={calendarId} onValueChange={setCalendarId}>
-                <SelectTrigger className="h-9 text-xs">
+                <ChoiceTrigger>
                   <SelectValue placeholder="Choose calendar" />
-                </SelectTrigger>
-                <SelectContent>
+                </ChoiceTrigger>
+                <ChoiceContent>
                   {calendars.map((c) => (
                     <SelectItem key={c.id} value={c.id} className="text-xs">
                       <span className="flex items-center gap-2">
@@ -439,20 +450,20 @@ export function EventDialog({
                       </span>
                     </SelectItem>
                   ))}
-                </SelectContent>
+                </ChoiceContent>
               </Select>
             </div>
 
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs text-muted-foreground">Status</Label>
               <Select value={status} onValueChange={(v) => setStatus(v as CalendarEventStatus)}>
-                <SelectTrigger className="h-9 text-xs">
+                <ChoiceTrigger>
                   <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
+                </ChoiceTrigger>
+                <ChoiceContent>
                   <SelectItem value="confirmed" className="text-xs">Confirmed</SelectItem>
                   <SelectItem value="tentative" className="text-xs">Tentative</SelectItem>
-                </SelectContent>
+                </ChoiceContent>
               </Select>
             </div>
           </div>
@@ -460,11 +471,12 @@ export function EventDialog({
           {/* Optional color override swatches */}
           <div className="flex items-center justify-between gap-2">
             <Label className="text-xs text-muted-foreground">Color</Label>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="cal-swatches">
               <button
                 type="button"
-                className="cal-chip-btn !h-6 !px-2 !text-[11px]"
+                className="cal-chip-btn"
                 data-active={color === null}
+                aria-pressed={color === null}
                 onClick={() => setColor(null)}
                 title={`Use calendar color (${selectedCal?.name ?? "default"})`}
               >
@@ -475,8 +487,8 @@ export function EventDialog({
                   key={s.hex}
                   type="button"
                   className="cal-swatch-btn"
-                  data-active={color === s.hex}
-                  style={{ background: s.hex }}
+                  aria-pressed={color === s.hex}
+                  style={{ "--swatch": s.hex } as React.CSSProperties}
                   onClick={() => setColor(s.hex)}
                   aria-label={s.name}
                   title={s.name}
@@ -502,10 +514,10 @@ export function EventDialog({
                     }))
                   }
                 >
-                  <SelectTrigger className="h-9 text-xs">
+                  <ChoiceTrigger>
                     <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
+                  </ChoiceTrigger>
+                  <ChoiceContent>
                     <SelectItem value="none" className="text-xs">Does not repeat</SelectItem>
                     <SelectItem value="daily" className="text-xs">Daily</SelectItem>
                     <SelectItem value="weekdays" className="text-xs">Every weekday (Mon–Fri)</SelectItem>
@@ -513,12 +525,12 @@ export function EventDialog({
                     <SelectItem value="monthly" className="text-xs">Monthly</SelectItem>
                     <SelectItem value="yearly" className="text-xs">Yearly</SelectItem>
                     <SelectItem value="custom" className="text-xs">Custom…</SelectItem>
-                  </SelectContent>
+                  </ChoiceContent>
                 </Select>
               </div>
 
               {repeat.preset === "custom" && (
-                <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--cal-hairline)] bg-card/60 p-3 text-xs">
+                <div className="flex flex-col gap-2.5 text-xs">
                   <div className="flex items-center gap-2">
                     <span className="text-muted-foreground">Every</span>
                     <input
@@ -533,20 +545,20 @@ export function EventDialog({
                       value={repeat.freq}
                       onValueChange={(v) => setRepeat((p) => ({ ...p, rawFallback: null, freq: v as RepeatFreq }))}
                     >
-                      <SelectTrigger className="h-8 w-28 text-xs">
+                      <ChoiceTrigger className="w-28">
                         <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
+                      </ChoiceTrigger>
+                      <ChoiceContent>
                         <SelectItem value="DAILY" className="text-xs">{repeat.interval === 1 ? "day" : "days"}</SelectItem>
                         <SelectItem value="WEEKLY" className="text-xs">{repeat.interval === 1 ? "week" : "weeks"}</SelectItem>
                         <SelectItem value="MONTHLY" className="text-xs">{repeat.interval === 1 ? "month" : "months"}</SelectItem>
                         <SelectItem value="YEARLY" className="text-xs">{repeat.interval === 1 ? "year" : "years"}</SelectItem>
-                      </SelectContent>
+                      </ChoiceContent>
                     </Select>
                   </div>
 
                   {repeat.freq === "WEEKLY" && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 phone:gap-0">
                       {WEEKDAY_TOKENS.map((w) => {
                         const on = repeat.byDay.includes(w.code);
                         return (
@@ -578,19 +590,19 @@ export function EventDialog({
                       value={repeat.endKind}
                       onValueChange={(v) => setRepeat((p) => ({ ...p, rawFallback: null, endKind: v as RepeatEndKind }))}
                     >
-                      <SelectTrigger className="h-8 w-28 text-xs">
+                      <ChoiceTrigger className="w-28">
                         <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
+                      </ChoiceTrigger>
+                      <ChoiceContent>
                         <SelectItem value="never" className="text-xs">Never</SelectItem>
                         <SelectItem value="until" className="text-xs">On date</SelectItem>
                         <SelectItem value="count" className="text-xs">After</SelectItem>
-                      </SelectContent>
+                      </ChoiceContent>
                     </Select>
                     {repeat.endKind === "until" && (
                       <input
                         type="date"
-                        className="cal-native-input !h-8"
+                        className="cal-native-input"
                         value={repeat.untilDate}
                         min={startDate}
                         onChange={(e) => setRepeat((p) => ({ ...p, rawFallback: null, untilDate: e.target.value }))}
@@ -602,7 +614,7 @@ export function EventDialog({
                           type="number"
                           min={1}
                           max={999}
-                          className="cal-native-input !h-8 w-16 text-center"
+                          className="cal-native-input w-16 text-center"
                           value={repeat.count}
                           onChange={(e) => setRepeat((p) => ({ ...p, rawFallback: null, count: Math.max(1, Number(e.target.value) || 1) }))}
                         />
@@ -617,18 +629,16 @@ export function EventDialog({
 
           {/* Location & URL */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <Input
+            <Field
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder="Location"
-              className="h-9 text-xs"
             />
-            <Input
+            <Field
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="URL (https://…)"
-              className="h-9 text-xs"
             />
           </div>
 
@@ -649,16 +659,16 @@ export function EventDialog({
                     }
                   }}
                 >
-                  <SelectTrigger className="h-7 w-36 text-[11px]">
+                  <ChoiceTrigger className="w-36">
                     <SelectValue placeholder="+ Add reminder" />
-                  </SelectTrigger>
-                  <SelectContent>
+                  </ChoiceTrigger>
+                  <ChoiceContent>
                     {availableReminders.map((p) => (
                       <SelectItem key={p.mins} value={String(p.mins)} className="text-xs">
                         {p.label}
                       </SelectItem>
                     ))}
-                  </SelectContent>
+                  </ChoiceContent>
                 </Select>
               )}
             </div>
@@ -667,7 +677,7 @@ export function EventDialog({
                 {reminders.map((m) => (
                   <span
                     key={m}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cal-hairline)] bg-card px-2 py-0.5 text-[11px] text-foreground"
+                    className="inline-flex items-center gap-1 rounded-full bg-foreground/5 px-2.5 py-1 text-[11px] text-foreground"
                   >
                     {formatReminderLabel(m)}
                     <button
@@ -692,15 +702,15 @@ export function EventDialog({
                 value={linkedDeck ?? NONE_SENTINEL}
                 onValueChange={(v) => setLinkedDeck(v === NONE_SENTINEL ? null : v)}
               >
-                <SelectTrigger className="h-8 text-xs">
+                <ChoiceTrigger>
                   <SelectValue placeholder="None" />
-                </SelectTrigger>
-                <SelectContent>
+                </ChoiceTrigger>
+                <ChoiceContent>
                   <SelectItem value={NONE_SENTINEL} className="text-xs text-muted-foreground">None</SelectItem>
                   {decks.map((d) => (
                     <SelectItem key={d} value={d} className="text-xs">{d}</SelectItem>
                   ))}
-                </SelectContent>
+                </ChoiceContent>
               </Select>
             </div>
             <div className="flex flex-col gap-1">
@@ -709,15 +719,15 @@ export function EventDialog({
                 value={linkedNoteId ?? NONE_SENTINEL}
                 onValueChange={(v) => setLinkedNoteId(v === NONE_SENTINEL ? null : v)}
               >
-                <SelectTrigger className="h-8 text-xs">
+                <ChoiceTrigger>
                   <SelectValue placeholder="None" />
-                </SelectTrigger>
-                <SelectContent>
+                </ChoiceTrigger>
+                <ChoiceContent>
                   <SelectItem value={NONE_SENTINEL} className="text-xs text-muted-foreground">None</SelectItem>
                   {notes.map((n) => (
                     <SelectItem key={n.id} value={n.id} className="text-xs">{n.title || "Untitled"}</SelectItem>
                   ))}
-                </SelectContent>
+                </ChoiceContent>
               </Select>
             </div>
           </div>
@@ -731,11 +741,11 @@ export function EventDialog({
             className="resize-y text-xs leading-relaxed"
           />
 
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
           {/* Inline 3-option scope prompt for recurring saves/deletes */}
           {pendingAction && (
-            <div className="rounded-xl border border-[var(--cal-hairline)] bg-card p-3">
+            <div className="pt-1">
               <p className="mb-2 text-xs font-semibold text-foreground">
                 {pendingAction === "save" ? "Apply changes to…" : "Delete…"}
               </p>
@@ -747,40 +757,35 @@ export function EventDialog({
                     ["all", "All events"],
                   ] as const
                 ).map(([scope, label]) => (
-                  <Button
+                  <Action
                     key={scope}
                     type="button"
-                    size="sm"
                     variant={pendingAction === "delete" ? "destructive" : "secondary"}
-                    className="h-8 text-xs"
                     disabled={busy}
                     onClick={() => void (pendingAction === "save" ? commitSave(scope) : commitDelete(scope))}
                   >
                     {label}
-                  </Button>
+                  </Action>
                 ))}
-                <Button
+                <Action
                   type="button"
-                  size="sm"
                   variant="ghost"
-                  className="h-8 text-xs"
                   disabled={busy}
                   onClick={() => setPendingAction(null)}
                 >
                   Back
-                </Button>
+                </Action>
               </div>
             </div>
           )}
 
-          <DialogFooter className="flex flex-row items-center justify-between gap-2 pt-1 sm:justify-between">
+          <DialogFooter className="flex flex-row flex-wrap items-center justify-between gap-2 pt-1 sm:justify-between">
             <div className="flex items-center gap-1">
               {seed?.mode === "edit" && seed.event && onDelete && (
-                <Button
+                <Action
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="h-8 gap-1.5 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   disabled={busy}
                   onClick={() => {
                     if (isRecurringEdit) setPendingAction("delete");
@@ -789,29 +794,27 @@ export function EventDialog({
                 >
                   <Trash2 className="size-3.5" />
                   Delete
-                </Button>
+                </Action>
               )}
               {seed?.mode === "edit" && onDuplicate && (
-                <Button
+                <Action
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground"
                   disabled={busy}
                   onClick={() => void handleDuplicate()}
                 >
                   <Copy className="size-3.5" />
                   Duplicate
-                </Button>
+                </Action>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={onClose} disabled={busy}>
+              <Action type="button" variant="ghost" onClick={onClose} disabled={busy}>
                 Cancel
-              </Button>
-              <Button type="submit" size="sm" className="h-8 text-xs" disabled={busy}>
+              </Action>
+              <Action type="submit" disabled={busy}>
                 {busy ? "Saving…" : "Save"}
-              </Button>
+              </Action>
             </div>
           </DialogFooter>
         </form>

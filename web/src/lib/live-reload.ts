@@ -5,6 +5,8 @@
 // The open tabs, page and route come back as they were: they live in the URL and localStorage.
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { onWindowWake } from "@/lib/focus-wake";
+import { appPath } from "@/lib/router";
 import { isLocal } from "@/lib/transport";
 import { t } from "@/lib/i18n";
 
@@ -31,11 +33,22 @@ const touch = () => void (lastInput = Date.now());
 function safe(): boolean {
   if ([...holds].some((busy) => busy())) return false;
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return false;
-  const a = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
-  if (a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !["checkbox", "radio", "range", "button", "submit"].includes(a.type))) && a.value) return false;
+  const a = document.activeElement as (HTMLElement & { value?: string; type?: string }) | null;
+  if (a) {
+    if ((a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !["checkbox", "radio", "range", "button", "submit"].includes(a.type ?? ""))) && a.value) return false;
+    if (a.isContentEditable && (a.textContent ?? "").trim().length > 0) return false;
+  }
   if (document.visibilityState === "hidden") return true;
-  const quiet = /^\/(study|watch)\b/.test(location.pathname) ? 30_000 : 5_000;
+  const quiet = /^\/(study|watch)\b/.test(appPath()) ? 30_000 : 5_000;
   return Date.now() - lastInput >= quiet;
+}
+
+let checkBuild: (() => Promise<boolean>) | undefined;
+
+/** A deploy can remove a lazy page before the next poll. Only recover if the server confirms a new build. */
+export async function recoverStalePage(error: unknown): Promise<boolean> {
+  if (!(error instanceof Error) || !/failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module|unable to preload css/i.test(error.message)) return false;
+  return checkBuild ? checkBuild() : false;
 }
 
 /** Starts watching for a new build. Call once, at startup. */
@@ -55,18 +68,19 @@ export function startLiveReload() {
     location.reload();
   };
   const check = async () => {
-    if (waiting) return;
+    if (waiting) return true;
     try {
       const { entry } = await api.appBuild();
-      if (entry && entry !== have) {
+      if (!waiting && entry && entry !== have) {
         waiting = true;
         tryReload();
       }
     } catch {
       // The server is restarting or away: look again later.
     }
+    return waiting;
   };
+  checkBuild = check;
   setInterval(() => void check(), POLL_MS);
-  window.addEventListener("focus", () => void check());
-  document.addEventListener("visibilitychange", () => void check());
+  onWindowWake(() => void check(), { visibility: true, cooldownMs: 2000 });
 }

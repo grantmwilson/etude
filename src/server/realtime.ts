@@ -1,11 +1,15 @@
 // Multiplexed realtime WebSocket hub (/api/ws) for Etude's desktop and browser clients.
 // Carries view remote commands, external-agent background tasks, and live agent turn streams
 // over ONE WebSocket per window instead of consuming Chromium's 6-connection HTTP/1.1 pool.
+import * as fs from "node:fs";
+import type { FSWatcher } from "node:fs";
 import type { Etude } from "../core/engine.ts";
+import { INBOX_LIMIT } from "../core/notifications.ts";
 import { agentFor, type AgentEvent } from "../core/agent.ts";
 import { viewCommandsAfter, viewDir, viewQueueStamp } from "../core/view-remote.ts";
 import { hostAllowed, isNativeAppOrigin } from "./app.ts";
 import type { AppOptions } from "./route-ctx.ts";
+import { closeTerminals, terminalWs } from "./routes-terminal.ts";
 import { getViewOwner, onViewOwnerChange } from "./view-owner.ts";
 import { attachWsServer, type UpgradeEmitter, type WsConnection } from "./ws.ts";
 
@@ -41,8 +45,12 @@ export function attachRealtimeWs(server: UpgradeEmitter, etude: Etude, opts: App
 
   // Shared view-command watcher across every subscribed WS client (zero per-window 20 s long-polls).
   const viewSubs = new Map<WsConnection, ViewSub>();
+  let cachedViewDir: string | null = null;
+  const getViewDir = () => (cachedViewDir ??= viewDir(etude.home, etude.path));
   let viewTimer: ReturnType<typeof setInterval> | null = null;
-  let lastViewStamp = -1;
+  let viewWatcher: FSWatcher | null = null;
+  let viewDebounce: ReturnType<typeof setTimeout> | null = null;
+  let lastViewStamp: string | null = null;
   let lastOwner: string | null = null;
   let stopOwnerWatch: (() => void) | null = null;
 
@@ -50,36 +58,117 @@ export function attachRealtimeWs(server: UpgradeEmitter, etude: Etude, opts: App
     if (!conn.closed) conn.send(JSON.stringify(msg));
   };
 
+  // One snapshot per server. In-process writes wake it after commit, external CLI/MCP
+  // commits change SQLite's data_version (or the WASM snapshot generation).
+  const clients = new Set<WsConnection>();
+  let inboxTimer: ReturnType<typeof setInterval> | undefined;
+  let stamp: number | undefined;
+  let previous = new Map<string, number | null>();
+  const reconcileInbox = (reason: "initial" | "commit" | "poll" = "poll") => {
+    if (!clients.size) return;
+    try {
+      const next = etude.db.get<{ data_version: number }>("PRAGMA data_version")!.data_version;
+      if (reason === "poll" && next === stamp) return;
+      const rows = etude.listNotifications({ limit: INBOX_LIMIT });
+      const snapshot = new Map(rows.map((n) => [n.id, n.readAt]));
+      if (reason !== "initial") {
+        const added = rows.filter((n) => !previous.has(n.id)).reverse();
+        const changed = snapshot.size !== previous.size + added.length ||
+          rows.some((n) => previous.has(n.id) && previous.get(n.id) !== n.readAt);
+        for (const client of clients) {
+          for (const notification of added) sendJson(client, { type: "notification", notification });
+          if (changed) sendJson(client, { type: "notifications.changed" });
+        }
+      }
+      previous = snapshot;
+      stamp = next;
+    } catch {
+      // Retry a transient read on the next tick without advancing the snapshot.
+      stamp = undefined;
+    }
+  };
+  const stopInbox = etude.onNotificationsChanged(() => reconcileInbox("commit"));
+  const stopInboxTimer = () => {
+    clearInterval(inboxTimer);
+    inboxTimer = undefined;
+    previous.clear();
+  };
+
   const broadcastView = (forceOwner = false) => {
     if (!viewSubs.size) return;
-    const owner = getViewOwner(etude);
-    const ownerChanged = forceOwner || owner !== lastOwner;
-    lastOwner = owner;
-    const dir = viewDir(etude.home, etude.path);
-    const stamp = viewQueueStamp(dir);
-    if (!ownerChanged && stamp === lastViewStamp) return;
-    lastViewStamp = stamp;
-    for (const sub of [...viewSubs.values()]) {
-      const r = viewCommandsAfter(dir, sub.after);
-      if (r.commands.length || ownerChanged) {
-        sub.after = Math.max(sub.after, r.seq);
-        sendJson(sub.conn, { type: "view.commands", seq: r.seq, commands: r.commands, owner });
+    try {
+      const owner = getViewOwner(etude);
+      const ownerChanged = forceOwner || owner !== lastOwner;
+      const dir = getViewDir();
+      const stamp = viewQueueStamp(dir);
+      if (!ownerChanged && stamp === lastViewStamp) return;
+      for (const sub of [...viewSubs.values()]) {
+        const r = viewCommandsAfter(dir, sub.after);
+        if (r.commands.length || ownerChanged) {
+          sub.after = Math.max(sub.after, r.seq);
+          sendJson(sub.conn, { type: "view.commands", seq: r.seq, commands: r.commands, owner });
+        }
       }
+      lastOwner = owner;
+      lastViewStamp = stamp;
+    } catch {
+      // A transient queue read failure must neither escape the timer nor consume the update.
+      lastViewStamp = null;
     }
+  };
+
+  const stopViewWatcher = () => {
+    if (viewTimer) {
+      clearInterval(viewTimer);
+      viewTimer = null;
+    }
+    if (viewDebounce) {
+      clearTimeout(viewDebounce);
+      viewDebounce = null;
+    }
+    if (viewWatcher) {
+      try {
+        viewWatcher.close();
+      } catch {}
+      viewWatcher = null;
+    }
+    stopOwnerWatch?.();
+    stopOwnerWatch = null;
   };
 
   const syncViewWatcher = () => {
     if (viewSubs.size > 0 && !viewTimer) {
-      lastViewStamp = viewQueueStamp(viewDir(etude.home, etude.path));
+      // Reconcile once even if an external writer appended between the initial read and subscribing.
+      lastViewStamp = null;
       lastOwner = getViewOwner(etude);
-      viewTimer = setInterval(() => broadcastView(false), 200);
+      const dir = getViewDir();
+      try {
+        if (typeof fs.watch === "function") {
+          viewWatcher = fs.watch(dir, { persistent: false }, (_event, filename) => {
+            if (filename && !String(filename).startsWith("commands.jsonl")) return;
+            if (viewDebounce) return;
+            viewDebounce = setTimeout(() => {
+              viewDebounce = null;
+              broadcastView(false);
+            }, 16);
+            viewDebounce.unref?.();
+          });
+          viewWatcher.on("error", () => {
+            try {
+              viewWatcher?.close();
+            } catch {}
+            viewWatcher = null;
+          });
+        }
+      } catch {
+        viewWatcher = null;
+      }
+      // Best-effort fs.watch delivers updates immediately; 1 s interval stays as a low-churn safety net.
+      viewTimer = setInterval(() => broadcastView(false), 1000);
       viewTimer.unref?.();
       stopOwnerWatch = onViewOwnerChange(etude, () => broadcastView(true));
-    } else if (viewSubs.size === 0 && viewTimer) {
-      clearInterval(viewTimer);
-      viewTimer = null;
-      stopOwnerWatch?.();
-      stopOwnerWatch = null;
+    } else if (viewSubs.size === 0 && (viewTimer || viewWatcher || stopOwnerWatch)) {
+      stopViewWatcher();
     }
   };
 
@@ -133,10 +222,18 @@ export function attachRealtimeWs(server: UpgradeEmitter, etude: Etude, opts: App
       return null;
     },
     onConnection: (conn) => {
+      clients.add(conn);
+      if (!inboxTimer) {
+        reconcileInbox("initial");
+        inboxTimer = setInterval(reconcileInbox, 1000);
+        inboxTimer.unref?.();
+      }
       const taskUnsubs = new Map<string, () => void>();
       const turnUnsubs = new Map<string, () => void>();
 
       const cleanupConn = () => {
+        clients.delete(conn);
+        if (!clients.size) stopInboxTimer();
         if (viewSubs.delete(conn)) syncViewWatcher();
         for (const stop of taskUnsubs.values()) {
           try {
@@ -168,19 +265,16 @@ export function attachRealtimeWs(server: UpgradeEmitter, etude: Etude, opts: App
             return;
 
           case "view.sub": {
-            const dir = viewDir(etude.home, etude.path);
-            const owner = getViewOwner(etude);
-            if (typeof msg.after === "number" && Number.isFinite(msg.after)) {
-              const r = viewCommandsAfter(dir, msg.after);
-              const nextSeq = Math.max(msg.after, r.seq);
-              viewSubs.set(conn, { conn, after: nextSeq });
-              syncViewWatcher();
-              sendJson(conn, { type: "view.commands", seq: nextSeq, commands: r.commands, owner });
-            } else {
-              const seq = viewCommandsAfter(dir, Infinity).seq;
+            try {
+              const after = typeof msg.after === "number" && Number.isFinite(msg.after) ? msg.after : undefined;
+              const owner = getViewOwner(etude);
+              const r = viewCommandsAfter(getViewDir(), after ?? Infinity);
+              const seq = Math.max(after ?? 0, r.seq);
               viewSubs.set(conn, { conn, after: seq });
               syncViewWatcher();
-              sendJson(conn, { type: "view.init", seq, owner });
+              sendJson(conn, after === undefined ? { type: "view.init", seq, owner } : { type: "view.commands", seq, commands: r.commands, owner });
+            } catch {
+              conn.close(1011, "view queue unavailable");
             }
             return;
           }
@@ -192,11 +286,7 @@ export function attachRealtimeWs(server: UpgradeEmitter, etude: Etude, opts: App
           case "tasks.sub": {
             const convId = typeof msg.convId === "string" ? msg.convId : "";
             if (!convId || taskUnsubs.has(convId)) return;
-            try {
-              agent.conversation(convId);
-            } catch {
-              return;
-            }
+            if (!agent.hasConversation(convId)) return;
             const stop = agent.followTasks(convId, (tasks) => {
               sendJson(conn, { type: "tasks", convId, tasks });
             });
@@ -280,19 +370,19 @@ export function attachRealtimeWs(server: UpgradeEmitter, etude: Etude, opts: App
         }
       });
     },
-  });
+  }, ...terminalWs(etude, opts));
 
   const closeAll = () => {
-    if (viewTimer) {
-      clearInterval(viewTimer);
-      viewTimer = null;
-    }
-    stopOwnerWatch?.();
-    stopOwnerWatch = null;
+    stopInbox();
+    stopInboxTimer();
+    clients.clear();
+    closeTerminals(etude);
+    stopViewWatcher();
     viewSubs.clear();
     detachWs();
   };
 
+  server.once?.("close", closeAll);
   etude.onClose(closeAll);
   return closeAll;
 }

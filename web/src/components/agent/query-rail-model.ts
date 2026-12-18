@@ -64,6 +64,10 @@ export function buildQueryRailEntries(
   return out;
 }
 
+export function atQueryBottom(scrollTop: number, viewportHeight: number, scrollHeight: number, following = false) {
+  return scrollHeight > viewportHeight + 8 && (following || scrollHeight - scrollTop - viewportHeight <= 24);
+}
+
 /**
  * Picks which query index is currently in view inside the chat scroll container.
  * `tops` are the offsetTop positions of each query relative to the scroll content top.
@@ -79,17 +83,43 @@ export function pickActiveQueryIndex(
   if (n === 1) return 0;
 
   // If the user is parked at the bottom of the conversation, highlight the newest query.
-  const bottomGap = scrollHeight - scrollTop - viewportHeight;
-  if (scrollHeight > viewportHeight + 8 && bottomGap <= 24) {
+  if (atQueryBottom(scrollTop, viewportHeight, scrollHeight)) {
     return n - 1;
   }
 
-  // Otherwise pick the last query whose top has crossed the upper reading threshold.
+  // Otherwise binary-search the last query whose top has crossed the upper reading threshold (O(log N)).
   const threshold = scrollTop + Math.min(180, Math.max(48, viewportHeight * 0.34));
+  let lo = 0;
+  let hi = n - 1;
   let active = 0;
-  for (let i = 0; i < n; i++) {
-    if (tops[i] <= threshold) active = i;
-    else break;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (tops[mid] <= threshold) {
+      active = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
   }
   return active;
+}
+
+/**
+ * Returns true when a pointer at `clientX` sits inside the right-hand margin
+ * past the chat composer/column up to the pane's right edge. Falls back to a
+ * narrow right-edge strip when no content boundary fits inside the pane.
+ */
+export function isPointerInQueryRailMargin(
+  clientX: number,
+  containerLeft: number,
+  containerRight: number,
+  contentRight: number | null,
+  fallbackEdgeStrip = 36,
+): boolean {
+  if (clientX < containerLeft || clientX > containerRight) return false;
+  const threshold =
+    contentRight !== null && contentRight > containerLeft && contentRight < containerRight
+      ? contentRight
+      : Math.max(containerLeft, containerRight - fallbackEdgeStrip);
+  return clientX > threshold;
 }

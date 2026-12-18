@@ -1,5 +1,5 @@
 // Moving files of a folder on this computer into the collection, as notes: the other way of folder-take.ts, so a
-// file or a page can be dragged from any space to any other. A .etude file becomes the page, canvas or board it
+// file or a page can be dragged from any space to any other. A .etude file becomes the page, database, canvas or board it
 // holds, a Markdown or text file a file note of the same name, an .html file a web file, a PDF a PDF note, a
 // directory a folder note with what's in it under it. Images, sound, video and other binary files have no note
 // kind, so a move that holds one is refused before anything changes.
@@ -8,8 +8,9 @@
 // it was and the files where they are); only then do links to the files follow them and the files go to their
 // folder's trash, where Undo and the file manager find them.
 import fs from "node:fs";
+import { repointDatabase } from "./database-relations.ts";
 import { EtudeError, type Etude } from "./engine.ts";
-import { nativeFromText, type LocalSummary } from "./folders.ts";
+import { nativeFromText, type LocalSummary, type NativeFile } from "./folders.ts";
 import { docText } from "./notes.ts";
 
 export interface BringReport {
@@ -60,22 +61,35 @@ export async function bringIntoNotebook(e: Etude, fileIds: string[], parentId: s
     const p: Planned = { src, parent: up, dir };
     plan.push(p);
     if (dir) {
-      for (const c of e.folders.children(src.id)) walk(c, p);
+      for (const c of e.folders.children(src.id, { forMove: true, countChildren: false })) walk(c, p);
       return;
     }
     if (!(["etude", "markdown", "text", "web", "pdf"] as string[]).includes(src.local.type)) unsupported.push(`${src.local.name} (${src.local.type === "other" ? "not text" : src.local.type})`);
   };
-  const roots: Planned[] = [];
-  for (const id of new Set(fileIds)) {
+  const unique: LocalSummary[] = [];
+  const seenIds = new Set<string>();
+  for (const id of fileIds) {
     const src = e.folders.summary(id);
     if (!src.local.path) throw new EtudeError("that's the open folder itself: take a folder inside it, or close it");
+    if (seenIds.has(src.id)) continue;
+    seenIds.add(src.id);
+    unique.push(src);
+  }
+  // Drop any entry strictly inside another selected directory so it is neither duplicated nor trashed twice.
+  const dirIds = new Set(unique.filter((s) => s.kind === "folder").map((s) => s.id));
+  const top = unique.filter((s) => {
+    for (const d of dirIds) if (s.id !== d && s.id.startsWith(d + "/")) return false;
+    return true;
+  });
+  const roots: Planned[] = [];
+  for (const src of top) {
     const before = plan.length;
     walk(src, null);
     roots.push(plan[before]);
   }
   if (unsupported.length) {
     throw new EtudeError(
-      `${unsupported.length === 1 ? "this file has" : "these files have"} no note kind in the collection (a note is a page, canvas, board, text file, web file or PDF): ${unsupported.slice(0, 5).join(", ")}${unsupported.length > 5 ? ` and ${unsupported.length - 5} more` : ""}`,
+      `${unsupported.length === 1 ? "this file has" : "these files have"} no note kind in the collection (a note is a page, database, canvas, board, text file, web file or PDF): ${unsupported.slice(0, 5).join(", ")}${unsupported.length > 5 ? ` and ${unsupported.length - 5} more` : ""}`,
     );
   }
   const titleOf = (p: Planned): string => {
@@ -99,7 +113,7 @@ export async function bringIntoNotebook(e: Etude, fileIds: string[], parentId: s
   // ---- The notes. Made and read back inside one transaction.
   const newIds = new Map<string, string>();
   const made = new Map<Planned, string>();
-  const bodies = new Map<Planned, { kind: "page" | "canvas" | "kanban"; doc?: unknown; scene?: unknown; board?: unknown }>();
+  const bodies = new Map<Planned, NativeFile>();
   const checks: (() => void)[] = [];
   e.db.tx(() => {
     for (const p of plan) {
@@ -114,10 +128,11 @@ export async function bringIntoNotebook(e: Etude, fileIds: string[], parentId: s
         // A page with a title of its own comes back under it; one without takes the file's name.
         const head = { title: f.title ?? title, parentId: at, icon: f.icon ?? null, look: f.look ?? {} };
         if (f.kind === "canvas") note = e.notes.create({ ...head, kind: "canvas", scene: f.scene });
+        else if (f.kind === "database") note = e.notes.create({ ...head, kind: "database", database: f.database }, { relocating: true });
         else if (f.kind === "kanban") note = e.notes.create({ ...head, kind: "kanban", board: f.board });
         else note = e.notes.create({ ...head, doc: f.doc });
-        bodies.set(p, { kind: f.kind as "page" | "canvas" | "kanban", doc: f.doc, scene: f.scene, board: f.board });
-        const want = f.kind === "canvas" || f.kind === "kanban" ? null : docText(f.doc!);
+        bodies.set(p, f);
+        const want = f.kind === "page" ? docText(f.doc!) : null;
         const id = note.id;
         checks.push(() => {
           const back = e.notes.get(id);
@@ -150,10 +165,10 @@ export async function bringIntoNotebook(e: Etude, fileIds: string[], parentId: s
     // Links among the files that moved point at the notes now.
     for (const [p, body] of bodies) {
       const id = made.get(p)!;
-      const r = body.kind === "canvas" ? repoint(body.scene, newIds) : body.kind === "kanban" ? repoint(body.board, newIds) : repoint(body.doc, newIds);
+      const r = body.kind === "database" ? repointDatabase(body.database!, (id) => newIds.get(id)) : body.kind === "canvas" ? repoint(body.scene, newIds) : body.kind === "kanban" ? repoint(body.board, newIds) : repoint(body.doc, newIds);
       if (!r.changed) continue;
       report.links += r.changed;
-      e.notes.update(id, body.kind === "canvas" ? { scene: r.value } : body.kind === "kanban" ? { board: r.value } : { doc: r.value });
+      e.notes.update(id, body.kind === "database" ? { database: r.value } : body.kind === "canvas" ? { scene: r.value } : body.kind === "kanban" ? { board: r.value } : { doc: r.value }, { relocating: true });
     }
     for (const check of checks) check();
     // Their place among the notes already there, in the order they were asked for.
@@ -170,9 +185,9 @@ export async function bringIntoNotebook(e: Etude, fileIds: string[], parentId: s
     try {
       const st = fs.statSync(path);
       const was = nativeFromText(fs.readFileSync(path, "utf8"));
-      const body = was.kind === "canvas" ? repoint(was.scene, newIds) : was.kind === "kanban" ? repoint(was.board, newIds) : repoint(was.doc, newIds);
+      const body = was.kind === "database" ? repointDatabase(was.database!, (id) => newIds.get(id)) : was.kind === "canvas" ? repoint(was.scene, newIds) : was.kind === "kanban" ? repoint(was.board, newIds) : repoint(was.doc, newIds);
       if (!body.changed) continue;
-      e.folders.writePage(id, was.kind === "canvas" ? { scene: body.value } : was.kind === "kanban" ? { board: body.value } : { doc: body.value });
+      e.folders.writePage(id, was.kind === "database" ? { database: body.value } : was.kind === "canvas" ? { scene: body.value } : was.kind === "kanban" ? { board: body.value } : { doc: body.value }, { relocating: true });
       fs.utimesSync(path, st.atime, st.mtime);
       report.relinked.files++;
     } catch {
@@ -188,7 +203,10 @@ export async function bringIntoNotebook(e: Etude, fileIds: string[], parentId: s
       if (madeIds.has(id)) continue;
       const n = e.notes.get(id);
       if (n.archived || n.share) continue;
-      if (n.kind === "kanban" && n.board) {
+      if (n.kind === "database" && n.database) {
+        const d = repointDatabase(n.database!, (id) => newIds.get(id));
+        if (d.changed) (e.notes.update(id, { database: d.value }, { relocating: true }), report.relinked.notes++);
+      } else if (n.kind === "kanban" && n.board) {
         const b = repoint(n.board, newIds);
         if (b.changed) (e.notes.update(id, { board: b.value }), report.relinked.notes++);
       } else if ((n.kind ?? "page") === "page") {

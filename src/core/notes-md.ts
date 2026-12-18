@@ -16,8 +16,11 @@ type Mark = { type: string; attrs?: Record<string, unknown> };
 
 /** How a [[link]] or an embedded image gets resolved while converting. */
 export interface MdContext {
+  /** Archive importers can resolve a full relative URL before it loses its directory or file extension. */
+  reference?(href: string, label: string, image: boolean): DocNode | undefined;
   /** A page id for a link target title (case-insensitive), or null to keep it as an unresolved link. */
-  page?(title: string): string | null;
+  page?(title: string, path?: string): string | null;
+  wiki?(title: string, label: string): DocNode | undefined;
   /** A served media URL for an image path as written, or null when the file isn't available. */
   media?(path: string): string | null;
 }
@@ -55,7 +58,25 @@ function linkText(s: string, marks: Mark[], ctx: MdContext): DocNode[] {
     const label = m[4] ? m[4].slice(1).trim() : "";
     if (m[1]) {
       const src = ctx.media?.(target) ?? null;
-      if (src) out.push({ type: "image", attrs: { src, alt: label && !/^\d+(x\d+)?$/.test(label) ? label : target } });
+      if (src) {
+        const parts = label ? label.split("|").map((p) => p.trim()) : [];
+        let width: number | null = null;
+        let height: number | null = null;
+        const sizeMatch = parts.length ? /^(?:(\d+)(?:x(\d+))?|x(\d+))$/.exec(parts[parts.length - 1]) : null;
+        if (sizeMatch) {
+          parts.pop();
+          const pw = sizeMatch[1] ? parseInt(sizeMatch[1], 10) : null;
+          const phRaw = sizeMatch[2] ?? sizeMatch[3];
+          const ph = phRaw ? parseInt(phRaw, 10) : null;
+          if (pw && Number.isFinite(pw) && pw > 0) width = pw;
+          if (ph && Number.isFinite(ph) && ph > 0) height = ph;
+        }
+        const alt = parts.join("|") || target;
+        const attrs: Record<string, unknown> = { src, alt };
+        if (width) attrs.width = width;
+        if (height) attrs.height = height;
+        out.push({ type: "image", attrs });
+      }
       else out.push(...text(m[0], marks));
       continue;
     }
@@ -63,6 +84,8 @@ function linkText(s: string, marks: Mark[], ctx: MdContext): DocNode[] {
       out.push(...text(m[0], marks));
       continue;
     }
+    const custom = ctx.wiki?.(target, label);
+    if (custom) { out.push(custom); continue; }
     const id = ctx.page?.(target) ?? null;
     out.push({ type: "noteLink", attrs: { id, title: target, label: label || null } });
   }
@@ -91,26 +114,42 @@ function inline(tokens: Token[] | undefined, marks: Mark[], ctx: MdContext): Doc
         out.push(...inline((t as Tokens.Del).tokens, [...marks, { type: "strike" }], ctx));
         break;
       case "codespan":
-        out.push(...text(decode((t as Tokens.Codespan).text), [...marks, { type: "code" }]));
+        out.push(...text((t as Tokens.Codespan).text, [...marks, { type: "code" }]));
         break;
       case "br":
         out.push({ type: "hardBreak" });
         break;
       case "link": {
         const l = t as Tokens.Link;
+        const ref = ctx.reference?.(l.href, decode(l.text), false);
+        if (ref) { out.push(ref); break; }
         if (/^(https?:|mailto:)/i.test(l.href)) out.push(...inline(l.tokens, [...marks, { type: "link", attrs: { href: l.href } }], ctx));
         else {
           // A relative link to another markdown file is a page link.
-          const target = decodeURIComponent(l.href.split("#")[0]).replace(/\.md$/i, "").split("/").pop() ?? "";
-          if (target) out.push({ type: "noteLink", attrs: { id: ctx.page?.(target) ?? null, title: target, label: l.text !== target ? l.text : null } });
+          const path = safeDecodeUri(l.href.split("#")[0]);
+          const target = path.replace(/\.md$/i, "").split("/").pop() ?? "";
+          if (target) out.push({ type: "noteLink", attrs: { id: ctx.page?.(target, path) ?? null, title: target, label: l.text !== target ? l.text : null } });
           else out.push(...inline(l.tokens, marks, ctx));
         }
         break;
       }
       case "image": {
         const im = t as Tokens.Image;
-        const src = /^https?:/i.test(im.href) ? im.href : ctx.media?.(decodeURIComponent(im.href)) ?? null;
-        if (src) out.push({ type: "image", attrs: { src, alt: im.text || null } });
+        const ref = ctx.reference?.(im.href, decode(im.text), true);
+        if (ref) { out.push(ref); break; }
+        const src = /^https?:/i.test(im.href) ? im.href : ctx.media?.(safeDecodeUri(im.href)) ?? null;
+        if (src) {
+          const rawAlt = im.text || "";
+          const wm = /^(.*?)\|\s*(?:(\d+)(?:x(\d+))?|x(\d+))\s*$/.exec(rawAlt);
+          const width = wm && wm[2] ? parseInt(wm[2], 10) : null;
+          const hRaw = wm ? (wm[3] ?? wm[4]) : null;
+          const height = hRaw ? parseInt(hRaw, 10) : null;
+          const alt = wm ? wm[1].trim() || null : rawAlt || null;
+          const attrs: Record<string, unknown> = { src, alt };
+          if (width && width > 0) attrs.width = width;
+          if (height && height > 0) attrs.height = height;
+          out.push({ type: "image", attrs });
+        }
         break;
       }
       case "html":
@@ -125,6 +164,107 @@ function inline(tokens: Token[] | undefined, marks: Mark[], ctx: MdContext): Doc
 }
 
 const decode = (s: string) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e as string]!);
+
+function safeDecodeUri(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** Strips Obsidian %%...%% comments outside fenced code blocks and inline code spans. */
+function stripObsidianComments(md: string): string {
+  let out = "";
+  let i = 0;
+  const len = md.length;
+  let atLineStart = true;
+  let fenceChar = "";
+  let fenceLen = 0;
+  while (i < len) {
+    if (fenceChar) {
+      const nl = md.indexOf("\n", i);
+      const end = nl === -1 ? len : nl + 1;
+      const line = md.slice(i, end);
+      out += line;
+      const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line.replace(/\n$/, ""));
+      if (m && m[1][0] === fenceChar && m[1].length >= fenceLen) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      i = end;
+      atLineStart = true;
+      continue;
+    }
+    if (atLineStart) {
+      const nl = md.indexOf("\n", i);
+      const lineEnd = nl === -1 ? len : nl;
+      const line = md.slice(i, lineEnd);
+      const fm = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fm && (fm[1][0] === "~" || !fm[2].includes("`"))) {
+        fenceChar = fm[1][0];
+        fenceLen = fm[1].length;
+        const end = nl === -1 ? len : nl + 1;
+        out += md.slice(i, end);
+        i = end;
+        atLineStart = true;
+        continue;
+      }
+    }
+    const ch = md[i];
+    if (ch === "\n") {
+      out += ch;
+      i++;
+      atLineStart = true;
+      continue;
+    }
+    atLineStart = false;
+    if (ch === "\\" && i + 1 < len) {
+      out += md.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let ticks = 0;
+      while (i + ticks < len && md[i + ticks] === "`") ticks++;
+      let j = i + ticks;
+      let close = -1;
+      while (j < len) {
+        if (md[j] === "`") {
+          let run = 0;
+          while (j + run < len && md[j + run] === "`") run++;
+          if (run === ticks) {
+            close = j + run;
+            break;
+          }
+          j += run;
+        } else {
+          j++;
+        }
+      }
+      if (close !== -1) {
+        out += md.slice(i, close);
+        i = close;
+      } else {
+        out += md.slice(i, i + ticks);
+        i += ticks;
+      }
+      atLineStart = out.length === 0 || out[out.length - 1] === "\n";
+      continue;
+    }
+    if (ch === "%" && i + 1 < len && md[i + 1] === "%") {
+      const close = md.indexOf("%%", i + 2);
+      if (close !== -1) {
+        i = close + 2;
+        atLineStart = out.length === 0 || out[out.length - 1] === "\n";
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
 
 /** Images can't sit inside a paragraph in the editor's schema: they become blocks of their own. */
 function para(content: DocNode[]): DocNode[] {
@@ -252,7 +392,7 @@ function blocks(tokens: Token[], ctx: MdContext): DocNode[] {
 
 /** Splits YAML front matter off a markdown file. */
 export function frontMatter(md: string): { body: string; meta: Record<string, string> } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(md);
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(md);
   if (!m) return { body: md, meta: {} };
   const meta: Record<string, string> = {};
   for (const line of m[1].split(/\r?\n/)) {
@@ -264,12 +404,29 @@ export function frontMatter(md: string): { body: string; meta: Record<string, st
 
 export function markdownToDoc(md: string, ctx: MdContext = {}): DocNode {
   const { body } = frontMatter(md.replace(/\r\n?/g, "\n"));
-  // Obsidian comments (%% … %%) are private notes in the source; they don't show.
-  const clean = body.replace(/%%[\s\S]*?%%/g, "");
-  return { type: "doc", content: blocks(marked.lexer(clean, { gfm: true }), ctx) };
+  // Obsidian comments (%% … %%) are private notes in the source; they don't show, except inside code.
+  const clean = stripObsidianComments(body);
+  return { type: "doc", content: markdownBlocks(clean, ctx) };
+}
+
+/** CommonMark + GFM without vault-specific front matter and comment removal. */
+export function markdownBlocks(source: string, ctx: MdContext): DocNode[] {
+  return blocks(marked.lexer(source, { gfm: true }), ctx);
 }
 
 // ---------------------------------------------------------------- out
+
+function longestBacktickRun(code: string): number {
+  let max = 0;
+  for (const run of code.matchAll(/`+/g)) max = Math.max(max, run[0].length);
+  return max;
+}
+
+function inlineCodeMd(code: string): string {
+  const delim = "`".repeat(longestBacktickRun(code) + 1);
+  const pad = code.startsWith("`") || code.endsWith("`") || (code.startsWith(" ") && code.endsWith(" ") && code.trim().length > 0);
+  return pad ? `${delim} ${code} ${delim}` : `${delim}${code}${delim}`;
+}
 
 function inlineMd(nodes: DocNode[] | undefined): string {
   let s = "";
@@ -282,7 +439,7 @@ function inlineMd(nodes: DocNode[] | undefined): string {
     } else if (n.type === "text") {
       let t = n.text ?? "";
       const has = (m: string) => n.marks?.some((k) => k.type === m);
-      if (has("code")) t = "`" + t + "`";
+      if (has("code")) t = inlineCodeMd(t);
       else t = t.replace(/([\\*_`[\]])/g, "\\$1");
       if (has("strike")) t = `~~${t}~~`;
       if (has("italic")) t = `*${t}*`;
@@ -304,16 +461,25 @@ function blockMd(n: DocNode, indent = ""): string {
       return inlineMd(kids);
     case "blockquote":
       return kids.map((k) => blockMd(k)).join("\n\n").split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
-    case "codeBlock":
-      return "```" + (n.attrs?.language ?? "") + "\n" + kids.map((k) => k.text ?? "").join("") + "\n```";
+    case "codeBlock": {
+      const body = kids.map((k) => k.text ?? "").join("");
+      const fence = "`".repeat(Math.max(3, longestBacktickRun(body) + 1));
+      return fence + (n.attrs?.language ?? "") + "\n" + body + "\n" + fence;
+    }
     case "horizontalRule":
       return "---";
-    case "image":
-      return `![${n.attrs?.alt ?? ""}](${n.attrs?.src})`;
+    case "image": {
+      const w = typeof n.attrs?.width === "number" && Number.isFinite(n.attrs.width) && n.attrs.width > 0 ? Math.round(n.attrs.width) : null;
+      const h = typeof n.attrs?.height === "number" && Number.isFinite(n.attrs.height) && n.attrs.height > 0 ? Math.round(n.attrs.height) : null;
+      const alt = n.attrs?.alt ?? "";
+      const sz = w && h ? `${w}x${h}` : w ? String(w) : h ? `x${h}` : null;
+      return `![${sz ? `${alt}|${sz}` : alt}](${n.attrs?.src})`;
+    }
     case "canvasEmbed":
       return n.attrs?.title ? `[[${n.attrs.title}]]` : "";
     case "portal":
     case "kanbanEmbed":
+    case "databaseEmbed":
       return n.attrs?.title ? `[[${n.attrs.title}]]` : "";
     case "mathBlock":
       return `$$\n${n.attrs?.latex ?? ""}\n$$`;
@@ -347,9 +513,10 @@ function blockMd(n: DocNode, indent = ""): string {
         .map((li, i) => {
           const mark = li.attrs?.checked ? "x" : li.attrs?.partial ? "/" : " ";
           const bullet = n.type === "orderedList" ? `${Number(n.attrs?.start ?? 1) + i}.` : n.type === "taskList" ? `- [${mark}]` : "-";
-          const parts = (li.content ?? []).map((k, j) => (j === 0 && k.type === "paragraph" ? inlineMd(k.content) : blockMd(k, indent + "  ")));
+          const continuation = indent + " ".repeat(n.type === "orderedList" ? bullet.length + 1 : 2);
+          const parts = (li.content ?? []).map((k, j) => (j === 0 && k.type === "paragraph" ? inlineMd(k.content) : blockMd(k, continuation)));
           const [first, ...rest] = parts;
-          return [`${indent}${bullet} ${first ?? ""}`, ...rest.map((r) => (r.startsWith(indent + "  ") ? r : r.split("\n").map((l) => indent + "  " + l).join("\n")))].join("\n");
+          return [`${indent}${bullet} ${first ?? ""}`, ...rest.map((r) => (r.startsWith(continuation) ? r : r.split("\n").map((l) => continuation + l).join("\n")))].join("\n");
         })
         .join("\n");
     default:
@@ -418,20 +585,37 @@ function blockHtml(n: DocNode): string {
       return `<p${alignAttr(n)}>${inlineHtml(kids)}</p>`;
     case "columns":
       return `<div class="cols">${inner()}</div>`;
-    case "column":
-      return `<div>${inner()}</div>`;
+    case "column": {
+      const cw = typeof n.attrs?.width === "number" && Number.isFinite(n.attrs.width) && n.attrs.width >= 0.05 && n.attrs.width <= 4 ? Math.round(n.attrs.width * 10000) / 10000 : null;
+      return cw != null ? `<div style="flex:${cw} 1 0%">${inner()}</div>` : `<div>${inner()}</div>`;
+    }
     case "blockquote":
       return `<blockquote>${inner()}</blockquote>`;
     case "codeBlock":
       return `<pre><code${n.attrs?.language ? ` class="language-${esc(String(n.attrs.language))}"` : ""}>${esc(kids.map((k) => k.text ?? "").join(""))}</code></pre>`;
     case "horizontalRule":
       return "<hr>";
-    case "image":
-      return `<img src="${esc(String(n.attrs?.src ?? ""))}" alt="${esc(String(n.attrs?.alt ?? ""))}">`;
+    case "image": {
+      const w = typeof n.attrs?.width === "number" && Number.isFinite(n.attrs.width) && n.attrs.width > 0 ? Math.round(n.attrs.width) : null;
+      const h = typeof n.attrs?.height === "number" && Number.isFinite(n.attrs.height) && n.attrs.height > 0 ? Math.round(n.attrs.height) : null;
+      const cx = typeof n.attrs?.cropX === "number" && Number.isFinite(n.attrs.cropX) && n.attrs.cropX >= 0 && n.attrs.cropX <= 100 ? Math.round(n.attrs.cropX * 10) / 10 : null;
+      const cy = typeof n.attrs?.cropY === "number" && Number.isFinite(n.attrs.cropY) && n.attrs.cropY >= 0 && n.attrs.cropY <= 100 ? Math.round(n.attrs.cropY * 10) / 10 : null;
+      const pos = cx != null || cy != null ? `;object-position:${cx ?? 50}% ${cy ?? 50}%` : "";
+      const align = n.attrs?.align === "center" || n.attrs?.align === "right" ? n.attrs.align : null;
+      const style = h
+        ? w
+          ? ` style="width:${w}px;max-width:100%;height:auto;aspect-ratio:${w}/${h};object-fit:cover${pos}"`
+          : ` style="width:100%;height:${h}px;object-fit:cover${pos}"`
+        : "";
+      const img = `<img src="${esc(String(n.attrs?.src ?? ""))}" alt="${esc(String(n.attrs?.alt ?? ""))}"${w ? ` width="${w}"` : ""}${h ? ` height="${h}"` : ""}${style}>`;
+      return align ? `<div style="text-align:${align}">${img}</div>` : img;
+    }
     case "canvasEmbed":
       return `<p class="canvas">🎨 ${esc(String(n.attrs?.title || "Canvas"))}</p>`;
     case "portal":
       return `<p class="portal">◈ ${esc(String(n.attrs?.title || "Portal"))}</p>`;
+    case "databaseEmbed":
+      return `<p class="portal">▦ ${esc(String(n.attrs?.title || "Database"))}</p>`;
     case "kanbanEmbed":
       return `<p class="portal">▥ ${esc(String(n.attrs?.title || "Board"))}</p>`;
     case "mathBlock":
@@ -478,7 +662,7 @@ function blockHtml(n: DocNode): string {
 export function docToHtml(doc: DocNode, title = ""): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css"><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body)"></script>
-<style>body{font:16px/1.65 Inter,system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 20px;color:#1b1b1a}pre{background:#f6f6f5;padding:1em;border-radius:8px;overflow-x:auto}code{font-family:"JetBrains Mono",monospace;font-size:.88em}blockquote{border-left:3px solid #1b1b1a;margin-left:0;padding-left:1em}ul.tasks{list-style:none;padding-left:.2em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px 10px}.callout{background:#f6f6f5;border-radius:8px;padding:10px 14px}.note-link{text-decoration:underline}.cols{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:28px}</style>
+<style>body{font:16px/1.65 Inter,system-ui,sans-serif;max-width:720px;margin:48px auto;padding:0 20px;color:#1b1b1a}pre{background:#f6f6f5;padding:1em;border-radius:8px;overflow-x:auto}code{font-family:"JetBrains Mono",monospace;font-size:.88em}blockquote{border-left:3px solid #1b1b1a;margin-left:0;padding-left:1em}ul.tasks{list-style:none;padding-left:.2em}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px 10px}.callout{background:#f6f6f5;border-radius:8px;padding:10px 14px}.note-link{text-decoration:underline}.cols{display:flex;gap:28px}.cols>div{flex:1 1 0%;min-width:0}</style>
 </head><body>${title ? `<h1>${esc(title)}</h1>` : ""}${(doc.content ?? []).map(blockHtml).join("\n")}</body></html>
 `;
 }

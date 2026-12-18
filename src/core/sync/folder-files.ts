@@ -145,6 +145,7 @@ export class FolderFiles {
   constructor(db: Db, folders: Folders) {
     this.db = db;
     this.folders = folders;
+    this.folders.beforeMove = (from, toDir) => this.assertMoveAllowed(from, toDir);
   }
 
   private schema() {
@@ -152,7 +153,7 @@ export class FolderFiles {
     this.db.sql.exec(`CREATE TABLE IF NOT EXISTS local_sync_links (sync_id TEXT PRIMARY KEY, folder TEXT NOT NULL, rel TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, paused TEXT, go INTEGER NOT NULL DEFAULT 0, last TEXT);
       CREATE TABLE IF NOT EXISTS local_sync_files (sync_id TEXT NOT NULL, rel TEXT NOT NULL, hash TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL, PRIMARY KEY(sync_id, rel)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS local_sync_garbage (hash TEXT PRIMARY KEY, name TEXT);`);
-    this.ready = true;
+    this.db.afterCommit(() => { this.ready = true; }, this);
   }
   private table(name: string): boolean {
     return !!this.db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name);
@@ -313,6 +314,36 @@ export class FolderFiles {
       this.db.run("UPDATE local_sync_links SET folder = ?, rel = ? WHERE sync_id = ?", b.folder, b.rel + row.rel.slice(a.rel.length), row.sync_id);
     }
     this.changed();
+  }
+  /** Before a folder is moved: refuses moving a synced folder (or an ancestor of one) inside another synced folder. */
+  assertMoveAllowed(from: string, toDir: string) {
+    if (!this.has()) return;
+    const rows = this.linkRows();
+    if (!rows.length) return;
+    const real = (p: string) => {
+      try {
+        return fs.realpathSync(p);
+      } catch {
+        return resolve(p);
+      }
+    };
+    const fromPath = real(this.folders.pathOf(from));
+    const toPath = real(this.folders.pathOf(toDir));
+    const moving: string[] = [];
+    const others: string[] = [];
+    for (const row of rows) {
+      const root = this.placeOf(row)?.root;
+      if (!root) continue;
+      const r = real(root);
+      if (inside(r, fromPath)) moving.push(r);
+      else others.push(r);
+    }
+    if (!moving.length) return;
+    for (const o of others) {
+      if (inside(toPath, o)) {
+        throw new EtudeError(`can't move a synced folder inside another synced folder (${o})`, 409);
+      }
+    }
   }
   /** Before a folder leaves the Notebook: nothing in it may still be carried (the pass would have nowhere to look). */
   assertNoneIn(folderId: string) {

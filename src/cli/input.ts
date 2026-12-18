@@ -1,6 +1,7 @@
 // Turning shell arguments into values: text from flags, files or stdin; key=value pairs;
 // id lists; dates and durations.
 import { existsSync, readFileSync } from "node:fs";
+import { isValidDay } from "../core/calendar-time.ts";
 import { CliError, type Ctx } from "./registry.ts";
 import type { FieldSpec } from "../core/model.ts";
 
@@ -84,26 +85,49 @@ export function coerceField(spec: FieldSpec | undefined, raw: string, parsed = l
   }
 }
 
+const UNSAFE_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertSafePath(keys: string[], path: string) {
+  for (const k of keys) {
+    if (UNSAFE_PATH_KEYS.has(k)) throw new CliError(`invalid key path "${path}"`, "validation");
+  }
+}
+
 /** Sets `a.b.c` inside an object, creating plain objects on the way. */
 export function deepSet(obj: Record<string, any>, path: string, value: unknown) {
   const keys = path.split(".");
+  assertSafePath(keys, path);
   let o = obj;
   for (const k of keys.slice(0, -1)) {
-    if (o[k] == null || typeof o[k] !== "object" || Array.isArray(o[k])) o[k] = {};
+    const next = Object.hasOwn(o, k) ? o[k] : undefined;
+    if (next == null || typeof next !== "object" || Array.isArray(next)) o[k] = {};
     o = o[k];
   }
   o[keys.at(-1)!] = value;
 }
 
 export function deepGet(obj: any, path: string): unknown {
-  return path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
+  const keys = path.split(".");
+  if (keys.some((k) => UNSAFE_PATH_KEYS.has(k))) return undefined;
+  let cur = obj;
+  for (const k of keys) {
+    if (cur == null || typeof cur !== "object" || !Object.hasOwn(cur, k)) return undefined;
+    cur = cur[k];
+  }
+  return cur;
 }
 
 export function deepDelete(obj: Record<string, any>, path: string): boolean {
   const keys = path.split(".");
-  const parent = keys.slice(0, -1).reduce<any>((o, k) => (o == null ? undefined : o[k]), obj);
-  if (parent == null || typeof parent !== "object" || !(keys.at(-1)! in parent)) return false;
-  delete parent[keys.at(-1)!];
+  assertSafePath(keys, path);
+  let parent: any = obj;
+  for (const k of keys.slice(0, -1)) {
+    if (parent == null || typeof parent !== "object" || !Object.hasOwn(parent, k)) return false;
+    parent = parent[k];
+  }
+  const last = keys.at(-1)!;
+  if (parent == null || typeof parent !== "object" || !Object.hasOwn(parent, last)) return false;
+  delete parent[last];
   return true;
 }
 
@@ -137,15 +161,13 @@ export function parseMoment(opts: { date?: string; in?: string; now?: boolean },
   if (opts.in !== undefined) return new Date(now.getTime() + parseDuration(opts.in));
   const d = opts.date!.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    if (!isValidDay(d)) throw new CliError(`bad date "${d}"`, "validation");
     const [y, mo, da] = d.split("-").map(Number);
     return new Date(y, mo - 1, da, dayStartHour, 0, 0, 0);
   }
   if (/^(today|tomorrow)$/i.test(d)) {
-    const t = new Date(now);
-    if (t.getHours() < dayStartHour) t.setDate(t.getDate() - 1);
-    t.setHours(dayStartHour, 0, 0, 0);
-    if (/tomorrow/i.test(d)) t.setDate(t.getDate() + 1);
-    return t;
+    const offset = Number(/^tomorrow$/i.test(d)) - Number(now.getHours() < dayStartHour);
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, dayStartHour);
   }
   const t = new Date(d);
   if (Number.isNaN(t.getTime())) throw new CliError(`bad date "${d}" (use 2026-10-22 or an ISO date-time)`, "validation");
@@ -156,7 +178,7 @@ export function parseMoment(opts: { date?: string; in?: string; now?: boolean },
 export function parseRating(s: string): 1 | 2 | 3 | 4 {
   const names: Record<string, 1 | 2 | 3 | 4> = { again: 1, hard: 2, good: 3, easy: 4 };
   const r = names[s.toLowerCase()] ?? (/^[1-4]$/.test(s) ? (Number(s) as 1 | 2 | 3 | 4) : undefined);
-  if (!r) throw new CliError(`rating must be 1-4 or again, hard, good, easy (got "${s}")`, "validation");
+  if (typeof r !== "number") throw new CliError(`rating must be 1-4 or again, hard, good, easy (got "${s}")`, "validation");
   return r;
 }
 

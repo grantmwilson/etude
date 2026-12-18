@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { Code2, SquareKanban, FileCode2, FilePlus2, FileText, Folder, FolderInput, FolderPlus, Globe, PenTool, Pin, Plus, Search } from "lucide-react";
+import { ArrowUpRight, AppWindow, Copy, PinOff, Code2, Ellipsis, Database, SquareKanban, FileCode2, FilePlus2, FileText, Folder, FolderInput, FolderPlus, Globe, PenTool, Pin, Plus } from "lucide-react";
 import { api, type NoteDoc, type NotePreview, type NoteSummary } from "@/lib/api";
 import { useEtudeSrc } from "@/lib/local-url";
 import { fmtDate, fmtNumber, t, useI18n } from "@/lib/i18n";
@@ -16,7 +16,14 @@ import { fileLanguage } from "@/editor/file-editor";
 import { NoteIcon } from "@/editor/note-icon";
 import { Preview as CanvasPreview } from "@/editor/note-canvas";
 import { pdfFirstPage } from "@/editor/note-embed";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Action, ListGroup, SearchField } from "@/components/ui/workspace";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { canOpenWindows, openNewWindow } from "@/lib/window-store";
+import { withBase } from "@/lib/router";
+import { usePhone } from "@/lib/phone";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AgentsIcon } from "@/components/nav-icons";
 import { openDeckFinder } from "@/components/deck-finder";
 import { buildCrumbs, display } from "@/pages/notes/helpers";
@@ -73,10 +80,14 @@ function ago(iso: string | null | undefined): string {
   return fmtDate(ts, { month: "short", day: "numeric", year: new Date(ts).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 }
 
-function KindIcon({ n, size = 18 }: { n: NoteSummary; size?: number }) {
+export type PreviewNote = Pick<NoteSummary, "id" | "kind" | "icon" | "title" | "updated" | "opened" | "pinned"> & { children?: number };
+
+function KindIcon({ n, size = 18 }: { n: PreviewNote; size?: number }) {
+  if (!n.icon && (!n.kind || n.kind === "page" || n.kind === "pdf")) return <FileText size={size - 2} strokeWidth={1.65} />;
   if (n.kind === "folder" && !n.icon) return <Folder style={{ width: size - 2, height: size - 2 }} />;
   if (n.kind === "file" && !n.icon) return <FileCode2 style={{ width: size - 2, height: size - 2 }} />;
   if (n.kind === "web" && !n.icon) return <Code2 style={{ width: size - 2, height: size - 2 }} />;
+  if (n.kind === "database" && !n.icon) return <Database size={size - 2} />;
   if (n.kind === "kanban" && !n.icon) return <SquareKanban style={{ width: size - 2, height: size - 2 }} />;
   return <NoteIcon icon={n.icon} size={size} fallback={fallbackIcon(n)} />;
 }
@@ -226,6 +237,7 @@ function Block({ n }: { n: NoteDoc }) {
       return <p className="ns-details">▸ <Inline nodes={kids[0]?.content} /></p>;
     case "horizontalRule":
       return <hr />;
+    case "databaseEmbed": return <div className="ns-cardblock"><Database size={14} /> {String(n.attrs?.title || t("notes.kind.database"))}</div>;
     case "canvasEmbed":
     case "portal":
     case "htmlEmbed":
@@ -285,8 +297,12 @@ function PdfPeek({ id }: { id: string }) {
 }
 
 /** The top of the note, small and read-only: icon, title, then its first blocks (or a file's first lines). */
-function Peek({ n, p }: { n: NoteSummary; p: NotePreview | undefined }) {
+function Peek({ n, p }: { n: PreviewNote; p: NotePreview | undefined }) {
   const { t, fmtNumber } = useI18n();
+  // A page often starts with its title again. Keep that space for the first paragraph.
+  const first = p?.blocks[0];
+  const repeatsTitle = first?.type === "heading" && first.content?.every(node => node.type === "text")
+    && first.content.map(node => node.text).join("").trim() === display(n).trim();
   const head = (one?: boolean) => (
     <>
       <span className="ns-pic"><KindIcon n={n} size={30} /></span>
@@ -307,6 +323,8 @@ function Peek({ n, p }: { n: NoteSummary; p: NotePreview | undefined }) {
         {p?.head != null && <CodePeek code={p.head.split("\n").slice(0, 8).join("\n") || " "} lang="HTML" />}
       </div>
     );
+  if (n.kind === "database")
+    return <div className="ns-top">{head(true)}{p?.head?.split("\n").slice(0, 6).map((line, i) => <div className="truncate border-b border-border py-1" key={i}>{line}</div>)}</div>;
   if (n.kind === "kanban")
     return (
       <div className="ns-top">
@@ -333,33 +351,204 @@ function Peek({ n, p }: { n: NoteSummary; p: NotePreview | undefined }) {
     <div className="ns-top">
       <span className="ns-pic"><KindIcon n={n} size={30} /></span>
       <div className="ns-ttl">{display(n)}</div>
-      {n.kind === "folder" ? <p className="ns-muted">{t("notes.folder.itemsInside", { count: n.children, n: fmtNumber(n.children) })}</p> : p?.blocks.map((b, i) => <Block key={i} n={b} />)}
+      {n.kind === "folder" && n.children !== undefined ? <p className="ns-muted">{t("notes.folder.itemsInside", { count: n.children, n: fmtNumber(n.children) })}</p> : p?.blocks.slice(repeatsTitle ? 1 : 0).map((b, i) => <Block key={i} n={b} />)}
     </div>
   );
+}
+
+export function useNotePreviews(want: PreviewNote[]) {
+  const key = want.map((n) => `${n.id}@${n.updated}`).join(",");
+  const [previews, setPreviews] = useState<Map<string, NotePreview>>(new Map());
+  useEffect(() => {
+    if (!want.length) return;
+    let live = true;
+    void api.notePreviews(want.map((n) => n.id)).then((ps) => live && setPreviews(new Map(ps.map((p) => [p.id, p]))), () => {});
+    return () => void (live = false);
+  }, [key]);
+  return previews;
+}
+
+export function NotePreviewCard({ note, preview, where, dragProps, onOpen, onPin, pinBusy }: {
+  note: PreviewNote;
+  preview?: NotePreview;
+  where?: string;
+  dragProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "draggable" | "onDragStart" | "onDragEnd">;
+  onOpen(id: string, tab?: "new" | "background"): void;
+  onPin(on: boolean): void;
+  pinBusy?: boolean;
+}) {
+  const { t } = useI18n();
+  const title = display(note);
+  const pinned = !!note.pinned;
+  const phone = usePhone();
+  const hint = [title, where, ago(note.opened ?? note.updated)].filter(Boolean).join(" · ");
+  const path = withBase(`/notes?id=${encodeURIComponent(note.id)}`);
+  const pinLabel = t(pinned ? "notes.menu.unpin" : "notes.menu.pinToStart");
+  const togglePin = () => onPin(!pinned);
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(new URL(path, location.href).href);
+      toast.success(t("notes.database.copied"));
+    } catch {
+      toast.error(t("settings.common.copyFailed"));
+    }
+  }
+  return (
+    <ContextMenu modal={false}>
+      <ContextMenuTrigger asChild>
+        <div className="ns-card" data-note={note.id} title={hint} {...dragProps}>
+          <div className="ns-pv" aria-hidden="true">
+            <Peek n={note} p={preview} />
+          </div>
+          <button
+            type="button"
+            role="link"
+            className="ns-open"
+            aria-haspopup="menu"
+            aria-label={title}
+            onClick={(e) => onOpen(note.id, e.ctrlKey || e.metaKey ? "new" : undefined)}
+            onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+            onAuxClick={(e) => e.button === 1 && onOpen(note.id, "background")}
+          />
+          <button
+            type="button"
+            className={cn("ns-pin", pinned && "is-on")}
+            aria-label={pinned ? t("notes.start.unpinAria", { title }) : t("notes.start.pinAria", { title })}
+            aria-pressed={pinned}
+            disabled={pinBusy}
+            title={pinLabel}
+            onClick={togglePin}
+          >
+            <Pin className="size-[15px]" fill={pinned ? "currentColor" : "none"} />
+          </button>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent data-ui="compact-menu" aria-label={title} className="max-w-(--radix-context-menu-content-available-width)">
+        <ContextMenuItem onSelect={() => onOpen(note.id)}><FileText />{t("notes.common.open")}</ContextMenuItem>
+        {!phone && <ContextMenuItem onSelect={() => onOpen(note.id, "new")}><ArrowUpRight />{t("notes.menu.openInNewTab")}</ContextMenuItem>}
+        {!phone && canOpenWindows() && <ContextMenuItem onSelect={() => openNewWindow(path)}><AppWindow />{t("notes.menu.openInNewWindow")}</ContextMenuItem>}
+        <ContextMenuSeparator />
+        <ContextMenuItem disabled={pinBusy} onSelect={togglePin}>{pinned ? <PinOff /> : <Pin />}{pinLabel}</ContextMenuItem>
+        <ContextMenuItem onSelect={() => void copyLink()}><Copy />{t("notes.database.copyLink")}</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+// Fetch each pair of rows only as it approaches the viewport. The preview API caps each request.
+type GalleryCard = (note: NoteSummary, previews: Map<string, NotePreview>) => ReactNode;
+function GalleryBatch({ notes, card }: { notes: NoteSummary[]; card: GalleryCard }) {
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  const previews = useNotePreviews(seen ? notes.filter(n => n.kind !== "canvas" && n.kind !== "pdf") : []);
+  return <div ref={ref} className="ns-shelf">{notes.map(n => card(n, previews))}</div>;
+}
+
+function GalleryFolder({ name, notes, card }: { name: string; notes: NoteSummary[]; card: GalleryCard }) {
+  const { t, fmtNumber } = useI18n();
+  const [limit, setLimit] = useState(8);
+  const shown = Math.min(limit, notes.length);
+  return <ListGroup label={name} tools={<span className="ns-count">{fmtNumber(notes.length)}</span>}>
+    {Array.from({ length: Math.ceil(shown / 8) }, (_, i) =>
+      <GalleryBatch key={i} notes={notes.slice(i * 8, i * 8 + 8)} card={card} />)}
+    {shown < notes.length && <Action variant="ghost" onClick={() => setLimit(value => value + 8)}>
+      {t("decks.detail.showMore", { n: fmtNumber(Math.min(8, notes.length - shown)) })}
+    </Action>}
+  </ListGroup>;
 }
 
 // ---------------------------------------------------------------- the page
 
 export interface StartActions {
   chat?(): void;
-  page(): void;
+  page(): Promise<void>;
+  database(): void;
+  board(): void;
   canvas(): void;
   file(): void;
   folder(): void;
   pdf(): void;
+  tutorial(): void;
   importMd(): void;
   importVault(): void;
+  importNotion(): void;
   /** Open a folder from this computer, shown as it is (the desktop app and `etude serve`). */
   openFolder?: () => void;
   /** A web page in this tab (the desktop app only; without it there's no Web button). */
   web?(): void;
 }
 
-export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }: {
+function StartMenus({ actions, first = false }: { actions: StartActions; first?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="ns-act" title={t("notes.start.importNotes")}>
+            <span className="ns-act-ic" aria-hidden><FolderInput className="size-4" /></span>
+            <span className={first ? undefined : "truncate"}>{t(first ? "notes.start.importNotes" : "notes.start.import")}</span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center" className="w-64 [&_[role=menuitem]]:min-h-11">
+          <DropdownMenuItem onSelect={actions.importMd}>{t("notes.start.importFiles")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={actions.importVault}>{t("notes.start.importVault")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={actions.importNotion}>{t("notes.notion.import")}</DropdownMenuItem>
+          {actions.openFolder && <DropdownMenuItem onSelect={actions.openFolder}>{t("notes.start.openFolderNoImport")}</DropdownMenuItem>}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="ns-act" aria-label={t("editor.common.more")}><Ellipsis className="size-4" /></button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-48 [&_[role=menuitem]]:min-h-11">
+          {first && (
+            <>
+              <DropdownMenuItem onSelect={actions.canvas}><PenTool />{t("notes.kind.canvas")}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.folder}><FolderPlus />{t("notes.kind.folder")}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.pdf}><FileText />{t("notes.kind.pdf")}</DropdownMenuItem>
+            </>
+          )}
+          <DropdownMenuItem onSelect={actions.file}><FileCode2 />{t("notes.kind.file")}</DropdownMenuItem>
+          {actions.web && <DropdownMenuItem onSelect={actions.web}><Globe />{t("notes.kind.web")}</DropdownMenuItem>}
+          <DropdownMenuItem onSelect={actions.database}><Database />{t("notes.kind.database")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={actions.board}><SquareKanban />{t("notes.start.board")}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={actions.tutorial}>{t("notes.menu.tutorial")}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+}
+
+export function FirstNote({ actions, bar }: { actions: StartActions; bar: ReactNode }) {
+  const { t } = useI18n();
+  const [creating, setCreating] = useState(false);
+  return (
+    <article className="note-page ns-first">
+      {bar}
+      <div className="ns-first-in">
+        <h1>{t("notes.start.firstTitle")}</h1>
+        <p>{t("notes.start.firstBody")}</p>
+        <div className="ns-first-actions">
+          <Button type="button" size="lg" disabled={creating} onClick={() => {
+            setCreating(true);
+            void actions.page().finally(() => setCreating(false));
+          }}>
+            <Plus aria-hidden />{t("notes.menu.newPage")}
+          </Button>
+          <StartMenus actions={actions} first />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function NoteStart({ bar, list, phone, autoFocus = true, onOpen, onCreate, onPin, actions }: {
   /** The top bar (tabs and +), the same as a page's. */
   bar: ReactNode;
   list: NoteSummary[];
   phone?: boolean;
+  /** Focus the search box on mount (false while mounted warm behind an App Room). */
+  autoFocus?: boolean;
   /** Open in this tab, or in a new one ("new": go there; "background": stay). */
   onOpen(id: string, tab?: "new" | "background"): void;
   /** A new page with this title, here or in a new tab. */
@@ -374,10 +563,17 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
   const resRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (!phone) box.current?.focus({ preventScroll: true });
-  }, [phone]);
+    if (!phone && autoFocus) box.current?.focus({ preventScroll: true });
+  }, [phone, autoFocus]);
   const by = useMemo(() => new Map(list.map((n) => [n.id, n])), [list]);
-  const pathOf = (n: NoteSummary) => buildCrumbs(by, n.parentId).map(display).join(" › ");
+  const pathMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i];
+      m.set(n.id, buildCrumbs(by, n.parentId).map(display).join(" › "));
+    }
+    return m;
+  }, [list, by]);
 
   const query = q.trim();
   const hits = useMemo(() => {
@@ -385,13 +581,13 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
     const ql = query.toLowerCase();
     return list
       .map((n) => {
-        const path = pathOf(n);
+        const path = pathMap.get(n.id) ?? "";
         return { n, path, ...score(n, ql, path) };
       })
       .filter((h) => h.score >= 0)
       .sort((a, b) => b.score - a.score || display(a.n).localeCompare(display(b.n)))
       .slice(0, 8);
-  }, [list, query]);
+  }, [list, pathMap, query]);
   useEffect(() => setSel(0), [query]);
   useEffect(() => {
     resRef.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" });
@@ -419,19 +615,34 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
     }
   };
 
-  // Pinned in pin order; Jump back in = the last four opened that aren't pinned; Earlier = the next six.
-  const pinned = useMemo(() => list.filter((n) => n.pinned).sort((a, b) => a.pinned!.localeCompare(b.pinned!)), [list]);
-  const opened = useMemo(() => list.filter((n) => n.opened && !n.pinned && n.kind !== "folder").sort((a, b) => b.opened!.localeCompare(a.opened!)), [list]);
-  const jump = opened.slice(0, 4);
-  const earlier = opened.slice(4, 10);
-  const nothing = !pinned.length && !opened.length;
+  const { pinned, jump, folders } = useMemo(() => {
+    const pinned = list.filter(n => n.pinned).sort((a, b) => a.pinned!.localeCompare(b.pinned!));
+    // Files from folded folders have a local path but may have no ancestors in the tree.
+    // Don't read arbitrary, never-opened disk files just because a folder was expanded.
+    const pages = list.filter(n => !n.archived && !n.pinned && n.kind !== "folder" && (!n.local || n.opened));
+    const jump = pages.filter(n => n.opened).sort((a, b) => b.opened!.localeCompare(a.opened!)).slice(0, 4);
+    const featured = new Set(jump.map(n => n.id));
+    const grouped = new Map<string, { id: string; name: string; notes: NoteSummary[] }>();
+    for (const n of pages.sort((a, b) => (b.opened ?? b.updated).localeCompare(a.opened ?? a.updated))) {
+      if (featured.has(n.id)) continue;
+      const directory = n.local?.path.split("/").slice(0, -1).join("/");
+      const id = n.local ? `fs:${n.local.folder}/${directory}` : n.parentId ?? "";
+      let folder = grouped.get(id);
+      if (!folder) {
+        const name = pathMap.get(n.id) || directory?.split("/").join(" › ") || (n.local ? by.get(`fs:${n.local.folder}/`)?.title : undefined);
+        folder = { id, name: name || "", notes: [] };
+        grouped.set(id, folder);
+      }
+      folder.notes.push(n);
+    }
+    return { pinned, jump, folders: [...grouped.values()] };
+  }, [list, by, pathMap]);
+  const nothing = !pinned.length && !jump.length && !folders.length;
+  const [folderLimit, setFolderLimit] = useState(4);
+  const want = [...pinned, ...jump].filter(n => n.kind !== "pdf" && n.kind !== "canvas" && n.kind !== "folder");
+  const previews = useNotePreviews(want);
 
-  // The previews for the cards on screen, in one request; asked again when one of them changes.
-  const cardNotes = useMemo(() => [...pinned, ...jump], [pinned, jump]);
-  const want = cardNotes.filter((n) => n.kind === "page" || n.kind === "file" || n.kind === "web" || n.kind === "kanban" || !n.kind);
-  const key = want.map((n) => `${n.id}@${n.updated}`).join(",");
-  const [previews, setPreviews] = useState<Map<string, NotePreview>>(new Map());
-  // Dragging a card or an Earlier row into Pinned pins it; a pinned card dragged back down unpins it.
+  // Dragging a gallery or recent card into Pinned pins it; a pinned card dragged back down unpins it.
   const DND = "application/x-etude-note";
   const [dragFrom, setDragFrom] = useState<"pinned" | "recent" | null>(null);
   const [over, setOver] = useState<"pinned" | "recent" | null>(null);
@@ -464,50 +675,12 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
       onPin(n, zone === "pinned");
     },
   });
-  useEffect(() => {
-    if (!want.length) return;
-    let live = true;
-    void api.notePreviews(want.map((n) => n.id)).then((ps) => live && setPreviews(new Map(ps.map((p) => [p.id, p]))), () => {});
-    return () => void (live = false);
-  }, [key]);
 
-  const card = (n: NoteSummary) => {
-    const isPinned = !!n.pinned;
-    // Where it lives: the folder or page it's in (the whole path is in the Earlier rows and the results).
+  const card = (n: NoteSummary, source = previews) => {
     const parent = n.parentId ? by.get(n.parentId) : undefined;
-    const where = parent ? display(parent) : t("notes.notebook");
-    const when = ago(n.opened ?? n.updated);
-    const title = display(n);
     return (
-      <div
-        key={n.id}
-        role="link"
-        tabIndex={0}
-        title={title}
-        className="ns-card"
-        data-note={n.id}
-        {...dragProps(n)}
-        onClick={(e) => onOpen(n.id, e.ctrlKey || e.metaKey ? "new" : undefined)}
-        onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-        onAuxClick={(e) => e.button === 1 && onOpen(n.id, "background")}
-        onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), onOpen(n.id, e.ctrlKey || e.metaKey ? "new" : undefined))}
-      >
-        <button
-          type="button"
-          className={cn("ns-pin", isPinned && "is-on")}
-          aria-label={isPinned ? t("notes.start.unpinAria", { title }) : t("notes.start.pinAria", { title })}
-          aria-pressed={isPinned}
-          title={isPinned ? t("notes.menu.unpin") : t("notes.menu.pinToStart")}
-          onClick={(e) => (e.stopPropagation(), onPin(n, !isPinned))}
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          <Pin className="size-[15px]" fill={isPinned ? "currentColor" : "none"} />
-        </button>
-        <div className="ns-pv">
-          <Peek n={n} p={previews.get(n.id)} />
-        </div>
-        <div className="ns-foot">{when ? `${when} · ${where}` : where}</div>
-      </div>
+      <NotePreviewCard key={n.id} note={n} preview={source.get(n.id)} where={parent && display(parent)}
+        dragProps={dragProps(n)} onOpen={onOpen} onPin={(on) => onPin(n, on)} />
     );
   };
 
@@ -528,28 +701,26 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
             <h1 className="ns-title lib-title">{t("notes.notebook")}</h1>
             <p className="ns-date">{fmtDate(new Date(), { weekday: "long", month: "long", day: "numeric" })}</p>
           </div>
-          <label className={cn("ns-search", query && "is-typed")}>
-            <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-            <input
-              ref={box}
-              value={q}
-              onChange={(e) => {
-                // A ">" first is the app's commands: they live in the Ctrl/⌘K palette.
-                if (e.target.value.startsWith(">")) return (setQ(""), openDeckFinder(e.target.value));
-                setQ(e.target.value);
-              }}
-              onKeyDown={onKey}
-              placeholder={t("notes.start.searchPlaceholder")}
-              aria-label={t("notes.start.searchPlaceholder")}
-              autoComplete="off"
-              spellCheck={false}
-              role="combobox"
-              aria-expanded={!!query}
-              aria-controls="ns-results"
-              aria-activedescendant={query ? `ns-r-${sel}` : undefined}
-            />
-            <span className="ns-search-ent" aria-hidden>{t("notes.start.enterOpen")}</span>
-          </label>
+          <SearchField prominent containerClassName="ns-search"
+            clear={q ? { label: t("editor.common.clearSearch"), run: () => setQ("") } : undefined}
+            aria-description={query && !phone ? t("notes.start.enterOpen") : undefined}
+            ref={box}
+            value={q}
+            onChange={(e) => {
+              // A ">" first is the app's commands: they live in the Ctrl/⌘K palette.
+              if (e.target.value.startsWith(">")) return (setQ(""), openDeckFinder(e.target.value));
+              setQ(e.target.value);
+            }}
+            onKeyDown={onKey}
+            placeholder={t(phone ? "notes.sidebar.search" : "notes.start.searchPlaceholder")}
+            aria-label={t("notes.start.searchPlaceholder")}
+            autoComplete="off"
+            spellCheck={false}
+            role="combobox"
+            aria-expanded={!!query}
+            aria-controls="ns-results"
+            aria-activedescendant={query ? `ns-r-${sel}` : undefined}
+          />
 
           {query ? (
             <div ref={resRef} id="ns-results" role="listbox" aria-label={t("notes.pagesAria")} className="ns-results">
@@ -568,7 +739,7 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
                   <span className="ns-row-ic"><KindIcon n={h.n} /></span>
                   <span className="ns-row-t"><Marked text={display(h.n)} marks={h.marks} /></span>
                   <span className="ns-row-p">{h.path}</span>
-                  <span className="ns-row-w">{h.n.kind === "pdf" ? t("notes.kind.pdf") : h.n.kind === "canvas" ? t("notes.kind.canvas") : h.n.kind === "folder" ? t("notes.kind.folder") : h.n.kind === "file" ? t("notes.kind.file") : h.n.kind === "web" ? t("notes.kind.web") : h.n.kind === "kanban" ? t("notes.kind.kanban") : ""}</span>
+                  <span className="ns-row-w">{h.n.kind === "pdf" ? t("notes.kind.pdf") : h.n.kind === "canvas" ? t("notes.kind.canvas") : h.n.kind === "folder" ? t("notes.kind.folder") : h.n.kind === "file" ? t("notes.kind.file") : h.n.kind === "web" ? t("notes.kind.web") : h.n.kind === "database" ? t("notes.kind.database") : h.n.kind === "kanban" ? t("notes.kind.kanban") : ""}</span>
                 </div>
               ))}
               <div
@@ -593,23 +764,9 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
                 {actions.chat && act(t("agent.newChat"), <AgentsIcon className="size-4" />, actions.chat)}
                 {act(t("notes.kind.page"), <FilePlus2 className="size-4" />, actions.page, [MOD, ALT, "N"])}
                 {act(t("notes.kind.canvas"), <PenTool className="size-4" />, actions.canvas, [MOD, ALT, "C"])}
-                {act(t("notes.kind.file"), <FileCode2 className="size-4" />, actions.file, [MOD, ALT, "F"])}
                 {act(t("notes.kind.folder"), <FolderPlus className="size-4" />, actions.folder)}
                 {act(t("notes.kind.pdf"), <FileText className="size-4" />, actions.pdf)}
-                {actions.web && act(t("notes.kind.web"), <Globe className="size-4" />, actions.web)}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button type="button" className="ns-act" title={t("notes.start.importTooltip")}>
-                      <span className="ns-act-ic" aria-hidden><FolderInput className="size-4" /></span>
-                      <span className="truncate">{t("notes.start.import")}</span>
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="center" className="w-64">
-                    <DropdownMenuItem onSelect={actions.importMd}>{t("notes.start.importFiles")}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={actions.importVault}>{t("notes.start.importVault")}</DropdownMenuItem>
-                    {actions.openFolder && <DropdownMenuItem onSelect={actions.openFolder}>{t("notes.start.openFolderNoImport")}</DropdownMenuItem>}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <StartMenus actions={actions} />
               </div>
 
               {nothing ? (
@@ -620,7 +777,7 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
                     <div className="ns-lbl">{t("notes.start.pinned")}</div>
                     {pinned.length ? (
                       <div className="ns-shelf">
-                        {pinned.map(card)}
+                        {pinned.map(n => card(n))}
                         {/* Empty slots close the last row (4 across, 2 when narrow), so Pinned lines up with Jump back in. */}
                         {Array.from({ length: (4 - (pinned.length % 4)) % 4 }, (_, i) => (
                           <div key={`ghost-${i}`} className={cn("ns-ghost", i >= (2 - (pinned.length % 2)) % 2 && "ns-ghost-wide")} aria-hidden>
@@ -639,30 +796,18 @@ export function NoteStart({ bar, list, phone, onOpen, onCreate, onPin, actions }
                   {jump.length > 0 && (
                     <section className={cn("ns-sec ns-drop", dragFrom === "pinned" && "is-target", over === "recent" && "is-over")} aria-label={t("notes.start.jumpBackIn")} {...dropProps("recent")}>
                       <div className="ns-lbl">{t("notes.start.jumpBackIn")}</div>
-                      <div className="ns-shelf">{jump.map(card)}</div>
+                      <div className="ns-shelf">{jump.map(n => card(n))}</div>
                     </section>
                   )}
-                  {earlier.length > 0 && (
-                    <section className="ns-sec ns-earlier" aria-label={t("notes.start.earlier")}>
-                      <div className="ns-lbl">{t("notes.start.earlier")}</div>
-                      <div className="ns-grid2">
-                        {earlier.map((n) => (
-                          <button
-                            key={n.id}
-                            type="button"
-                            className="ns-row"
-                            {...dragProps(n)}
-                            onClick={(e) => onOpen(n.id, e.ctrlKey || e.metaKey ? "new" : undefined)}
-                            onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-                            onAuxClick={(e) => e.button === 1 && onOpen(n.id, "background")}
-                          >
-                            <span className="ns-row-ic"><KindIcon n={n} /></span>
-                            <span className="ns-row-t">{display(n)}</span>
-                            <span className="ns-row-p">{pathOf(n)}</span>
-                            <span className="ns-row-w">{ago(n.opened)}</span>
-                          </button>
-                        ))}
-                      </div>
+                  {folders.length > 0 && (
+                    <section className="ns-sec ns-gallery" aria-label={t("notes.database.gallery")}>
+                      <div className="ns-lbl">{t("notes.database.gallery")}</div>
+                      {folders.slice(0, folderLimit).map(folder => (
+                        <GalleryFolder key={folder.id} name={folder.name || t("notes.graph.notInFolder")} notes={folder.notes} card={card} />
+                      ))}
+                      {folderLimit < folders.length && <Action variant="ghost" onClick={() => setFolderLimit(limit => limit + 4)}>
+                        {t("decks.detail.showMore", { n: fmtNumber(Math.min(4, folders.length - folderLimit)) })}
+                      </Action>}
                     </section>
                   )}
                 </>

@@ -1,11 +1,11 @@
 // Settings → Privacy: the two anonymous telemetry toggles (src/core/telemetry.ts says what each sends), Activity (your
 // own time and typing for Stats, kept on this device: src/core/activity.ts), and the Market authors you hid.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { api, type ActivityStatus } from "@/lib/api";
+import { api, invalidateApiCache, type ActivityStatus } from "@/lib/api";
 import { fmtDate, useI18n } from "@/lib/i18n";
 import { activityChanged } from "@/lib/activity";
 import { cn } from "@/lib/utils";
@@ -15,38 +15,65 @@ type Prefs = { errorReports: boolean; usageStats: boolean };
 
 export function PrivacySection() {
   const { t } = useI18n();
-  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [saved, setSaved] = useState<Prefs | null>(null);
+  const [pending, setPending] = useState<Partial<Prefs>[]>([]);
+  const writes = useRef(Promise.resolve());
+  const prefs = saved && pending.reduce<Prefs>((current, patch) => Object.assign(current, patch), { ...saved });
   const [active, setActive] = useState(true);
   const [resetting, setResetting] = useState(false);
   useEffect(() => {
+    let live = true;
     api.telemetry().then(
       (res) => {
-        setPrefs(res.prefs);
+        if (!live) return;
+        setSaved(res.prefs);
         setActive(res.active);
       },
-      () => setActive(false),
+      () => { if (live) setActive(false); },
     );
+    return () => { live = false; };
   }, []);
 
-  const set = async (patch: Partial<Prefs>) => {
+  const set = (key: keyof Prefs, value: boolean) => {
     if (!prefs) return;
-    const before = prefs;
-    const next = { ...prefs, ...patch };
-    setPrefs(next);
-    try {
-      const saved = await api.saveSettings({ privacy: next });
-      setPrefs(saved.privacy ?? next);
-    } catch (e) {
-      setPrefs(before);
-      toast.error(t("settings.common.couldNotSave"), { description: (e as Error).message });
-    }
+    const patch = { [key]: value };
+    // Replay newer clicks over each server response, including changes from the CLI.
+    setPending((edits) => [...edits, patch]);
+    writes.current = writes.current.then(async () => {
+      try {
+        const next = await api.saveSettings({ privacy: patch });
+        setSaved(next.privacy);
+      } catch (e) {
+        // Queue cleanup can fail after commit. Read settings directly without reopening the queue.
+        invalidateApiCache("settings", "telemetry");
+        try {
+          const { privacy } = await api.settings({ fresh: true });
+          setSaved(privacy);
+          if (privacy[key] !== value) {
+            toast.error(t("settings.common.couldNotSave"), { description: (e as Error).message });
+          } else if (!value) {
+            toast.warning(t("settings.common.saved"), {
+              description: t("settings.privacy.queueCleanupWarning"),
+            });
+          }
+        } catch (refreshError) {
+          toast.error(t("settings.common.couldNotSave"), { description: (refreshError as Error).message });
+        }
+      } finally {
+        setPending((edits) => edits.slice(1));
+      }
+    });
   };
 
   const resetId = async () => {
     setResetting(true);
     try {
-      await api.telemetryResetId();
-      toast.success(t("settings.privacy.resetIdToast"));
+      const result = await api.telemetryResetId();
+      if (result.reset) toast.success(t("settings.privacy.resetIdToast"));
+      else {
+        setSaved((current) => current && { ...current, usageStats: false });
+        toast.info(t("settings.privacy.usageTitle"), { description: t("settings.common.off") });
+      }
     } catch (e) {
       toast.error(t("settings.common.couldNotSave"), { description: (e as Error).message });
     } finally {
@@ -59,19 +86,19 @@ export function PrivacySection() {
       <Block
         title={<label htmlFor="privacy-errors">{t("settings.privacy.errorsTitle")}</label>}
         description={t("settings.privacy.errorsDescription")}
-        aside={<BigSwitch id="privacy-errors" checked={prefs?.errorReports ?? true} disabled={!prefs} onCheckedChange={(v) => void set({ errorReports: v })} />}
+        aside={<BigSwitch id="privacy-errors" checked={prefs?.errorReports ?? true} disabled={!prefs || resetting} onCheckedChange={(v) => set("errorReports", v)} />}
       />
       <Block
         title={<label htmlFor="privacy-usage">{t("settings.privacy.usageTitle")}</label>}
         description={t("settings.privacy.usageDescription")}
-        aside={<BigSwitch id="privacy-usage" checked={prefs?.usageStats ?? true} disabled={!prefs} onCheckedChange={(v) => void set({ usageStats: v })} />}
+        aside={<BigSwitch id="privacy-usage" checked={prefs?.usageStats ?? true} disabled={!prefs || resetting} onCheckedChange={(v) => set("usageStats", v)} />}
       />
       {prefs?.usageStats && (
         <Block
           title={t("settings.privacy.resetIdTitle")}
           description={t("settings.privacy.resetIdDescription")}
           aside={
-            <Button size="sm" variant="outline" className="phone:h-10 h-8" disabled={resetting} onClick={() => void resetId()} data-telemetry-reset-id>
+            <Button size="sm" variant="outline" className="phone:h-10 h-8" disabled={resetting || pending.length > 0} onClick={() => void resetId()} data-telemetry-reset-id>
               <RotateCcw className="size-4" />
               {t("settings.privacy.resetIdAction")}
             </Button>
@@ -149,12 +176,27 @@ export function ActivitySection() {
           description={s.rows ? t("settings.privacy.activity.keepSince", { date: fmtDate(s.since!, { month: "short", day: "numeric", year: "numeric" }) }) : t("settings.privacy.activity.keepDropped")}
           stackAside
           aside={
-            <span className="inline-flex flex-wrap gap-0.5 rounded-[9px] bg-[var(--stats-track,var(--muted))] p-[3px]" role="radiogroup" aria-label={t("settings.privacy.activity.keepAria")}>
-              {KEEP.map((k) => (
-                <button key={k.days} type="button" role="radio" aria-checked={s.keepDays === k.days} disabled={busy} data-activity-keep={k.days} onClick={() => void save({ keepDays: k.days })} className={cn("rounded-[7px] px-2.5 py-[5px] text-[12.5px] font-semibold transition-colors", s.keepDays === k.days ? "bg-card text-foreground shadow-sm" : "text-foreground/80 hover:text-foreground")}>
-                  {t(k.labelKey)}
-                </button>
-              ))}
+            <span className="inline-flex flex-wrap items-center gap-0.5 rounded-[10px] border border-border bg-background/60 p-[3px]" role="radiogroup" aria-label={t("settings.privacy.activity.keepAria")}>
+              {KEEP.map((k) => {
+                const active = s.keepDays === k.days;
+                return (
+                  <button
+                    key={k.days}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={busy}
+                    data-activity-keep={k.days}
+                    onClick={() => void save({ keepDays: k.days })}
+                    className={cn(
+                      "h-8 phone:h-9 rounded-[8px] px-2.5 phone:px-3 text-[12.5px] transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50",
+                      active ? "bg-primary font-semibold text-primary-foreground" : "font-medium text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t(k.labelKey)}
+                  </button>
+                );
+              })}
             </span>
           }
         />

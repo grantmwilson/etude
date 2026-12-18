@@ -11,8 +11,10 @@ export type ViewSide = "left" | "right" | "top" | "bottom";
 export type ViewWhere = ViewSide | "tab" | "replace";
 
 export type SidebarMode = "open" | "rail" | "none";
-export const SIDEBAR_ROUTES = ["/", "/notes", "/agents", "/browse", "/stats", "/agenda", "/archive", "/types", "/market"] as const;
+export const SIDEBAR_ROUTES = ["/start", "/", "/tests", "/notes", "/agents", "/agenda", "/market"] as const;
 export type SidebarRoute = (typeof SIDEBAR_ROUTES)[number];
+export const WORKSPACE_HOME_CHOICES = ["/start", "/", "/notes", "/agents", "/agenda"] as const;
+export type WorkspaceHomeChoice = (typeof WORKSPACE_HOME_CHOICES)[number];
 export const WORKSPACE_PRESET_IDS = ["study", "agents", "calendar", "flashcards", "notes"] as const;
 export type WorkspacePresetId = (typeof WORKSPACE_PRESET_IDS)[number];
 export type WorkspaceMode = WorkspacePresetId | "custom";
@@ -48,9 +50,11 @@ export type ViewCommand =
   /** Another screen of the app: /notes, /study?deck=…, /browse, /stats, /settings… */
   | { action: "go"; route: string }
   /** Show, hide, keep only specific routes, or reset all desktop sidebar items (min-1 visible guard). */
-  | { action: "sidebar-items"; show?: SidebarRoute[]; hide?: SidebarRoute[]; only?: SidebarRoute[]; reset?: boolean }
+  | { action: "sidebar-items"; show?: SidebarRoute[]; hide?: SidebarRoute[]; only?: SidebarRoute[]; reset?: boolean; compactNavigation?: boolean; showAllTools?: boolean }
   /** Switch the desktop workspace preset, optionally navigating to its home route. */
-  | { action: "workspace"; preset: WorkspacePresetId; go?: boolean };
+  | { action: "workspace"; preset: WorkspacePresetId; go?: boolean }
+  /** Set the default startup home route, optionally navigating there right now. */
+  | { action: "workspace-home"; home: WorkspaceHomeChoice; go?: boolean };
 /** A pane by its number (1 first, as `view show` counts them), the pane a note is open in, or the pane with an Ask chat. */
 export type ViewTarget = { pane: number } | { note: string } | { chat: true } | { panel: true };
 
@@ -86,6 +90,8 @@ export interface ViewShell {
   pages: boolean;
   panel: boolean;
   sidebarHidden?: SidebarRoute[];
+  compactNavigation?: boolean;
+  showAllTools?: boolean;
   workspaceMode?: WorkspaceMode;
   workspaceHome?: SidebarRoute;
 }
@@ -122,10 +128,13 @@ export function readViewState(dir: string): (ViewState & { live: boolean }) | nu
 }
 
 export function writeViewState(dir: string, s: Omit<ViewState, "at">): void {
-  const f = join(dir, "state.json");
+  replaceFile(join(dir, "state.json"), JSON.stringify({ ...s, at: new Date().toISOString() }));
+}
+
+function replaceFile(f: string, contents: string) {
   const tmp = `${f}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify({ ...s, at: new Date().toISOString() }), { mode: 0o600 });
+    writeFileSync(tmp, contents, { mode: 0o600 });
     renameSync(tmp, f);
   } catch (e) {
     rmSync(tmp, { force: true });
@@ -154,7 +163,7 @@ export function pushViewCommand(dir: string, cmd: ViewCommand): number {
   const all = queued(dir);
   const seq = (all.at(-1)?.seq ?? 0) + 1;
   const line = JSON.stringify({ ...cmd, seq, at: new Date().toISOString() });
-  if (all.length > 200) writeFileSync(f, all.slice(-50).map((c) => JSON.stringify(c) + "\n").join("") + line + "\n", { mode: 0o600 });
+  if (all.length > 200) replaceFile(f, all.slice(-50).map((c) => JSON.stringify(c) + "\n").join("") + line + "\n");
   else appendFileSync(f, line + "\n", { mode: 0o600 });
   return seq;
 }
@@ -166,11 +175,12 @@ export function viewCommandsAfter(dir: string, after: number): { seq: number; co
   return { seq: all.at(-1)?.seq ?? 0, commands: all.filter((c) => c.seq > after && now - Date.parse(c.at) < VIEW_COMMAND_TTL_MS) };
 }
 
-/** The queue file's change time, so a waiting request can tell cheaply when something arrived. */
-export function viewQueueStamp(dir: string): number {
+/** The queue file's composite stat stamp, so a waiting request can tell cheaply when something arrived. */
+export function viewQueueStamp(dir: string): string {
   try {
-    return statSync(join(dir, "commands.jsonl")).mtimeMs;
+    const st = statSync(join(dir, "commands.jsonl"));
+    return `${st.mtimeMs}:${st.size}:${st.ino}`;
   } catch {
-    return 0;
+    return "";
   }
 }

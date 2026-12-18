@@ -125,9 +125,26 @@ function cleanOptions(raw: unknown): AcpConfigOption[] {
 
 export type AcpPermissionOutcome = { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
 
+export interface AcpElicitationRequest {
+  sessionId?: string;
+  toolCallId?: string;
+  mode: "form" | "url" | string;
+  message: string;
+  requestedSchema?: Record<string, unknown>;
+  elicitationId?: string;
+  url?: string;
+  _meta?: Record<string, unknown>;
+}
+
+export type AcpElicitationResponse =
+  | { action: "accept"; content: Record<string, string | number | boolean | string[]> }
+  | { action: "decline" }
+  | { action: "cancel" };
+
 export interface AcpTurnHandlers {
   onUpdate(update: any): void;
   onPermission(req: AcpPermissionRequest): Promise<AcpPermissionOutcome>;
+  onElicitation?(req: AcpElicitationRequest, signal: AbortSignal): Promise<AcpElicitationResponse>;
 }
 
 export class AcpError extends Error {
@@ -184,6 +201,7 @@ export function deleteAgentSession(def: AcpAgentDef, sessionId: string, timeoutM
   return new Promise((resolve) => {
     let out = "";
     let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const end = (r: { deleted: boolean; error?: string }) => {
       if (done) return;
       done = true;
@@ -196,7 +214,7 @@ export function deleteAgentSession(def: AcpAgentDef, sessionId: string, timeoutM
     } catch (e) {
       return end({ deleted: false, error: (e as Error).message });
     }
-    const timer = setTimeout(() => (child.kill(), end({ deleted: false, error: "the agent didn't answer in time" })), timeoutMs);
+    timer = setTimeout(() => (child.kill(), end({ deleted: false, error: "the agent didn't answer in time" })), timeoutMs);
     child.stdout!.setEncoding("utf8");
     child.stderr!.setEncoding("utf8");
     child.stdout!.on("data", (s: string) => (out = (out + s).slice(-2000)));
@@ -217,6 +235,8 @@ export class AcpConnection {
   private child: ChildProcess | null = null;
   private nextId = 1;
   private pending = new Map<number, Pending>();
+  /** Active server-initiated requests (such as form elicitations) tracked by JSON-RPC id for `$/cancel_request`. */
+  private inFlight = new Map<string | number, { sessionId?: string; ctl: AbortController }>();
   private buf = "";
   private started: Promise<AcpInit> | null = null;
   private turns = new Map<string, { handlers: AcpTurnHandlers; chained: Promise<{ stopReason?: string }>[] }>();
@@ -261,9 +281,11 @@ export class AcpConnection {
   /** Starts the agent and runs `initialize` once; later calls share the result. */
   start(): Promise<AcpInit> {
     if (this.started && this.alive) return this.started;
-    this.started = this.boot();
-    this.started.catch(() => this.close());
-    return this.started;
+    const started = this.started = this.boot();
+    started.catch(() => {
+      if (this.started === started) this.close();
+    });
+    return started;
   }
 
   private async boot(): Promise<AcpInit> {
@@ -288,33 +310,35 @@ export class AcpConnection {
     this.child = child;
     track(this);
     child.stdout!.setEncoding("utf8");
-    child.stdout!.on("data", (chunk: string) => this.onData(chunk));
+    child.stdout!.on("data", (chunk: string) => {
+      if (this.child === child) this.onData(chunk);
+    });
     child.stderr!.setEncoding("utf8");
-    child.stderr!.on("data", (s: string) => (this.stderrTail = (this.stderrTail + s).slice(-4000)));
+    child.stderr!.on("data", (s: string) => {
+      if (this.child === child) this.stderrTail = (this.stderrTail + s).slice(-4000);
+    });
     child.stdin!.on("error", () => {});
     const failed = new Promise<never>((_, reject) => {
       child.once("error", (e: NodeJS.ErrnoException) => {
-        this.exited = e.message;
+        if (this.child === child) this.exited = e.message;
         const preset = ACP_PRESETS.find((p) => p.id === def.preset || (p.id !== "custom" && p.make().command === def.command));
         const hint = preset?.needs ? `. Install it with: ${preset.needs}` : "";
         reject(new AcpError(e.code === "ENOENT" ? `couldn't start "${def.command}": it isn't installed or isn't on the PATH${hint}` : `couldn't start "${def.command}": ${e.message}`));
       });
     });
     child.once("exit", (code, signal) => {
+      if (this.child !== child) return;
       this.exited = `exit ${code ?? signal}`;
       untrack(this);
+      this.abortInFlight();
       this.clearAllTasks();
       const why = this.lastError() ?? `${def.name} stopped (${code !== null ? `exit code ${code}` : signal})`;
-      for (const p of this.pending.values()) {
-        p.onSettle?.();
-        p.reject(new AcpError(why));
-      }
-      this.pending.clear();
+      this.rejectPending(why);
     });
     const init = (await Promise.race([
       this.request("initialize", {
         protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
         clientInfo: { name: "etude", title: "Etude", version: "1" },
       }, 60_000),
       failed,
@@ -348,7 +372,7 @@ export class AcpConnection {
       } catch {
         continue; // a stray log line on stdout
       }
-      this.onMessage(m);
+      if (m && typeof m === "object" && !Array.isArray(m)) this.onMessage(m);
     }
   }
 
@@ -405,6 +429,11 @@ export class AcpConnection {
       this.turns.get(params.sessionId)?.handlers.onUpdate(params.update ?? {});
       return;
     }
+    if (m.method === "$/cancel_request") {
+      if (params.requestId !== undefined) this.inFlight.get(params.requestId)?.ctl.abort();
+      return;
+    }
+    if (m.method === "elicitation/complete") return;
     if (m.id === undefined) return; // other notifications
     if (m.method === "session/request_permission") {
       const h = this.turns.get(params.sessionId)?.handlers.onPermission ?? this.picking.get(params.sessionId);
@@ -413,6 +442,32 @@ export class AcpConnection {
         (outcome) => this.write({ jsonrpc: "2.0", id: m.id, result: { outcome } }),
         () => this.write({ jsonrpc: "2.0", id: m.id, result: { outcome: { outcome: "cancelled" } } }),
       );
+      return;
+    }
+    if (m.method === "elicitation/create") {
+      if (params.mode !== "form") {
+        this.write({ jsonrpc: "2.0", id: m.id, result: { action: "decline" } });
+        return;
+      }
+      const sessionId =
+        typeof params.sessionId === "string" && params.sessionId ? params.sessionId : this.turns.size === 1 ? [...this.turns.keys()][0] : undefined;
+      const h = sessionId ? this.turns.get(sessionId)?.handlers.onElicitation : undefined;
+      if (!h) {
+        this.write({ jsonrpc: "2.0", id: m.id, result: { action: "cancel" } });
+        return;
+      }
+      const ctl = new AbortController();
+      const entry = { sessionId, ctl };
+      this.inFlight.set(m.id, entry);
+      Promise.resolve()
+        .then(() => h(params as AcpElicitationRequest, ctl.signal))
+        .then(
+          (response) => this.write({ jsonrpc: "2.0", id: m.id, result: response }),
+          () => this.write({ jsonrpc: "2.0", id: m.id, result: { action: "cancel" } }),
+        )
+        .finally(() => {
+          if (this.inFlight.get(m.id) === entry) this.inFlight.delete(m.id);
+        });
       return;
     }
     // Etude offers no file system, terminal or anything else to the agent.
@@ -519,6 +574,13 @@ export class AcpConnection {
     return out;
   }
 
+  forgetSession(sessionId: string) {
+    this.sessions.delete(sessionId);
+    this.sessionOpened.delete(sessionId);
+    this.sessionInfo.delete(sessionId);
+    this.activeTools.delete(sessionId);
+  }
+
   /** Subscribes to a session's slash commands or mode changing outside a pick (the agent sends them when it likes). */
   onSessionInfo(fn: (sessionId: string, info: AcpSessionInfo) => void): () => void {
     this.infoListeners.add(fn);
@@ -555,10 +617,6 @@ export class AcpConnection {
     const id = typeof u.toolCallId === "string" && u.toolCallId ? u.toolCallId : "";
     if (!id) return;
     const st = typeof u.status === "string" ? u.status : "";
-    const rawTitle = u.args?.toolSummary || u.rawInput?.toolSummary || u.title || u.name || u.kind || "Background process";
-    const title = String(rawTitle).replace(/\s+/g, " ").trim().slice(0, 120) || "Background process";
-    const name = String(u.name ?? u.kind ?? "tool").slice(0, 60);
-    const kind = typeof u.kind === "string" ? u.kind : undefined;
     if (st === "in_progress" || st === "pending") {
       let m = this.activeTools.get(sessionId);
       if (!m) {
@@ -566,6 +624,10 @@ export class AcpConnection {
         this.activeTools.set(sessionId, m);
       }
       const prev = m.get(id);
+      const rawTitle = u.args?.toolSummary || u.rawInput?.toolSummary || u.title || prev?.title || u.name || u.kind || "Background process";
+      const title = String(rawTitle).replace(/\s+/g, " ").trim().slice(0, 120) || prev?.title || "Background process";
+      const name = String(u.name ?? prev?.name ?? u.kind ?? "tool").slice(0, 60);
+      const kind = typeof u.kind === "string" ? u.kind : undefined;
       const outOfTurn = !this.turns.has(sessionId);
       const background = prev ? prev.background || (outOfTurn && st === "in_progress") : outOfTurn && st === "in_progress";
       m.set(id, { id, name, title, ...(kind ? { kind } : prev?.kind ? { kind: prev.kind } : {}), startedAt: prev?.startedAt ?? Date.now(), status: st, background });
@@ -591,28 +653,31 @@ export class AcpConnection {
         const r = await cur;
         const next = entry.chained.shift();
         if (!next) {
-          settled = true;
+          settled = r?.stopReason !== "cancelled";
           return { stopReason: r?.stopReason ?? "end_turn" };
         }
         cur = next;
       }
     } finally {
-      this.turns.delete(sessionId);
-      const m = this.activeTools.get(sessionId);
-      if (m) {
-        let changed = false;
-        for (const [id, t] of [...m]) {
-          if (settled && t.status === "in_progress") {
-            if (!t.background) {
-              t.background = true;
-              changed = true;
+      if (this.turns.get(sessionId) === entry) {
+        this.turns.delete(sessionId);
+        this.abortInFlight(sessionId);
+        const m = this.activeTools.get(sessionId);
+        if (m) {
+          let changed = false;
+          for (const [id, t] of [...m]) {
+            if (settled && t.status === "in_progress") {
+              if (!t.background) {
+                t.background = true;
+                changed = true;
+              }
+            } else if (!t.background) {
+              m.delete(id);
             }
-          } else if (!t.background) {
-            m.delete(id);
           }
+          if (m.size === 0) this.activeTools.delete(sessionId);
+          if (changed) this.notifyTasks(sessionId);
         }
-        if (m.size === 0) this.activeTools.delete(sessionId);
-        if (changed) this.notifyTasks(sessionId);
       }
     }
   }
@@ -714,11 +779,36 @@ export class AcpConnection {
     this.notify("session/cancel", { sessionId });
   }
 
+  private abortInFlight(sessionId?: string) {
+    if (sessionId === undefined) {
+      for (const entry of this.inFlight.values()) entry.ctl.abort();
+      this.inFlight.clear();
+      return;
+    }
+    for (const [id, entry] of this.inFlight) {
+      if (entry.sessionId === sessionId) {
+        entry.ctl.abort();
+        this.inFlight.delete(id);
+      }
+    }
+  }
+
+  private rejectPending(why: string) {
+    for (const p of this.pending.values()) {
+      p.onSettle?.();
+      p.reject(new AcpError(why));
+    }
+    this.pending.clear();
+  }
+
   /** Stops the agent and everything it started. */
   close() {
     const child = this.child;
     this.child = null;
     this.started = null;
+    this.buf = "";
+    this.abortInFlight();
+    this.rejectPending(`${this.def.name} stopped`);
     this.sessions.clear();
     this.sessionOpened.clear();
     this.sessionInfo.clear();

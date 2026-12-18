@@ -29,15 +29,12 @@ test("Manage subscription: only a website (Polar) subscription has a portal", ()
   assert.match(storeManageNote({ source: "apple" }) ?? "", /Apple account/);
 });
 
-test("Checkout flow: opens tab synchronously via openOutsideAsync in Settings and keeps subscriptions out of onboarding", () => {
-  const onboarding = readFileSync(new URL("../web/src/components/onboarding.tsx", import.meta.url), "utf8");
+test("Checkout flow: opens tab synchronously via openOutsideAsync in Settings without any first-run checkout", () => {
   const en = JSON.parse(readFileSync(new URL("../i18n/locales/en.json", import.meta.url), "utf8")) as Record<string, string>;
   assert.match(sync, /openOutsideAsync\(/);
   assert.match(sync, /data-checkout-link/);
   assert.match(sync, /canShowPurchases\(\)[\s\S]{0,200}sync\.setup\.leadWithPricing/);
   assert.match(en["sync.setup.leadWithPricing"] ?? "", /US\$5\/month or US\$40\/year/);
-  assert.doesNotMatch(onboarding, /account\.checkout\(/);
-  assert.doesNotMatch(onboarding, /AppStorePlans/);
 });
 
 test("Store plans: read the server's tier and credit-pack maps as it sends them", async () => {
@@ -60,14 +57,13 @@ test("Store plans: read the server's tier and credit-pack maps as it sends them"
 
 test("App Store review invariants: no external AI purchase steering, iOS restore & credits, clean native surfaces", () => {
   const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
-  const onboarding = read("web/src/components/onboarding.tsx");
   const agents = read("web/src/components/settings-agents.tsx");
   const chatgpt = read("web/src/components/settings-chatgpt.tsx");
   const account = read("web/src/components/settings-account.tsx");
   const plans = read("web/src/components/app-store-plans.tsx");
   const paid = read("web/src/components/market-paid.tsx");
   const storekit = read("web/src/lib/storekit.ts");
-  const notes = read("web/src/pages/notes.tsx");
+  const notes = read("web/src/pages/notes.tsx") + read("web/src/pages/notes/note-pane.tsx");
   const settings = read("web/src/pages/settings.tsx");
   const ai = read("web/src/components/settings-ai.tsx");
   const voice = read("web/src/components/voice-dictation-dialog.tsx");
@@ -76,11 +72,6 @@ test("App Store review invariants: no external AI purchase steering, iOS restore
   const shortcuts = read("web/src/components/settings-shortcuts.tsx");
 
   // 1. No external AI purchase steering or coupon/perk Discord links on store apps
-  assert.match(onboarding, /if \(purchases\) \{\s*return \(\s*<GuidedOpenRouter/);
-  assert.match(onboarding, /\{purchases && \(\s*<Note>[\s\S]*openRouterCost[\s\S]*openAiCost/);
-  assert.match(onboarding, /!result\?\.ok && purchases \? <Ghost href=/);
-  assert.match(onboarding, /onNext=\{!syncOnly && canShowPurchases\(\) \? \(\) => go\("community"\) : undefined\}/);
-  assert.match(onboarding, /step === "community" && canShowPurchases\(\) && <CommunityStep/);
   assert.match(agents, /\{canShowPurchases\(\) && \([\s\S]*settings\.agents\.providers\.getKey/);
   assert.match(chatgpt, /signedIn && status && canShowPurchases\(\) \?/);
 
@@ -104,8 +95,8 @@ test("App Store review invariants: no external AI purchase steering, iOS restore
   assert.doesNotMatch(notes, /notes\.empty\.betaNote/);
 
   // 5. Desktop leaks hidden on native/phone + AI consent in settings-agents + visible theme export errors
-  assert.match(app, /if \(phone && path === "\/agents"\) navigate\("\/ask", \{ replace: true \}\)/);
-  assert.match(appearance, /!editing && !phone && <WorkspaceSidebarBlock \/>/);
+  assert.match(app, /if \(phone && isEtudexPath\(path\)\) navigate\("\/ask", \{ replace: true \}\)/);
+  assert.match(appearance, /!editing && !phone && \(\s*<>\s*<NavigationBlock \/>\s*<WorkspaceSidebarBlock \/>\s*<\/>\s*\)/);
   assert.doesNotMatch(appearance, /saveBlobFile[\s\S]{0,120}\.catch\(\(\) => \{\}\)/);
   assert.match(appearance, /saveBlobFile[\s\S]{0,160}toast\.error\(/);
   assert.match(shortcuts, /g\.id !== "anywhere"/);

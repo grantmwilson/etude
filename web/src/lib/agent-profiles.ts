@@ -1,15 +1,18 @@
 // Agent profiles in the app: who you talk to in Ask (src/core/agent-profiles.ts). One shared copy of the list,
 // kept in step after every change; a localStorage copy avoids a flash of Minimi before the list loads.
 import { useEffect, useState } from "react";
-import { ApiError } from "./api";
+import { onWindowWake } from "@/lib/focus-wake";
+import { api, ApiError } from "./api";
+import { agentApi } from "./agent";
+import type { LocalAgentDiscovery } from "../../../src/core/acp-agents.ts";
 import { jsonFetch, safeJsonParse } from "./http";
 import { t } from "./i18n";
 import { HARNESS_PRESETS, MINIMI_PROFILE, MINIMI_PROFILE_ID, type AgentProfile, type BrainPick, type ExternalVia, type HarnessPresetId } from "../../../src/core/agent-profiles.ts";
 
 export { HARNESS_PRESETS, MINIMI_PROFILE_ID, type AgentBrain, type AgentProfile, type BrainPick, type ExternalVia, type HarnessPresetId } from "../../../src/core/agent-profiles.ts";
 
-/** A profile as the app shows it: whether it can answer on this device, its agent's own name, and its entry here. */
-export type ProfileView = AgentProfile & { available: boolean; note?: string; agentName?: string; setup?: { command: string; args: string[]; env?: Record<string, string>; cwd?: string; via: ExternalVia } };
+/** A profile as the app shows it: whether it can answer on this device, whether its brain is ready, its agent's own name, and its entry here. */
+export type ProfileView = AgentProfile & { available: boolean; ready?: boolean; note?: string; agentName?: string; setup?: { command: string; args: string[]; env?: Record<string, string>; cwd?: string; via: ExternalVia } };
 export interface ProfilesState {
   default: string;
   profiles: ProfileView[];
@@ -69,16 +72,13 @@ export const profilesApi = {
   /** Make one of an external agent's harnesses the default for new chats, keeping the other enabled harnesses. */
   setDefaultHarness: (id: string, harness: HarnessPresetId, hermesProfile?: string) =>
     call("PUT", `/api/agent/profiles/${encodeURIComponent(id)}/harnesses`, { default: harness, ...(hermesProfile ? { hermesProfile } : {}) }),
-  /** Whether Hermes and the built-in ACP adapters are on this computer, plus Hermes profiles. */
-  hermes: async (): Promise<{ installed: boolean; available: boolean; profiles: string[]; presets?: Partial<Record<HarnessPresetId, boolean>> }> => {
-    try {
-      const { res, data } = await jsonFetch<{ installed: boolean; available: boolean; profiles: string[]; presets?: Partial<Record<HarnessPresetId, boolean>> }>("GET", "/api/agent/hermes");
-      if (!res.ok || !data) throw new ApiError(res.statusText || `Request failed (${res.status})`, res.status);
-      return data;
-    } catch {
-      return { installed: false, available: false, profiles: [] };
-    }
+  /** saveSettings invalidates the settings cache and notifies all readiness subscribers. */
+  connectLocal: async (profile: string, preset: HarnessPresetId) => {
+    const next: ProfilesState = await api.saveSettings({ connectLocalAgent: { profile, preset } });
+    if (!Array.isArray(next?.profiles)) throw new Error(t("agent.error.invalidProfilesResponse"));
+    return set(next);
   },
+  hermes: async (): Promise<Partial<LocalAgentDiscovery> & Pick<LocalAgentDiscovery, "available" | "installed" | "profiles">> => agentApi.hermes().catch(() => ({ installed: false, available: false, profiles: [] })),
 };
 
 export const profilesNow = () => state;
@@ -87,6 +87,7 @@ export const profileFrom = (s: ProfilesState, id: string | null | undefined): Pr
 
 let loading: Promise<unknown> | null = null;
 let focusSubscribers = 0;
+let stopFocusWake: (() => void) | null = null;
 let focusInflight: Promise<unknown> | null = null;
 const refreshOnFocus = () => {
   if (focusInflight) return;
@@ -106,12 +107,15 @@ export function useAgentProfiles(): ProfilesState {
     setS((cur) => (cur === state ? cur : state));
     // Once per page load, and once per window focus across all mounted subscribers.
     loading ??= profilesApi.load().catch(() => {});
-    if (focusSubscribers === 0) window.addEventListener("focus", refreshOnFocus);
+    if (focusSubscribers === 0) stopFocusWake = onWindowWake(refreshOnFocus, { cooldownMs: 1500 });
     focusSubscribers++;
     return () => {
       window.removeEventListener(EVENT, h);
       focusSubscribers--;
-      if (focusSubscribers === 0) window.removeEventListener("focus", refreshOnFocus);
+      if (focusSubscribers === 0) {
+        stopFocusWake?.();
+        stopFocusWake = null;
+      }
     };
   }, []);
   return s;
@@ -125,6 +129,13 @@ export const useDefaultProfile = () => {
 
 /** A media ref (files/…) as a URL the app can load. */
 export const mediaUrl = (ref: string) => `/media/${ref}`;
+
+/** Profiles the empty-state coin/banner cycles through: prefer ready agents so cycling wraps cleanly instead of landing on an unconfigured launchpad. */
+export function coinCycleProfiles(profiles: ProfileView[]): ProfileView[] {
+  const avail = profiles.filter((p) => p.available);
+  const ready = avail.filter((p) => p.ready !== false);
+  return ready.length ? ready : avail;
+}
 
 /** Opens Settings → AI at the agents. */
 export const AGENTS_ANCHOR = "/settings#ai-agents";

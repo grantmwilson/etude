@@ -1,6 +1,6 @@
 // Date formatting, grid math, interval column packing, multi-day lane packing,
 // and RRULE preset helpers for the Calendar UI. Uses Intl.DateTimeFormat exclusively.
-import type { AgendaItem, CalendarInfo, CalendarOccurrence } from "@/lib/api";
+import type { AgendaItem, CalendarEventInput, CalendarInfo, CalendarOccurrence } from "@/lib/api";
 
 export type CalendarView = "day" | "week" | "month" | "year" | "agenda";
 
@@ -246,7 +246,9 @@ export function localTimeInput(iso: string): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-export function combineLocalDateTime(dateStr: string, timeStr: string): string {
+export function combineLocalDateTime(dateStr: string, timeStr: string, original?: string): string {
+  // The editor only displays minutes. Keep seconds and the side of a repeated DST hour on untouched fields.
+  if (original && dayKey(new Date(original)) === dateStr && localTimeInput(original) === timeStr) return original;
   const [y, m, d] = dateStr.split("-").map(Number);
   const [hh, mm] = timeStr.split(":").map(Number);
   return new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0).toISOString();
@@ -284,6 +286,18 @@ export function isPastOccurrence(ev: Pick<CalendarOccurrence, "allDay" | "endAt"
   const start = Date.parse(ev.startAt);
   return (end > start ? end : start + 60_000) <= nowMs;
 }
+
+export {
+  calendarClockKey,
+  dateFromCalendarClockKey,
+  dueBadgeDestination,
+  dueBadgeTitle,
+  formatRolloverHour,
+  isPreRolloverWindow,
+  normalizeDayStartHour,
+  rolloverNoticeText,
+  studyDayKey,
+} from "./study-day.ts";
 
 export interface QuickAddParsed {
   title: string;
@@ -347,12 +361,20 @@ export function parseQuickAdd(raw: string, ref = new Date()): QuickAddParsed | n
   let startTime: string | undefined;
   let endTime: string | undefined;
 
+  // Remove the date before looking for a time range so MM-DD cannot mask a later range.
+  const im = /\b(\d{4}-\d{2}-\d{2})\b/.exec(text);
+  if (im && dayKey(fromDayKey(im[1])) === im[1]) {
+    dateKey = im[1];
+    text = `${text.slice(0, im.index)} ${text.slice(im.index + im[0].length)}`.trim();
+  }
+
   // 1. Time range: "2pm-3pm", "2:30-4pm", "14:00 - 15:30", "from 9am to 10:30am"
   const rangeRe = /\b(?:at\s+|from\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i;
   const rm = rangeRe.exec(text);
   if (rm && (rm[3] || rm[6] || rm[2] || rm[5])) {
     const endMer = rm[6];
-    const startMer = rm[3] ?? (endMer && Number(rm[1]) <= 12 ? (Number(rm[1]) > Number(rm[4]) ? (endMer.toLowerCase() === "pm" ? "am" : "pm") : endMer) : undefined);
+    const crossesNoon = Number(rm[1]) % 12 > Number(rm[4]) % 12;
+    const startMer = rm[3] ?? (endMer && Number(rm[1]) <= 12 ? (crossesNoon ? (endMer.toLowerCase() === "pm" ? "am" : "pm") : endMer) : undefined);
     const s = parseClockToken(rm[1], rm[2], startMer);
     const e = parseClockToken(rm[4], rm[5], endMer);
     if (s && e && (e.h * 60 + e.m > s.h * 60 + s.m)) {
@@ -369,7 +391,7 @@ export function parseQuickAdd(raw: string, ref = new Date()): QuickAddParsed | n
     if (sm) {
       const s = sm[1] ? parseClockToken(sm[1], sm[2], sm[3]) : parseClockToken(sm[4], undefined, sm[5]);
       if (s) {
-        const endTotal = Math.min(23 * 60 + 55, s.h * 60 + s.m + 60);
+        const endTotal = (s.h * 60 + s.m + 60) % 1440;
         startTime = `${pad2(s.h)}:${pad2(s.m)}`;
         endTime = `${pad2(Math.floor(endTotal / 60))}:${pad2(endTotal % 60)}`;
         text = `${text.slice(0, sm.index)} ${text.slice(sm.index + sm[0].length)}`.trim();
@@ -377,17 +399,7 @@ export function parseQuickAdd(raw: string, ref = new Date()): QuickAddParsed | n
     }
   }
 
-  // 3. Date phrases: ISO YYYY-MM-DD, today/tomorrow/tmr, Month Day ("Dec 15"), weekday ("next Thu", "Thu")
-  const isoRe = /\b(\d{4}-\d{2}-\d{2})\b/;
-  const im = isoRe.exec(text);
-  if (im) {
-    const d = fromDayKey(im[1]);
-    if (dayKey(d) === im[1]) {
-      dateKey = im[1];
-      text = `${text.slice(0, im.index)} ${text.slice(im.index + im[0].length)}`.trim();
-    }
-  }
-
+  // 3. Date phrases: today/tomorrow/tmr, Month Day ("Dec 15"), weekday ("next Thu", "Thu")
   if (!dateKey) {
     const relRe = /\b(?:on\s+)?(today|tomorrow|tmr|tmrw)\b/i;
     const rel = relRe.exec(text);
@@ -466,6 +478,13 @@ export function eventDaySpan(ev: CalendarOccurrence): { startDay: string; endDay
   return { startDay: sKey, endDay: addDaysKey(dayKey(lastMs), 1) };
 }
 
+/** Enumerate only the part of a span in the visible grid, even when it began months earlier. */
+export function* spanDaysInWindow(span: { startDay: string; endDay: string }, win: { startDay: string; endDay: string }) {
+  const first = span.startDay < win.startDay ? win.startDay : span.startDay;
+  const end = span.endDay > win.endDay ? win.endDay : span.endDay;
+  for (let day = first; day < end; day = addDaysKey(day, 1)) yield day;
+}
+
 // ---------------------------------------------------------------------------
 // Overlapping timed-event column packer (for Day & Week views)
 // ---------------------------------------------------------------------------
@@ -479,12 +498,37 @@ export interface PackedTimedEvent {
   colCount: number;
 }
 
+/** Converts an in-day timestamp to local wall-clock minutes (0..1440), preserving grid position across DST shifts. */
+function wallClockMinutes(ms: number, dayStart: number, dayEnd: number): number {
+  if (ms <= dayStart) return 0;
+  if (ms >= dayEnd) return 1440;
+  const d = new Date(ms);
+  return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60;
+}
+
+/** Converts a local day key and wall-clock minutes (0..1440) to an ISO timestamp, DST-safe. */
+export function wallClockIsoOnDay(day: string, minutes: number): string {
+  const d = fromDayKey(day);
+  const clamped = Math.max(0, Math.min(1440, Math.round(minutes)));
+  if (clamped === 1440) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).toISOString();
+  }
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(clamped / 60), clamped % 60, 0, 0).toISOString();
+}
+
+/** A drag moves the start on the wall-clock grid but must preserve elapsed duration, including across DST. */
+export function moveTimedEvent(ev: Pick<CalendarOccurrence, "startAt" | "endAt">, day: string, minutes: number) {
+  const duration = Date.parse(ev.endAt) - Date.parse(ev.startAt);
+  const startAt = wallClockIsoOnDay(day, minutes);
+  return { startAt, endAt: new Date(Date.parse(startAt) + duration).toISOString() };
+}
+
 /**
  * Packs overlapping timed events on a single day into clean side-by-side columns.
  * Connected components of overlapping intervals are computed independently so isolated
  * events always span the full day column width.
  */
-export function packTimedEvents(events: CalendarOccurrence[], day: string): PackedTimedEvent[] {
+export function packTimedEvents(events: CalendarOccurrence[], day: string, minMinutes = 24): PackedTimedEvent[] {
   const dayStart = fromDayKey(day, 0).getTime();
   const dayEnd = fromDayKey(day, 1).getTime();
 
@@ -498,10 +542,10 @@ export function packTimedEvents(events: CalendarOccurrence[], day: string): Pack
     } else if (e <= dayStart || s >= dayEnd) {
       continue;
     }
-    const startMin = Math.max(0, Math.min(1440 - 15, (Math.max(s, dayStart) - dayStart) / 60_000));
-    const actualEndMin = Math.max(startMin, Math.min(1440, (Math.min(e, dayEnd) - dayStart) / 60_000));
-    // Give short/0-min events a minimum 24-minute collision footprint so labels stay legible.
-    const endMin = Math.min(1440, Math.max(actualEndMin, startMin + 24));
+    const startMin = Math.max(0, Math.min(1440 - 15, wallClockMinutes(s, dayStart, dayEnd)));
+    const actualEndMin = Math.max(startMin, Math.min(1440, wallClockMinutes(e, dayStart, dayEnd)));
+    // Reserve the visible height of short events when packing adjacent columns.
+    const endMin = Math.min(1440, Math.max(actualEndMin, startMin + minMinutes));
     items.push({ event: ev, startMin, endMin, actualEndMin });
   }
 
@@ -666,7 +710,7 @@ export function rruleToDraft(rrule: string | null | undefined, startDateKey: str
   }
   const interval = Math.max(1, Number(parts.get("INTERVAL") ?? 1) || 1);
   const byDayRaw = parts.get("BYDAY") ? parts.get("BYDAY")!.split(",").filter(Boolean) : [];
-  const hasAdvanced = parts.has("BYMONTHDAY") || parts.has("BYMONTH") || byDayRaw.some((t) => /^[+-]?\d/.test(t));
+  const hasAdvanced = parts.has("BYMONTHDAY") || parts.has("BYMONTH") || parts.has("BYSETPOS") || byDayRaw.some((t) => /^[+-]?\d/.test(t));
   let endKind: RepeatEndKind = "never";
   let untilDate = base.untilDate;
   let count = base.count;
@@ -675,7 +719,19 @@ export function rruleToDraft(rrule: string | null | undefined, startDateKey: str
     count = Math.max(1, Number(parts.get("COUNT")) || 10);
   } else if (parts.has("UNTIL")) {
     const u = parts.get("UNTIL")!;
-    if (/^\d{8}/.test(u)) {
+    const utcMatch = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(u);
+    if (utcMatch) {
+      endKind = "until";
+      const ms = Date.UTC(
+        Number(utcMatch[1]),
+        Number(utcMatch[2]) - 1,
+        Number(utcMatch[3]),
+        Number(utcMatch[4]),
+        Number(utcMatch[5]),
+        Number(utcMatch[6]),
+      );
+      untilDate = dayKey(new Date(ms));
+    } else if (/^\d{8}/.test(u)) {
       endKind = "until";
       untilDate = `${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}`;
     }
@@ -721,10 +777,40 @@ export function draftToRRule(draft: RepeatDraft, allDay: boolean): string | null
   if (draft.endKind === "count") {
     parts.push(`COUNT=${Math.max(1, Math.round(draft.count || 1))}`);
   } else if (draft.endKind === "until" && /^\d{4}-\d{2}-\d{2}$/.test(draft.untilDate)) {
-    const compact = draft.untilDate.replace(/-/g, "");
-    parts.push(allDay ? `UNTIL=${compact}` : `UNTIL=${compact}T235959Z`);
+    if (allDay) {
+      parts.push(`UNTIL=${draft.untilDate.replace(/-/g, "")}`);
+    } else {
+      const [y, m, d] = draft.untilDate.split("-").map(Number);
+      const endLocal = new Date(y, m - 1, d, 23, 59, 59);
+      const utcStamp =
+        `${String(endLocal.getUTCFullYear()).padStart(4, "0")}` +
+        `${pad2(endLocal.getUTCMonth() + 1)}` +
+        `${pad2(endLocal.getUTCDate())}T` +
+        `${pad2(endLocal.getUTCHours())}` +
+        `${pad2(endLocal.getUTCMinutes())}` +
+        `${pad2(endLocal.getUTCSeconds())}Z`;
+      parts.push(`UNTIL=${utcStamp}`);
+    }
   }
   return parts.join(";");
+}
+
+/** Unchanged rule and start fields must be absent so scoped edits retain counts, skipped dates and overrides. */
+export function calendarEditPatch(ev: CalendarOccurrence, input: CalendarEventInput): Partial<CalendarEventInput> {
+  const patch: Partial<CalendarEventInput> = { ...input };
+  for (const key of Object.keys(input) as (keyof CalendarEventInput)[]) {
+    if (key !== "startAt" && key !== "endAt" && ev[key] === input[key]) delete patch[key];
+  }
+  if (ev.startAt === input.startAt && ev.endAt === input.endAt) {
+    delete patch.startAt;
+    delete patch.endAt;
+  }
+  // Some imported rules cannot be expressed exactly by the editor's controls.
+  const originalDay = ev.allDay ? ev.startAt : dayKey(new Date(ev.startAt));
+  if (ev.isOverride || input.rrule === draftToRRule(rruleToDraft(ev.rrule, originalDay), ev.allDay)) {
+    delete patch.rrule;
+  }
+  return patch;
 }
 
 export function describeRRule(rrule: string | null | undefined, locale: string): string | null {
@@ -740,7 +826,12 @@ export function describeRRule(rrule: string | null | undefined, locale: string):
   const labelMap: Record<string, string> = { SU: "Sun", MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat" };
 
   let text = "";
-  if (freq === "DAILY") text = interval === 1 ? "Every day" : `Every ${interval} days`;
+  if (parts.has("BYSETPOS")) {
+    const position = parts.get("BYSETPOS");
+    const weekdays = [...byDay].sort().join(",") === "FR,MO,TH,TU,WE";
+    if (freq !== "MONTHLY" || !weekdays || parts.has("BYMONTHDAY") || parts.has("BYMONTH") || (position !== "1" && position !== "-1")) return rrule;
+    text = `${position === "1" ? "First" : "Last"} weekday of every ${interval === 1 ? "month" : `${interval} months`}`;
+  } else if (freq === "DAILY") text = interval === 1 ? "Every day" : `Every ${interval} days`;
   else if (freq === "WEEKLY") {
     const sorted = [...byDay].sort().join(",");
     if (interval === 1 && sorted === "FR,MO,TH,TU,WE") text = "Every weekday";
@@ -760,7 +851,20 @@ export function describeRRule(rrule: string | null | undefined, locale: string):
   if (parts.has("COUNT")) text += `, ${parts.get("COUNT")} times`;
   else if (parts.has("UNTIL")) {
     const u = parts.get("UNTIL")!;
-    if (/^\d{8}/.test(u)) {
+    const utcMatch = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(u);
+    if (utcMatch) {
+      const d = new Date(
+        Date.UTC(
+          Number(utcMatch[1]),
+          Number(utcMatch[2]) - 1,
+          Number(utcMatch[3]),
+          Number(utcMatch[4]),
+          Number(utcMatch[5]),
+          Number(utcMatch[6]),
+        ),
+      );
+      text += `, until ${new Intl.DateTimeFormat(safeTag(locale), { month: "short", day: "numeric", year: "numeric" }).format(d)}`;
+    } else if (/^\d{8}/.test(u)) {
       const d = fromDayKey(`${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}`);
       text += `, until ${new Intl.DateTimeFormat(safeTag(locale), { month: "short", day: "numeric", year: "numeric" }).format(d)}`;
     }

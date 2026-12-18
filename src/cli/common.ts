@@ -1,8 +1,14 @@
 // Helpers several command groups share: scopes, id resolution, config patches.
+import { AgentError } from "../core/agent-types.ts";
 import { DEFAULT_PRESET, STATE_NAMES, type PresetConfig } from "../core/model.ts";
 import { deckParts, type Etude } from "../core/engine.ts";
 import { CliError, type Ctx, type FlagSpec } from "./registry.ts";
 import { deepSet, idList, looseValue, splitPair } from "./input.ts";
+
+export const agentError = (e: unknown) => {
+  if (!(e instanceof AgentError)) return e;
+  return new CliError(e.message, e.status === 404 ? "not_found" : e.status === 409 ? "conflict" : "validation", e.code ? { code: e.code, provider: e.provider } : undefined);
+};
 
 export const DECK_FLAG: FlagSpec = { name: "deck", type: "string", description: "Limit to this deck and its subdecks.", placeholder: "NAME" };
 export const QUERY_FLAG: FlagSpec = { name: "query", type: "string", alias: ["q"], description: "Limit to cards matching a search (see `Search language`).", placeholder: "SEARCH" };
@@ -26,7 +32,15 @@ export async function optimizeCommand(ctx: Ctx, target: { preset: string } | { d
   return ctx.dry ? { dryRun: true, ...out } : out;
 }
 
-export const scopeOf = (f: Record<string, any>) => ({ deck: f.deck || undefined, query: f.query || undefined, ahead: f.ahead || undefined });
+export const scopeOf = (f: Record<string, any>) => ({
+  deck: f.deck || undefined,
+  query: f.query || undefined,
+  ahead: f.ahead || undefined,
+  warmup: f.warmup || undefined,
+  noNew: f["no-new"] || f.warmup || undefined,
+  limit: f.limit !== undefined && Number.isFinite(Number(f.limit)) && Number(f.limit) >= 0 ? Math.floor(Number(f.limit)) : undefined,
+  order: f.order === "retrievability" ? ("retrievability" as const) : undefined,
+});
 
 /** `--deck` and `--query` folded into one search string. */
 export function queryOf(f: Record<string, any>): string | undefined {

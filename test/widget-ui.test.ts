@@ -53,6 +53,8 @@ test("widgetUiGuide covers declarative specs, typography contract, tokens, compo
 
   const components = widgetUiGuide("components");
   assert.match(components, /Frameless Editorial HTML Classes/);
+  assert.match(components, /foundation, not the ceiling/);
+  assert.match(components, /Hybrid Multi-Layer Stages/);
   assert.match(components, /\.ew-frame/);
   assert.match(components, /\.ew-props/);
   assert.match(components, /\.ew-slider-row/);
@@ -88,6 +90,7 @@ test("showGuide advertises zero-setup declarative specs, built-in Widget UI Kit,
     assert.match(guide, /\.ew-math/);
     assert.match(guide, /\.ew-var/);
     assert.match(guide, /\.ew-tuple/);
+    assert.match(guide, /foundation, not the ceiling/);
     assert.match(guide, /\bwidget_ui\b/);
     assert.match(guide, /etude_help/);
     assert.doesNotMatch(guide, /makes the one main button green/);
@@ -127,8 +130,8 @@ test("widgetLookCss defines Computer Modern @font-face, flat :where(button), tok
   assert.match(css, /font-family:"KaTeX_Math".*font-weight:400;font-style:italic.*http:\/\/127\.0\.0\.1:4610\/assets\/KaTeX_Math-Italic\.woff2/);
 
   // Zero-specificity flat controls, never the old 3px Duolingo lip.
-  assert.match(css, /:where\(button\)\{/);
-  assert.match(css, /:where\(button\.primary\)\{/);
+  assert.match(css, /:where\(button\)[,{]/);
+  assert.match(css, /:where\(button\.primary\)[,{]/);
   assert.doesNotMatch(css, /border-bottom-width\s*:\s*3px/);
   assert.doesNotMatch(css, /translateY\(2px\)/);
 
@@ -178,6 +181,9 @@ test("widgetLookCss defines Computer Modern @font-face, flat :where(button), tok
     ".ew-code-num",
     ".ew-code-note",
     ".ew-btn",
+    ".ew-choice-trigger",
+    ".ew-choice-menu",
+    ".ew-math-field",
     ".ew-math",
     ".ew-var",
     ".ew-tuple",
