@@ -7,6 +7,7 @@ import { checkDoc, Notes } from "./notes.ts";
 import type { ItemEdit, ItemEditBase } from "./item-edit.ts";
 import { DatabaseStore } from "./database-store.ts";
 import { CalendarStore } from "./calendar.ts";
+import { Tests } from "./tests-store.ts";
 import { pluginsFor } from "./plugins.ts";
 import { Folders } from "./folders.ts";
 import type { Agenda } from "./agenda.ts";
@@ -217,6 +218,12 @@ export class Etude {
       });
     }
     return this.calendarStore;
+  }
+  private testsStore: Tests | null = null;
+  /** Tests: decks of questions taken once and scored, outside spaced repetition. */
+  get tests(): Tests {
+    if (!this.testsStore) this.testsStore = new Tests(this, { now });
+    return this.testsStore;
   }
   private foldersStore: Folders | null = null;
   /** Folders on this computer that the Notebook shows, read where they are (desktop and `etude serve`). */

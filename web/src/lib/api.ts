@@ -71,7 +71,7 @@ export interface PresetConfig {
   burySiblings: boolean;
   buryReviewSiblings: boolean;
   /** "watch": a tour deck, shown card by card with example answers and never scheduled. */
-  mode: "study" | "watch";
+  mode: "study" | "watch" | "test";
   /** Own deck home ("queue" default, "catalog", `{ type }`, or custom template). Never inherited from parent decks. */
   home?: DeckHomeSpec;
   /** Who decides when cards come back: "fsrs" or a scheduler id. */
@@ -206,7 +206,7 @@ export interface DeckHomeSubdeck {
   icon: string | null;
   description: string;
   home: "queue" | "catalog" | "custom";
-  mode: "study" | "watch";
+  mode: "study" | "watch" | "test";
   cards: number;
   unseen: number;
   new: number;
@@ -223,7 +223,7 @@ export interface DeckHomeData {
     parent: string | null;
     description: string;
     icon: string | null;
-    mode: "study" | "watch";
+    mode: "study" | "watch" | "test";
     home: "queue" | "catalog" | "custom";
     homeSource: "deck" | "type" | "default";
     typeId: string | null;
@@ -278,7 +278,7 @@ export interface DeckNode {
   doneToday: number;
   nextDue: string | null;
   deadline: string | null;
-  mode: "study" | "watch";
+  mode: "study" | "watch" | "test";
   home?: "queue" | "catalog" | "custom";
   /** `art:<id>`, `emoji:<emoji>` or null. */
   icon: string | null;
@@ -319,6 +319,67 @@ export interface WatchEntry {
   type: string;
   deck: string;
   title: string;
+}
+
+export interface TestSettings {
+  results: "end" | "each";
+  navigation: boolean;
+  timeLimit: number | null;
+  shuffle: boolean;
+}
+export interface TestSummary {
+  name: string;
+  title: string;
+  description: string;
+  settings: TestSettings;
+  questions: number;
+  sittings: number;
+  open: number | null;
+  last: { id: number; finished: string; score: number; max: number; percent: number } | null;
+  best: { id: number; score: number; max: number; percent: number } | null;
+  created: string;
+}
+export interface TestSittingRow {
+  id: number;
+  started: string;
+  finished: string | null;
+  replayOf: number | null;
+  score?: number;
+  max: number;
+  percent?: number;
+}
+export interface TestSitting {
+  id: number;
+  test: string | null;
+  title: string | null;
+  started: string;
+  finished: string | null;
+  deadline: string | null;
+  seed: number;
+  replayOf: number | null;
+  settings: TestSettings;
+  questions: { position: number; cardId: number; answered: boolean; grade?: Grade; points?: number; needsMark?: boolean; mark?: number }[];
+  answered: number;
+  current: number | null;
+  score?: number;
+  max?: number;
+  percent?: number;
+  needsMark?: number;
+  now: string;
+  timedOut?: boolean;
+}
+export interface TestQuestion {
+  sitting: number;
+  position: number;
+  total: number;
+  card: StudyCard;
+  answer: unknown;
+  answered: boolean;
+  locked: boolean;
+  grade?: Grade;
+  key?: Record<string, unknown> | null;
+  points?: number;
+  mark?: number | null;
 }
 
 export interface StudyCard {
@@ -735,7 +796,7 @@ export type ViewShell = {
   workspaceHome?: string;
 };
 
-async function call<T>(method: string, path: string, body?: unknown, raw?: Blob, signal?: AbortSignal): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown, raw?: Blob, signal?: AbortSignal): Promise<T> {
   const { res, data } = await jsonFetch<T>(method, path, body, raw || signal ? { ...(raw ? { raw } : {}), ...(signal ? { signal } : {}) } : undefined);
   if (!res.ok) {
     const failure = data as { error?: string | { message?: string; code?: string }; code?: string } | null;
@@ -746,7 +807,7 @@ async function call<T>(method: string, path: string, body?: unknown, raw?: Blob,
   return data as T;
 }
 
-const qs = (o: Record<string, string | number | undefined | null>) => {
+export const qs = (o: Record<string, string | number | undefined | null>) => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
   const s = p.toString();

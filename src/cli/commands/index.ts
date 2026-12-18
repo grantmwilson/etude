@@ -15,6 +15,7 @@ import "./terminal.ts";
 import "./type.ts";
 import "./scheduler.ts";
 import "./study.ts";
+import "./test.ts";
 import "./home.ts";
 import "./stats.ts";
 import "./agenda.ts";

@@ -442,6 +442,20 @@ These work on every command, before or after the command words.
   - [`study answer`](#study-answer) Submit and rate in one step: grades the answer, then applies the suggested rating (or the one you give).
   - [`study undo`](#study-undo) Undo the most recent review made on this device (any card): the card returns exactly to its previous state, and the graded answer is discarded.
   - [`study watch`](#study-watch) Watch mode: the cards of a scope in order, one per item, each with an example answer and its grade. Records nothing.
+- **test**: Tests: decks of questions taken once and scored, outside spaced repetition (`etude test` alone runs `list`)
+  - [`test list`](#test-list) Every test, with its settings, question count and how the last and best sittings went.
+  - [`test show`](#test-show) One test: its settings, question count and results so far.
+  - [`test create`](#test-create) Make a test. Its questions are the cards of a new deck under Tests: add items there, or copy them in with `test copy`.
+  - [`test set`](#test-set) Change a test's settings, title or description. Running sittings keep the settings they started with.
+  - [`test copy`](#test-copy) Copy cards into a test as new questions. The originals, and their study schedule, stay as they are.
+  - [`test delete`](#test-delete) Delete a test, its questions and every sitting.
+  - [`test start`](#test-start) Start a sitting. Each sitting gets new values unless --replay gives a past sitting to repeat with the same values.
+  - [`test sittings`](#test-sittings) A test's sittings, newest first, with their scores.
+  - [`test sitting`](#test-sitting) Where a sitting stands: its questions, which are answered, and grades once they may be shown.
+  - [`test question`](#test-question) One question of a sitting: the card's view, any saved answer, and its grade when the sitting may show it.
+  - [`test answer`](#test-answer) Save an answer. When the test shows results after each question, it's graded now and locked.
+  - [`test finish`](#test-finish) Finish a sitting: grade every answer (AI-graded ones too) and score it. Unanswered questions score 0.
+  - [`test mark`](#test-mark) Mark a question of a finished sitting yourself: 1 right, 0.5 partly, 0 wrong, or `clear`.
 - **home**: Morning Desk daily snapshot, non-destructive backlog spreading, and recent-item visits (`etude home` alone runs `summary`)
   - [`home summary`](#home-summary) Morning Desk daily snapshot: learner state, today's due/overdue/warm-up counts and decks, Jump Back In recent items, upcoming 7-day exams/events/tasks, and progress.
   - [`home spread-backlog`](#home-spread-backlog) Spread due/overdue review cards non-destructively across N days (highest retrievability first, leaving FSRS stability/difficulty/reps/lapses untouched).
@@ -6502,6 +6516,298 @@ Output: { cards: [{ cardId, itemId, type, deck, title, seed, view, demo: { answe
 etude study watch --deck "Etude Showcase"
 etude study watch --query "type:chess"
 ```
+
+## test
+
+Tests: decks of questions taken once and scored, outside spaced repetition.
+
+### etude test list
+
+<a id="test-list"></a>
+
+Every test, with its settings, question count and how the last and best sittings went.
+
+```
+etude test list
+```
+
+*read-only*
+
+Output: array of { name, title, description, settings, questions, sittings, open, last, best, created }
+
+### etude test show
+
+<a id="test-show"></a>
+
+One test: its settings, question count and results so far.
+
+```
+etude test show <test>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name (with or without `Tests::`). |
+
+Output: { name, title, description, settings, questions, sittings, open, last, best, created }
+
+### etude test create
+
+<a id="test-create"></a>
+
+Make a test. Its questions are the cards of a new deck under Tests: add items there, or copy them in with `test copy`.
+
+```
+etude test create <test> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--settings <JSON>` | json | Test settings as JSON: `results` ("end" or "each"), `navigation` (back and forth between questions), `timeLimit` (minutes or null), `shuffle`. |
+| `--description <VALUE>` | string | What the test covers. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the test, as `test show` prints it
+
+```sh
+etude test create "Trig diagnostic"
+etude test create "Unit 3 quiz" --settings '{"results":"each","timeLimit":20}'
+```
+
+### etude test set
+
+<a id="test-set"></a>
+
+Change a test's settings, title or description. Running sittings keep the settings they started with.
+
+```
+etude test set <test> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--settings <JSON>` | json | Test settings as JSON: `results` ("end" or "each"), `navigation` (back and forth between questions), `timeLimit` (minutes or null), `shuffle`. |
+| `--title <VALUE>` | string | New title. |
+| `--description <VALUE>` | string | New description. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the test, as `test show` prints it
+
+```sh
+etude test set "Trig diagnostic" --settings '{"shuffle":true}'
+```
+
+### etude test copy
+
+<a id="test-copy"></a>
+
+Copy cards into a test as new questions. The originals, and their study schedule, stay as they are.
+
+```
+etude test copy <test> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--from <DECK>` | string | Copy every item of this deck (not its subdecks). |
+| `--items <ID,ID,...>` | string | Copy these comma-separated item ids instead. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { test, copied, items }
+
+```sh
+etude test copy "Trig diagnostic" --from Math::Trig
+```
+
+### etude test delete
+
+<a id="test-delete"></a>
+
+Delete a test, its questions and every sitting.
+
+```
+etude test delete <test> [flags]
+```
+
+*writes · `--dry-run` · needs `--yes`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+| `-y, --yes` | boolean | Confirm a destructive operation. |
+
+Output: { deleted }
+
+### etude test start
+
+<a id="test-start"></a>
+
+Start a sitting. Each sitting gets new values unless --replay gives a past sitting to repeat with the same values.
+
+```
+etude test start <test> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--replay <SITTING>` | number | A past sitting of this test: same values and question order. |
+
+Output: the sitting, as `test sitting` prints it
+
+### etude test sittings
+
+<a id="test-sittings"></a>
+
+A test's sittings, newest first, with their scores.
+
+```
+etude test sittings <test>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+Output: array of { id, started, finished, replayOf, score?, max, percent? }
+
+### etude test sitting
+
+<a id="test-sitting"></a>
+
+Where a sitting stands: its questions, which are answered, and grades once they may be shown.
+
+```
+etude test sitting <sitting>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+
+Output: { id, test, title, started, finished, deadline, seed, settings, questions, answered, current, score?, max?, percent? }
+
+### etude test question
+
+<a id="test-question"></a>
+
+One question of a sitting: the card's view, any saved answer, and its grade when the sitting may show it.
+
+```
+etude test question <sitting> <position>
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+| `position` | Question position, from 0. |
+
+Output: { sitting, position, total, card, answer, answered, locked, grade?, key?, points? }
+
+### etude test answer
+
+<a id="test-answer"></a>
+
+Save an answer. When the test shows results after each question, it's graded now and locked.
+
+```
+etude test answer <sitting> <position> <answer> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+| `position` | Question position, from 0. |
+| `answer` | The answer, as `study submit` takes it (`-` reads stdin). |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--no-ai` | boolean | Use only local graders. |
+
+Output: { sitting, position, answered, saved } or, graded, the question as `test question` prints it
+
+### etude test finish
+
+<a id="test-finish"></a>
+
+Finish a sitting: grade every answer (AI-graded ones too) and score it. Unanswered questions score 0.
+
+```
+etude test finish <sitting> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--no-ai` | boolean | Use only local graders; AI-graded answers then wait for a self mark. |
+
+Output: the sitting, with score, max and percent
+
+### etude test mark
+
+<a id="test-mark"></a>
+
+Mark a question of a finished sitting yourself: 1 right, 0.5 partly, 0 wrong, or `clear`.
+
+```
+etude test mark <sitting> <position> <points> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+| `position` | Question position, from 0. |
+| `points` | Points between 0 and 1, or `clear`. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the sitting, with its new score
 
 ## home
 

@@ -51,6 +51,15 @@ export const LibraryIcon = ({ className, strokeWidth }: P) => (
   </Layers>
 );
 
+/** A clipboard with a check mark: Tests. */
+export const TestsIcon = ({ className, strokeWidth }: P) => (
+  <Glyph className={className} strokeWidth={strokeWidth}>
+    <rect x="5" y="4.5" width="14" height="16.5" rx="2.1" />
+    <path d="M9 4.5V3.6c0-.33.27-.6.6-.6h4.8c.33 0 .6.27.6.6v.9" />
+    <path d="m9 13 2.2 2.2L15.5 11" />
+  </Glyph>
+);
+
 /** Lines of a list with a magnifier. */
 export const BrowseIcon = ({ className, strokeWidth }: P) => (
   <Layers className={className}>
@@ -173,6 +182,7 @@ export function screenIcon(route: string, className?: string) {
     : path === "/more" ? MoreIcon
     : path === "/agents" || path === "/etudex" ? AgentsIcon
     : path === "/study" || path === "/watch" ? StudyIcon
+    : path === "/tests" || path === "/test" ? TestsIcon
     : LibraryIcon;
   return <I className={className} />;
 }

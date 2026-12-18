@@ -7,7 +7,7 @@ export function draftId() {
 }
 
 export type Destination = { name: string; id: number | null };
-export type Candidate = { name: string; id: number; mode: "study" | "watch"; archived: boolean; examples?: boolean };
+export type Candidate = { name: string; id: number; mode: "study" | "watch" | "test"; archived: boolean; examples?: boolean };
 export const normalized = (path: string) => path.split("::").map((s) => s.trim()).filter(Boolean).join("::");
 export const samePath = (a: string, b: string) => normalized(a).toLowerCase() === normalized(b).toLowerCase();
 export function archivedPath(path: string, decks: Candidate[]) {

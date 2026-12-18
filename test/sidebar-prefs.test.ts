@@ -85,8 +85,8 @@ describe("sidebar-prefs store", () => {
     syncSidebarPrefsFromStorage();
   });
 
-  it("starts with all 6 items visible, study mode, and /start home", () => {
-    assert.equal(SIDEBAR_ROUTES.length, 6);
+  it("starts with all 7 items visible, study mode, and /start home", () => {
+    assert.equal(SIDEBAR_ROUTES.length, 7);
     assert.equal(SIDEBAR_ROUTES[0], "/start");
     assert.deepEqual(getHiddenSidebarRoutes(), []);
     assert.deepEqual(getVisibleSidebarRoutes(), [...SIDEBAR_ROUTES]);
@@ -300,7 +300,7 @@ describe("sidebar-prefs store", () => {
       study: { visible: [...SIDEBAR_ROUTES], home: "/start" },
       agents: { visible: ["/notes", "/agents"], home: "/agents" },
       calendar: { visible: ["/notes", "/agenda"], home: "/agenda" },
-      flashcards: { visible: ["/", "/market"], home: "/" },
+      flashcards: { visible: ["/", "/tests", "/market"], home: "/" },
       notes: { visible: ["/notes"], home: "/notes" },
     };
 
@@ -353,10 +353,10 @@ describe("sidebar-prefs store", () => {
     assert.equal(setSidebarItemVisible("/start", false), true);
     assert.equal(getWorkspaceHome(), "/");
 
-    // From flashcards (visible: /, /market), hiding "/" falls back to "/market".
+    // From flashcards (visible: /, /tests, /market), hiding "/" falls back to "/tests".
     applyWorkspacePreset("flashcards");
     assert.equal(setSidebarItemVisible("/", false), true);
-    assert.equal(getWorkspaceHome(), "/market");
+    assert.equal(getWorkspaceHome(), "/tests");
 
     // setWorkspaceHome refuses hidden or unknown routes, accepts visible ones.
     assert.equal(setSidebarItemVisible("/", true), true);
@@ -628,7 +628,7 @@ describe("sidebar-prefs store", () => {
     store.setItem(WORKSPACE_HOME_KEY, "/browse");
     syncSidebarPrefsFromStorage();
     assert.equal(getWorkspaceMode(), "flashcards");
-    assert.deepEqual(getVisibleSidebarRoutes().sort(), ["/", "/market"]);
+    assert.deepEqual(getVisibleSidebarRoutes().sort(), ["/", "/market", "/tests"]);
     assert.equal(getWorkspaceHome(), "/");
 
     // Legacy /types home falls back cleanly to a visible canonical route.

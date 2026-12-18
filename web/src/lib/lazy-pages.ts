@@ -66,6 +66,8 @@ const loadMarketPage = memoLoad(() => import("@/pages/market"));
 const loadBrowsePage = memoLoad(() => import("@/pages/browse"));
 const loadStudyPage = memoLoad(() => import("@/pages/study"));
 const loadWatchPage = memoLoad(() => import("@/pages/watch"));
+const loadTestsPage = memoLoad(() => import("@/pages/tests"));
+const loadTestRunPage = memoLoad(() => import("@/pages/test-run"));
 const loadDeckPage = memoLoad(() => import("@/pages/deck"));
 const loadDeckHomePage = memoLoad(() => import("@/pages/deck-home"));
 const loadTypesPage = memoLoad(() => import("@/pages/types"));
@@ -86,6 +88,8 @@ export const LazyMarketPage = lazyNamed(loadMarketPage, "MarketPage");
 export const LazyBrowsePage = lazyNamed(loadBrowsePage, "BrowsePage");
 export const LazyStudyPage = lazyNamed(loadStudyPage, "StudyPage");
 export const LazyWatchPage = lazyNamed(loadWatchPage, "WatchPage");
+export const LazyTestsPage = lazyNamed(loadTestsPage, "TestsPage");
+export const LazyTestRunPage = lazyNamed(loadTestRunPage, "TestRunPage");
 export const LazyDeckPage = lazyNamed(loadDeckPage, "DeckPage");
 export const LazyDeckHomePage = lazyNamed(loadDeckHomePage, "DeckHomePage");
 export const LazyTypesPage = lazyNamed(loadTypesPage, "TypesPage");
@@ -152,6 +156,14 @@ export function preloadRoute(path: string): void {
   }
   if (clean === "/watch") {
     warm(loadWatchPage);
+    return;
+  }
+  if (clean === "/tests") {
+    warm(loadTestsPage);
+    return;
+  }
+  if (clean === "/test") {
+    warm(loadTestRunPage);
     return;
   }
   if (clean === "/deck") {

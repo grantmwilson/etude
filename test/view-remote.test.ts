@@ -201,7 +201,7 @@ test("view sidebar-items: reversible navigation controls reach the sidebar store
 });
 
 test("etude view sidebar-items, workspace, home, show snapshot, and go aliases", async () => {
-  assert.equal(SIDEBAR_ROUTES.length, 6);
+  assert.equal(SIDEBAR_ROUTES.length, 7);
   assert.equal(SIDEBAR_ROUTES[0], "/start");
   assert.deepEqual([...WORKSPACE_HOME_CHOICES], ["/start", "/", "/notes", "/agents", "/agenda"]);
   const s = scratch();
@@ -225,7 +225,7 @@ test("etude view sidebar-items, workspace, home, show snapshot, and go aliases",
       study: { visible: [...SIDEBAR_ROUTES], home: "/start" },
       agents: { visible: ["/notes", "/agents"], home: "/agents" },
       calendar: { visible: ["/notes", "/agenda"], home: "/agenda" },
-      flashcards: { visible: ["/", "/market"], home: "/" },
+      flashcards: { visible: ["/", "/tests", "/market"], home: "/" },
       notes: { visible: ["/notes"], home: "/notes" },
     };
     const app = setInterval(() => {
@@ -304,11 +304,11 @@ test("etude view sidebar-items, workspace, home, show snapshot, and go aliases",
       const emptyOnly = await cli(s.home, s.db, ["view", "sidebar-items", "--only="]);
       assert.notEqual(emptyOnly.code, 0);
 
-      // --reset restores all 6 items and /start home.
+      // --reset restores all 7 items and /start home.
       const resetRes = await cli(s.home, s.db, ["view", "sidebar-items", "--reset"]);
       assert.equal(resetRes.code, 0, resetRes.err);
       assert.deepEqual(resetRes.json.hidden, []);
-      assert.equal(resetRes.json.visible.length, 6);
+      assert.equal(resetRes.json.visible.length, 7);
       assert.equal(resetRes.json.visible[0], "/start");
       assert.equal(resetRes.json.mode, "study");
       assert.equal(resetRes.json.home, "/start");
@@ -411,7 +411,7 @@ test("MCP notes_view exposes sidebar-items, workspace, and home in schema and ex
     assert.equal(replies[2].result.isError, false, replies[2].result.content[0].text);
     assert.equal(JSON.parse(replies[2].result.content[0].text).mode, "agents");
     assert.equal(replies[3].result.isError, false, replies[3].result.content[0].text);
-    assert.deepEqual(JSON.parse(replies[3].result.content[0].text).visible, ["/notes", "/agents"]);
+    assert.deepEqual(JSON.parse(replies[3].result.content[0].text).visible, ["/tests", "/notes", "/agents"]);
     assert.equal(replies[4].result.isError, false, replies[4].result.content[0].text);
     assert.equal(JSON.parse(replies[4].result.content[0].text).home, "/agents");
   } finally {

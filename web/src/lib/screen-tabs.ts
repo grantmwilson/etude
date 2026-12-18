@@ -110,6 +110,8 @@ const NAMES: Record<string, string> = {
   "/more": "notes.screen.more",
   "/study": "notes.screen.study",
   "/watch": "notes.screen.watch",
+  "/tests": "shell.nav.tests",
+  "/test": "shell.nav.tests",
   "/course": "notes.screen.course",
 };
 

@@ -27,7 +27,7 @@ import { playSound, setSounds, useSounds } from "@/lib/sounds";
 import { setReduceMotion, useReduceMotion, type ReduceMotionPref } from "@/lib/reduce-motion";
 import { openWinterGreeting, useComposerSnow } from "@/lib/winter";
 import { APP_ZOOM_MAX, APP_ZOOM_MIN, APP_ZOOM_PRESETS, stepAppZoom, useAppZoom } from "@/lib/app-zoom";
-import { AgendaIcon, AgentsIcon, HomeIcon, LibraryIcon, MarketIcon, NotesIcon } from "@/components/nav-icons";
+import { AgendaIcon, AgentsIcon, HomeIcon, LibraryIcon, MarketIcon, NotesIcon, TestsIcon } from "@/components/nav-icons";
 import {
   SIDEBAR_ITEMS,
   SIDEBAR_ITEM_BY_ROUTE,
@@ -615,6 +615,7 @@ function FunBlock() {
 const SIDEBAR_ROUTE_ICON: Record<SidebarRoute, React.ComponentType<{ className?: string }>> = {
   "/start": HomeIcon,
   "/": LibraryIcon,
+  "/tests": TestsIcon,
   "/notes": NotesIcon,
   "/agents": AgentsIcon,
   "/agenda": AgendaIcon,

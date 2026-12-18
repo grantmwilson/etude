@@ -16,7 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { SidebarUpdate } from "@/components/update-bar";
 import { SidebarChatsPanel } from "@/components/chat-sidebar";
 import { fmtDate, fmtNumber, t, useI18n } from "@/lib/i18n";
-import { AgendaIcon, AgentsIcon, HomeIcon, LibraryIcon, NotesIcon, MarketIcon, OruNavIcon, SettingsIcon } from "@/components/nav-icons";
+import { AgendaIcon, AgentsIcon, HomeIcon, LibraryIcon, NotesIcon, MarketIcon, OruNavIcon, SettingsIcon, TestsIcon } from "@/components/nav-icons";
 import { refreshSidebarDueBadge, useSidebarDueBadge } from "@/lib/home";
 import { openScreen, type ScreenOpen } from "@/lib/screen-tabs";
 import { ACCOUNT_EVENT, account } from "@/lib/account";
@@ -79,6 +79,7 @@ export const NAV_GROUPS: { label: string; labelKey: string; items: Item[] }[] = 
     items: [
       { to: "/start", label: "Home", labelKey: "shell.nav.home", icon: HomeIcon, match: (p) => p === "/start" },
       { to: "/", label: "Decks", labelKey: "shell.nav.library", icon: LibraryIcon, match: (p) => shellSection(p) === "/" },
+      { to: "/tests", label: "Tests", labelKey: "shell.nav.tests", icon: TestsIcon, match: (p) => p === "/tests" || p === "/test" },
       { to: "/notes", label: "Notes", labelKey: "shell.nav.notebook", icon: NotesIcon, match: (p) => p === "/notes" },
       { to: "/agents", label: "Etudex", labelKey: "shell.nav.agents", icon: AgentsIcon, match: (p) => p === "/agents" || p === "/etudex" },
       { to: "/agenda", label: "Agenda", labelKey: "shell.nav.agenda", icon: AgendaIcon, match: (p) => p === "/agenda" || p === "/calendar" },
@@ -102,6 +103,7 @@ const NAV_ITEM_BY_ROUTE: Readonly<Record<SidebarRoute, Item>> = Object.fromEntri
 const TOUR_ID_BY_ROUTE: Readonly<Record<SidebarRoute, string>> = {
   "/start": "home",
   "/": "decks",
+  "/tests": "tests",
   "/notes": "notes",
   "/agents": "agents",
   "/agenda": "agenda",

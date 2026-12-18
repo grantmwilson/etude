@@ -220,8 +220,8 @@ export interface PresetConfig {
   burySiblings: boolean;
   /** The same for siblings in review. */
   buryReviewSiblings: boolean;
-  /** "watch": a tour deck. Every card is shown once with an example answer and nothing is scheduled. */
-  mode: "study" | "watch";
+  /** "watch": a tour deck. Every card is shown once with an example answer and nothing is scheduled. "test": a test's questions, never scheduled. */
+  mode: "study" | "watch" | "test";
   /** Own deck home ("queue" default, "catalog", `{ type }`, or custom template). Never inherited from parent decks. */
   home?: DeckHomeSpec;
   /** Which scheduler decides when cards come back: "fsrs" (spaced repetition) or another scheduler's id. */

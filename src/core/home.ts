@@ -308,7 +308,7 @@ export function spreadBacklog(etude: Etude, opts: { days?: number; now?: Date; d
 
   const watchCache = new Map<string, boolean>();
   const isWatch = (deck: string) => {
-    if (!watchCache.has(deck)) watchCache.set(deck, etude.configFor(deck).mode === "watch");
+    if (!watchCache.has(deck)) watchCache.set(deck, etude.configFor(deck).mode !== "study");
     return watchCache.get(deck)!;
   };
   const cfgs = new Map<string, PresetConfig>();

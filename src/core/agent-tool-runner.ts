@@ -10,7 +10,7 @@ import { askConfirmation, askQuestion, type TurnContext } from "./agent-turn.ts"
 import type { AgentItem, AgentPermission, LookResult, SendInput } from "./agent-types.ts";
 import type { Etude } from "./engine.ts";
 
-const ROUTES = ["/", "/deck", "/browse", "/types", "/market", "/stats", "/agenda", "/calendar", "/settings", "/study", "/watch", "/notes"];
+const ROUTES = ["/", "/deck", "/browse", "/types", "/market", "/stats", "/agenda", "/calendar", "/settings", "/study", "/watch", "/notes", "/tests"];
 
 /** Tools that need the app on screen (not the CLI). */
 const SCREEN_TOOLS = new Set(["read_screen", "screenshot"]);

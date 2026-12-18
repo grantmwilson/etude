@@ -9,6 +9,7 @@ const MAX_TOKEN_VALUE_CHARS = 160;
 
 export const ALLOWED_NAV_ROUTES = [
   "/",
+  "/tests",
   "/notes",
   "/agents",
   "/agenda",
@@ -60,6 +61,8 @@ const STATIC_APP_ROUTES = new Set([
   "/watch",
   "/deck",
   "/home",
+  "/tests",
+  "/test",
 ]);
 
 export type SidebarPosition = "left" | "right" | "hidden";

@@ -659,7 +659,11 @@ function Header({ deck, node, work, tags, breadcrumb, onSkinChange, onRenamed, o
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {deck.archived ? <span className="inline-flex items-center gap-2 py-2 text-sm text-muted-foreground"><Archive className="size-4" />{t("decks.detail.archivedBadge")}</span> : deck.resolved.mode === "watch" ? (
+            {deck.archived ? <span className="inline-flex items-center gap-2 py-2 text-sm text-muted-foreground"><Archive className="size-4" />{t("decks.detail.archivedBadge")}</span> : deck.resolved.mode === "test" ? (
+              <Button size="lg" className={cn("flex-1 gap-2 px-6 sm:flex-none", phone && "h-[3.25rem] rounded-full text-[16px] pointer-coarse:h-[3.25rem]")} onClick={() => navigate(`/tests?test=${enc(deck.name)}`)}>
+                <Play className="size-4 fill-current" />{t("tests.openTest")}
+              </Button>
+            ) : deck.resolved.mode === "watch" ? (
               <Button size="lg" className={cn("flex-1 gap-2 px-6 sm:flex-none", phone && "h-[3.25rem] rounded-full text-[16px] pointer-coarse:h-[3.25rem]")} title={t("decks.detail.watchTitle")} onClick={() => navigate(`/watch?deck=${enc(deck.name)}`)}>
                 <Eye className="size-4" />{t("decks.common.watch")}
               </Button>

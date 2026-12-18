@@ -369,6 +369,7 @@ export async function run(argv: string[], io: Io = defaultIo(), opts: RunOptions
         if (notes) void e.notes;
         if (notes || cmd.name.startsWith("folder ")) e.folders.orderStamp();
         if (cmd.name.startsWith("calendar ")) void e.calendar;
+        if (cmd.name.startsWith("test ")) void e.tests;
       }
       result = e.db.dryRunTx(() => {
         const r = cmd.run(ctx);

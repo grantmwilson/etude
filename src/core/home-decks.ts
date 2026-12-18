@@ -42,7 +42,7 @@ export function readHomeDecks(etude: Etude, window: DeckWindow) {
   const db = etude.db;
   const deckRows = db.all<{ id: number; name: string; icon: string | null; config: string; preset_id: string | null }>(
     "SELECT id, name, icon, config, preset_id FROM decks WHERE archived = 0 ORDER BY position IS NULL, position, name COLLATE NOCASE",
-  );
+  ).filter((d) => etude.configFor(d.name).mode !== "test"); // Tests have their own page and are never studied.
   const deckById = new Map<number, (typeof deckRows)[number]>();
   const deckByName = new Map<string, (typeof deckRows)[number]>();
   const deckMode = new Map<string, "study" | "watch">();
@@ -51,7 +51,7 @@ export function readHomeDecks(etude: Etude, window: DeckWindow) {
     deckById.set(d.id, d);
     deckByName.set(d.name, d);
     const cfg = etude.configFor(d.name);
-    deckMode.set(d.name, cfg.mode);
+    deckMode.set(d.name, cfg.mode === "watch" ? "watch" : "study");
     if (cfg.deadline) hasExamDeadline = true;
   }
 

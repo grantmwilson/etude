@@ -27,7 +27,7 @@ export function useLibrary() {
   const fetchLibrary = useCallback(() => {
     if (inflightRef.current) return inflightRef.current;
     const p = Promise.all([
-      api.decks().then((all) => setDecks(all.filter((d) => !d.archived))),
+      api.decks().then((all) => setDecks(all.filter((d) => !d.archived && d.mode !== "test"))),
       api.courses().then((r) => setCourses(r.courses)).catch(() => {}),
       api
         .libraryStats(14)

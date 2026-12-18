@@ -23,6 +23,8 @@ import {
   LazyStudyPage,
   LazyTypesPage,
   LazyWatchPage,
+  LazyTestsPage,
+  LazyTestRunPage,
 } from "@/lib/lazy-pages";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
@@ -46,6 +48,8 @@ function page(route: string, t: ReturnType<typeof useI18n>["t"]): React.ReactNod
     const order = params.get("order") === "retrievability" ? ("retrievability" as const) : undefined;
     return <LazyStudyPage key={`s|${deck}|${q}|${card}|${ahead}|${placement}|${warmup}|${limit}|${noNew}|${order}`} scope={{ deck, q, ahead, placement, warmup, limit, noNew, order }} startCard={card} title={title} />;
   }
+  if (path === "/tests") return <LazyTestsPage key={`t|${params.get("test")}`} test={params.get("test") ?? undefined} />;
+  if (path === "/test") return <LazyTestRunPage key={`tr|${params.get("sitting")}`} sitting={Number(params.get("sitting"))} />;
   if (path === "/start") return <StartPage key="start" />;
   if (path === "/deck") return <LazyDeckPage key={`d|${params.get("name")}`} name={params.get("name") ?? ""} />;
   if (path === "/home") return <LazyDeckHomePage key={`h|${deck}`} name={deck ?? ""} />;

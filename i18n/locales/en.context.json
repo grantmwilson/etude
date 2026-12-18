@@ -32875,5 +32875,377 @@
       "current": "Formatted 1-based index of the current question",
       "total": "Formatted total number of questions"
     }
+  },
+  "shell.nav.tests": {
+    "description": "Sidebar and tab label for the Tests screen, where scored one-time tests live.",
+    "kind": "label"
+  },
+  "tests.title": {
+    "description": "Title of the Tests page.",
+    "kind": "label"
+  },
+  "tests.description": {
+    "description": "Subtitle under the Tests page title.",
+    "kind": "sentence"
+  },
+  "tests.new": {
+    "description": "Button that opens the form to make a test.",
+    "kind": "button"
+  },
+  "tests.create": {
+    "description": "Submit button of the new test form.",
+    "kind": "button"
+  },
+  "tests.cancel": {
+    "description": "Button that closes the test settings form without saving.",
+    "kind": "button"
+  },
+  "tests.emptyTitle": {
+    "description": "Empty state title on the Tests page.",
+    "kind": "label"
+  },
+  "tests.emptyDescription": {
+    "description": "Empty state description on the Tests page.",
+    "kind": "sentence"
+  },
+  "tests.questionCount": {
+    "description": "Number of questions in a test.",
+    "kind": "status",
+    "vars": {
+      "n": "Locale-formatted question count"
+    }
+  },
+  "tests.best": {
+    "description": "Best score so far on a test, after the question count.",
+    "kind": "status",
+    "vars": {
+      "percent": "Formatted percentage"
+    }
+  },
+  "tests.take": {
+    "description": "Button that starts a new sitting of a test.",
+    "kind": "button"
+  },
+  "tests.start": {
+    "description": "Main button on a test's page that starts a sitting.",
+    "kind": "button"
+  },
+  "tests.continue": {
+    "description": "Button that goes back to a sitting already in progress.",
+    "kind": "button"
+  },
+  "tests.nameLabel": {
+    "description": "Label of the test name field.",
+    "kind": "label"
+  },
+  "tests.namePlaceholder": {
+    "description": "Placeholder example for a test name.",
+    "kind": "label"
+  },
+  "tests.resultsLabel": {
+    "description": "Setting: when grades are shown during a test.",
+    "kind": "label"
+  },
+  "tests.resultsHint": {
+    "description": "Hint for the results setting.",
+    "kind": "sentence"
+  },
+  "tests.resultsEnd": {
+    "description": "Results setting option: grades shown after Finish.",
+    "kind": "label"
+  },
+  "tests.resultsEach": {
+    "description": "Results setting option: each answer is graded right away and locked.",
+    "kind": "label"
+  },
+  "tests.navigationLabel": {
+    "description": "Setting: whether you can go back and forth between questions.",
+    "kind": "label"
+  },
+  "tests.navigationHint": {
+    "description": "Hint for the navigation setting.",
+    "kind": "sentence"
+  },
+  "tests.navigationOn": {
+    "description": "Summary of the navigation setting when on.",
+    "kind": "status"
+  },
+  "tests.navigationOff": {
+    "description": "Summary of the navigation setting when off.",
+    "kind": "status"
+  },
+  "tests.shuffleLabel": {
+    "description": "Setting: random question order each sitting.",
+    "kind": "label"
+  },
+  "tests.shuffleHint": {
+    "description": "Hint for the shuffle setting.",
+    "kind": "sentence"
+  },
+  "tests.shuffleOn": {
+    "description": "Summary of the shuffle setting when on.",
+    "kind": "status"
+  },
+  "tests.limitLabel": {
+    "description": "Setting: optional time limit for a sitting.",
+    "kind": "label"
+  },
+  "tests.limitHint": {
+    "description": "Hint for the time limit setting.",
+    "kind": "sentence"
+  },
+  "tests.limitNone": {
+    "description": "Placeholder in the time limit field when there's no limit.",
+    "kind": "label"
+  },
+  "tests.limitNoneShort": {
+    "description": "Summary of the time limit setting when off.",
+    "kind": "status"
+  },
+  "tests.limitMinutes": {
+    "description": "Summary of the time limit setting.",
+    "kind": "status",
+    "vars": {
+      "n": "Locale-formatted minutes"
+    }
+  },
+  "tests.limitInvalid": {
+    "description": "Error when the time limit isn't a positive number.",
+    "kind": "sentence"
+  },
+  "tests.questionsTitle": {
+    "description": "Section title for a test's questions.",
+    "kind": "label"
+  },
+  "tests.questionsHint": {
+    "description": "Hint under the questions section.",
+    "kind": "sentence"
+  },
+  "tests.editQuestions": {
+    "description": "Button that opens the test's deck to add or edit questions.",
+    "kind": "button"
+  },
+  "tests.copyTitle": {
+    "description": "Section to copy cards from a deck into a test.",
+    "kind": "label"
+  },
+  "tests.copyHint": {
+    "description": "Hint for copying cards into a test.",
+    "kind": "sentence"
+  },
+  "tests.copyPick": {
+    "description": "Placeholder option of the deck picker.",
+    "kind": "label"
+  },
+  "tests.copy": {
+    "description": "Button that copies cards from the chosen deck.",
+    "kind": "button"
+  },
+  "tests.copied": {
+    "description": "Toast after copying cards into a test.",
+    "kind": "status",
+    "vars": {
+      "n": "Locale-formatted card count"
+    }
+  },
+  "tests.settingsTitle": {
+    "description": "Section title for a test's settings.",
+    "kind": "label"
+  },
+  "tests.edit": {
+    "description": "Button that opens the settings form.",
+    "kind": "button"
+  },
+  "tests.save": {
+    "description": "Button that saves test settings.",
+    "kind": "button"
+  },
+  "tests.sittingsTitle": {
+    "description": "Section title for the list of times the test was taken.",
+    "kind": "label"
+  },
+  "tests.noSittings": {
+    "description": "Empty state for past sittings.",
+    "kind": "sentence"
+  },
+  "tests.score": {
+    "description": "Score of a sitting.",
+    "kind": "status",
+    "vars": {
+      "score": "Points earned",
+      "max": "Points possible",
+      "percent": "Formatted percentage"
+    }
+  },
+  "tests.inProgress": {
+    "description": "Label for a sitting not yet finished.",
+    "kind": "status"
+  },
+  "tests.retakeTag": {
+    "description": "Tag on a sitting that retook an earlier one with the same values.",
+    "kind": "status"
+  },
+  "tests.retake": {
+    "description": "Button that starts a sitting with the same values and order as this one.",
+    "kind": "button"
+  },
+  "tests.retakeHint": {
+    "description": "Tooltip for the retake button.",
+    "kind": "label"
+  },
+  "tests.deleteSitting": {
+    "description": "Button that deletes one sitting.",
+    "kind": "button"
+  },
+  "tests.deleteSittingConfirm": {
+    "description": "Confirm before deleting a sitting.",
+    "kind": "sentence"
+  },
+  "tests.dangerTitle": {
+    "description": "Section title for deleting a test.",
+    "kind": "label"
+  },
+  "tests.deleteHint": {
+    "description": "Hint for deleting a test.",
+    "kind": "sentence"
+  },
+  "tests.delete": {
+    "description": "Button that deletes a test.",
+    "kind": "button"
+  },
+  "tests.deleteConfirm": {
+    "description": "Confirm before deleting a test.",
+    "kind": "sentence",
+    "vars": {
+      "title": "Test name"
+    }
+  },
+  "tests.openTest": {
+    "description": "Button on a test deck's page that opens it in Tests.",
+    "kind": "button"
+  },
+  "tests.backToTests": {
+    "description": "Button back to the Tests page.",
+    "kind": "button"
+  },
+  "tests.backToTest": {
+    "description": "Back button from a sitting to its test.",
+    "kind": "button"
+  },
+  "tests.timeLeft": {
+    "description": "Accessible label of the countdown.",
+    "kind": "label"
+  },
+  "tests.timeUp": {
+    "description": "Notice when the time limit ends a sitting.",
+    "kind": "sentence"
+  },
+  "tests.finishConfirm": {
+    "description": "Confirm before finishing with unanswered questions.",
+    "kind": "sentence",
+    "vars": {
+      "n": "Locale-formatted count"
+    }
+  },
+  "tests.questionOf": {
+    "description": "Which question this is.",
+    "kind": "status",
+    "vars": {
+      "n": "Question number",
+      "total": "Number of questions"
+    }
+  },
+  "tests.saved": {
+    "description": "Shown on a question whose answer is saved.",
+    "kind": "status"
+  },
+  "tests.savedHint": {
+    "description": "Hint under a saved question.",
+    "kind": "sentence"
+  },
+  "tests.previous": {
+    "description": "Button to the previous question.",
+    "kind": "button"
+  },
+  "tests.next": {
+    "description": "Button to the next question.",
+    "kind": "button"
+  },
+  "tests.goTo": {
+    "description": "Accessible label of a question number button.",
+    "kind": "label",
+    "vars": {
+      "n": "Question number"
+    }
+  },
+  "tests.finish": {
+    "description": "Button that ends the sitting and scores it.",
+    "kind": "button"
+  },
+  "tests.finishAndScore": {
+    "description": "Main button once every question has an answer.",
+    "kind": "button"
+  },
+  "tests.check": {
+    "description": "Button that grades the answer now, in after-each-question tests.",
+    "kind": "button"
+  },
+  "tests.saveAnswer": {
+    "description": "Button that saves the answer and moves on.",
+    "kind": "button"
+  },
+  "tests.update": {
+    "description": "Button that saves a changed answer.",
+    "kind": "button"
+  },
+  "tests.points": {
+    "description": "Total score on the results screen.",
+    "kind": "status",
+    "vars": {
+      "score": "Points earned",
+      "max": "Points possible"
+    }
+  },
+  "tests.pointsShort": {
+    "description": "Points earned on one question.",
+    "kind": "status",
+    "vars": {
+      "n": "Points"
+    }
+  },
+  "tests.needsMark": {
+    "description": "Note when some answers couldn't be scored automatically.",
+    "kind": "sentence",
+    "vars": {
+      "n": "Locale-formatted count"
+    }
+  },
+  "tests.notAnswered": {
+    "description": "Shown for a question left blank.",
+    "kind": "status"
+  },
+  "tests.markPrompt": {
+    "description": "Prompt before marking buttons for an answer that wasn't scored.",
+    "kind": "label"
+  },
+  "tests.markOverride": {
+    "description": "Prompt before marking buttons for a scored answer.",
+    "kind": "label"
+  },
+  "tests.markRight": {
+    "description": "Mark an answer right (1 point).",
+    "kind": "button"
+  },
+  "tests.markPartly": {
+    "description": "Mark an answer partly right (half a point).",
+    "kind": "button"
+  },
+  "tests.markWrong": {
+    "description": "Mark an answer wrong (0 points).",
+    "kind": "button"
+  },
+  "tests.markClear": {
+    "description": "Remove a hand mark and go back to the grader's score.",
+    "kind": "button"
   }
 }

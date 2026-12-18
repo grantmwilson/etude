@@ -349,7 +349,7 @@ export function validateConfig(c: Partial<PresetConfig>): string[] {
     }
   }
   if (c.deadline && Number.isNaN(new Date(c.deadline).getTime())) e.push("deadline must be an ISO date");
-  if (c.mode !== undefined && c.mode !== "study" && c.mode !== "watch") e.push('mode must be "study" or "watch"');
+  if (c.mode !== undefined && c.mode !== "study" && c.mode !== "watch" && c.mode !== "test") e.push('mode must be "study", "watch" or "test"');
   if (c.home !== undefined && c.home !== "queue" && c.home !== "catalog") {
     const h = c.home as any;
     const isTypeRef = h && typeof h === "object" && !Array.isArray(h) && typeof h.type === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(h.type) && h.html === undefined;

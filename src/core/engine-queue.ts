@@ -102,7 +102,7 @@ export function scheduledQueue(host: QueueHost, scope: StudyScope, src?: QueueSo
     const watching = new Map<string, boolean>();
     let kept = 0;
     for (const row of rows) {
-      if (!watching.has(row.deck)) watching.set(row.deck, host.engine.configFor(row.deck).mode === "watch");
+      if (!watching.has(row.deck)) watching.set(row.deck, host.engine.configFor(row.deck).mode !== "study");
       if (!watching.get(row.deck)) rows[kept++] = row;
     }
     rows.length = kept;
@@ -118,7 +118,8 @@ function watchIds(host: QueueHost, deck?: string) {
   for (const d of host.engine.db.all<{ id: number; name: string }>(
     `SELECT id, name FROM decks WHERE archived = 0${within}`, ...(deck ? [deck, deck + "::", deck + ":;"] : []),
   )) {
-    if (host.engine.configFor(d.name).mode === "watch") ids.push(d.id);
+    // Tests are never studied either.
+    if (host.engine.configFor(d.name).mode !== "study") ids.push(d.id);
   }
   return ids;
 }

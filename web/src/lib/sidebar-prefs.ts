@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 export const SIDEBAR_ROUTES = [
   "/start",
   "/",
+  "/tests",
   "/notes",
   "/agents",
   "/agenda",
@@ -29,6 +30,7 @@ export interface SidebarItemMeta {
 export const SIDEBAR_ITEMS: readonly SidebarItemMeta[] = [
   { route: "/start", label: "Home", labelKey: "shell.nav.home", group: "study" },
   { route: "/", label: "Decks", labelKey: "shell.nav.library", group: "study" },
+  { route: "/tests", label: "Tests", labelKey: "shell.nav.tests", group: "study" },
   { route: "/notes", label: "Notes", labelKey: "shell.nav.notebook", group: "study" },
   { route: "/agents", label: "Etudex", labelKey: "shell.nav.agents", group: "study" },
   { route: "/agenda", label: "Agenda", labelKey: "shell.nav.agenda", group: "study" },
@@ -91,7 +93,7 @@ export const WORKSPACE_PRESETS: readonly WorkspacePreset[] = [
     description: "Just spaced repetition, card browsing, stats, and Market decks.",
     onboardingTitle: "Simple Flashcards",
     onboardingHint: "Clean spaced repetition without the extra tabs.",
-    visible: ["/", "/market"],
+    visible: ["/", "/tests", "/market"],
     home: "/",
   },
   {

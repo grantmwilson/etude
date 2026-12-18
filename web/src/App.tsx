@@ -79,6 +79,8 @@ import {
   LazyStudyPage,
   LazyTypesPage,
   LazyWatchPage,
+  LazyTestsPage,
+  LazyTestRunPage,
 } from "@/lib/lazy-pages";
 
 /** Startup migration is independent of what Home displays and whether this device has AI consent. */
@@ -118,7 +120,7 @@ const NARROW = "(max-width: 1279px)";
 const RAIL_ONLY = "(max-width: 739px)";
 /** Which screen a path is, for the screen entrance animation: a deck and its Library are different screens, /types/x stays /types. */
 const tabOf = (p: string) => (p.startsWith("/types") ? "/types" : p);
-const isStudy = (s: string) => s === "/study" || s === "/watch";
+const isStudy = (s: string) => s === "/study" || s === "/watch" || s === "/test";
 const isFillRoom = (s: string) => s === "/browse" || s === "/agenda" || s === "/calendar" || s === "/course" || s.startsWith("/plugin/");
 
 /**
@@ -343,6 +345,8 @@ const RouteHost = memo(function RouteHost({
       const order = params.get("order") === "retrievability" ? ("retrievability" as const) : undefined;
       return <LazyStudyPage key={`${deck}|${q}|${card}|${ahead}|${placement}|${warmup}|${limit}|${noNew}|${order}`} scope={{ deck, q, ahead, placement, warmup, limit, noNew, order }} startCard={card} title={deck ? deck.split("::").pop()! : q ? t("shell.study.searchTitle", { query: q }) : t("shell.study.allCards")} />;
     }
+    if (path === "/tests") return <LazyTestsPage key={params.get("test") ?? "__all"} test={params.get("test") ?? undefined} />;
+    if (path === "/test") return <LazyTestRunPage key={params.get("sitting")} sitting={Number(params.get("sitting"))} />;
     if (path === "/deck") return <LazyDeckPage key={params.get("name")} name={params.get("name") ?? ""} />;
     if (path === "/home") return <LazyDeckHomePage key={params.get("deck")} name={params.get("deck") ?? ""} />;
     if (path === "/browse") return <LazyBrowsePage initialQuery={params.get("q") ?? ""} openItem={params.get("item")} />;
@@ -663,7 +667,7 @@ export function App() {
     if (!sum || !sum.screens.some((s) => s.id === screenId)) return;
     navigate(`/plugin/${encodeURIComponent(pluginId)}/${encodeURIComponent(screenId)}`, { replace: true, top: true });
   }, [pendingHome, awaitingDesktopMigration, bareRoot, pluginUi.safeMode, pluginUi.homeScreen, pluginUi.summaries]);
-  const studying = path === "/study" || path === "/watch";
+  const studying = path === "/study" || path === "/watch" || path === "/test";
   const fullStudy = studying && phone;
   const notesId = useRef<string | null>(null);
   if (path === "/notes") notesId.current = params.get("id");
