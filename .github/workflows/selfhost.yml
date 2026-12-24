@@ -39,6 +39,47 @@ jobs:
       - name: MCP gateway tests
         run: node --test selfhost/mcp-gateway/gateway.test.mjs
 
+  # This fork's fixes (selfhost/patches) on the releases the server builds. A
+  # deploy doesn't wait for it: update.sh itself stops if a patch doesn't fit.
+  patches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [newest, v3.9.7]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Add the patches to the release
+        env:
+          RELEASE: ${{ matrix.release }}
+        run: |
+          source=https://github.com/Zibhelina/etude.git
+          if [ "$RELEASE" = newest ]; then
+            RELEASE=$(git ls-remote --tags --refs --sort=-v:refname "$source" 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          fi
+          echo "Etude $RELEASE"
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$RELEASE" "$source" "$RUNNER_TEMP/app"
+          for patch in "$PWD"/selfhost/patches/*.patch; do git -C "$RUNNER_TEMP/app" apply --index "$patch"; done
+          cp selfhost/patches/tests/*.test.ts "$RUNNER_TEMP/app/test/"
+          cat selfhost/patches/tests/undo-ctrl-z.study.ts >> "$RUNNER_TEMP/app/test/sweep-ui-shell.test.ts"
+      - run: npm ci --no-audit --no-fund
+        working-directory: ${{ runner.temp }}/app
+      - name: Tests of the fixes
+        run: node --test test/undo-ctrl-z.test.ts test/sweep-ui-shell.test.ts
+        working-directory: ${{ runner.temp }}/app
+      - run: npm run typecheck
+        working-directory: ${{ runner.temp }}/app
+      - run: npm run build
+        working-directory: ${{ runner.temp }}/app
+      - name: Etude's own tests
+        if: github.event_name == 'pull_request'
+        run: npm test
+        working-directory: ${{ runner.temp }}/app
+
   # Skipped until the secrets below are set in the "etude" environment.
   deploy:
     needs: check

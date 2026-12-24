@@ -5,7 +5,8 @@
 # It backs up first, checks the release out in selfhost/app, rebuilds the image
 # with fresh base images (Node security fixes), restarts, and waits until Etude
 # is healthy. If it doesn't come up healthy, the previous image and release are
-# put back. weekly-update.sh runs this from cron; run it by hand the day a
+# put back. The fixes in patches/ are added to the release before the build, and
+# the update stops there if one no longer fits. weekly-update.sh runs this from cron; run it by hand the day a
 # security fix is released. deploy.sh runs it with the release already running,
 # to rebuild with this folder's newest files.
 set -euo pipefail
@@ -54,6 +55,11 @@ main() {
   docker image tag etude-selfhost:latest etude-selfhost:previous 2>/dev/null || true
 
   git -C app -c advice.detachedHead=false checkout --quiet --force "$want"
+  if ! apply_patches; then
+    echo "error: not updated to $want. What was running still is; see \"Our own fixes\" in README.md." >&2
+    if [ "$current" != none ]; then git -C app -c advice.detachedHead=false checkout --quiet --force "$current"; fi
+    exit 1
+  fi
   echo "==> Building $want"
   docker compose build --pull
   prepare_gateway
@@ -76,6 +82,20 @@ main() {
     wait_healthy && echo "$current is running again. If $want changed the database, restore the backup taken just before (see README.md)." >&2
   fi
   exit 1
+}
+
+# This fork's fixes to Etude itself. --index lets the next forced checkout drop
+# them again, including any file a patch adds.
+apply_patches() {
+  local patch
+  for patch in "$PWD"/patches/*.patch; do
+    [ -e "$patch" ] || continue
+    echo "==> Applying ${patch##*/}"
+    if ! git -C app apply --index "$patch"; then
+      echo "error: patches/${patch##*/} doesn't fit this release" >&2
+      return 1
+    fi
+  done
 }
 
 # The MCP gateway's folder for connected apps, and data/.env, which it hides
