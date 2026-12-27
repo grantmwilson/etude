@@ -9,6 +9,7 @@ import { PluginKey } from "@tiptap/pm/state";
 import { createSuggestionPortal } from "@/editor/suggestion-portal";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { navigate } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { t as tr, useI18n } from "@/lib/i18n";
 
@@ -57,7 +58,8 @@ function LinkView({ node, extension, editor }: NodeViewProps) {
           // A plain click follows the link; Alt/Shift-click puts the cursor there instead.
           if (e.button !== 0 || e.altKey || e.shiftKey) return;
           e.preventDefault();
-          if (id && !missing) opts.open(id);
+          if (id && !missing && node.attrs.rowId) navigate(`/notes?id=${encodeURIComponent(id)}&row=${encodeURIComponent(node.attrs.rowId)}`);
+          else if (id && !missing) opts.open(id);
           else if (editor.isEditable) {
             void opts
               .create(String(node.attrs.title))
@@ -81,13 +83,30 @@ function Picker({ rows, query, onPick, handle }: { rows: Row[]; query: string; o
   const { t } = useI18n();
   const [at, setAt] = useState(0);
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => setAt(0), [rows]);
-  useEffect(() => list.current?.querySelector<HTMLElement>(`[data-i="${at}"]`)?.scrollIntoView({ block: "nearest" }), [at]);
+  const revealSelection = useRef(false);
+  useEffect(() => {
+    revealSelection.current = false;
+    setAt(0);
+    if (list.current) list.current.scrollTop = 0;
+  }, [rows]);
+  useEffect(() => {
+    if (!revealSelection.current) return;
+    revealSelection.current = false;
+    list.current?.querySelector<HTMLElement>(`[data-i="${at}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [at]);
   handle.current = {
     key(e) {
       if (!rows.length) return false;
-      if (e.key === "ArrowDown") return setAt((a) => (a + 1) % rows.length), true;
-      if (e.key === "ArrowUp") return setAt((a) => (a - 1 + rows.length) % rows.length), true;
+      if (e.key === "ArrowDown") {
+        revealSelection.current = true;
+        setAt((a) => (a + 1) % rows.length);
+        return true;
+      }
+      if (e.key === "ArrowUp") {
+        revealSelection.current = true;
+        setAt((a) => (a - 1 + rows.length) % rows.length);
+        return true;
+      }
       if (e.key === "Enter" || e.key === "Tab") return onPick(rows[at] ?? rows[0]), true;
       return false;
     },
@@ -102,7 +121,9 @@ function Picker({ rows, query, onPick, handle }: { rows: Row[]; query: string; o
           data-i={i}
           role="option"
           aria-selected={i === at}
-          onMouseMove={() => setAt(i)}
+          onMouseMove={() => {
+            if (at !== i) setAt(i);
+          }}
           onMouseDown={(e) => {
             e.preventDefault();
             onPick(r);
@@ -143,16 +164,38 @@ export const NoteLink = Node.create<NoteLinkOptions>({
       id: { default: null },
       title: { default: "" },
       label: { default: null },
+      rowId: { default: null },
     };
   },
   parseHTML() {
-    return [{ tag: "a[data-note-link]", getAttrs: (el) => ({ id: (el as HTMLElement).dataset.id || null, title: (el as HTMLElement).dataset.title ?? (el as HTMLElement).textContent ?? "" }) }];
+    return [
+      {
+        tag: "a[data-note-link]",
+        getAttrs: (el) => {
+          const dom = el as HTMLElement;
+          return {
+            id: dom.dataset.id || null,
+            title: dom.dataset.title ?? dom.textContent ?? "",
+            label: dom.dataset.label || null,
+          };
+        },
+      },
+    ];
   },
   renderHTML({ node, HTMLAttributes }) {
-    return ["a", mergeAttributes(HTMLAttributes, { "data-note-link": "", "data-id": node.attrs.id ?? "", "data-title": node.attrs.title }), node.attrs.label || node.attrs.title];
+    return [
+      "a",
+      mergeAttributes(HTMLAttributes, {
+        "data-note-link": "",
+        "data-id": node.attrs.id ?? "",
+        "data-title": node.attrs.title,
+        ...(node.attrs.label ? { "data-label": node.attrs.label } : {}),
+      }),
+      node.attrs.label || node.attrs.title,
+    ];
   },
   renderText({ node }) {
-    return `[[${node.attrs.title}]]`;
+    return node.attrs.label ? `[[${node.attrs.title}|${node.attrs.label}]]` : `[[${node.attrs.title}]]`;
   },
   addNodeView() {
     return ReactNodeViewRenderer(LinkView, { as: "span" });
@@ -167,10 +210,11 @@ export const NoteLink = Node.create<NoteLinkOptions>({
   },
   addProseMirrorPlugins() {
     const opts = this.options;
+    const pluginKey = new PluginKey("noteLinkSuggest");
     return [
       Suggestion<Row, Row>({
         editor: this.editor,
-        pluginKey: new PluginKey("noteLinkSuggest"),
+        pluginKey,
         char: "[[",
         allowSpaces: true,
         allowedPrefixes: null,
@@ -205,7 +249,7 @@ export const NoteLink = Node.create<NoteLinkOptions>({
           }
         },
         render: () => {
-          const portal = createSuggestionPortal("note-slash-host");
+          const portal = createSuggestionPortal(this.editor, pluginKey);
           const handle: { current: PickerHandle | null } = { current: null };
           let props: SuggestionProps<Row, Row> | null = null;
           const place = (host: HTMLDivElement) => {

@@ -1,6 +1,7 @@
 // Settings → AI: grading (providers, presets, key status and a live test), then Ask's agents and their providers.
 import { useCallback, useEffect, useState } from "react";
 import { CircleAlert, CircleCheck, ExternalLink, FlaskConical, Loader2, RefreshCw, Sparkles } from "lucide-react";
+import { LocalAgents, useLocalAgents } from "@/components/local-agents";
 import { AskSettings } from "@/components/settings-agents";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -46,7 +47,7 @@ import {
   type TestResult,
 } from "@/components/settings-model";
 
-export const AI_KEYS_EVENT = "etude:ai-keys-changed";
+import { AI_KEYS_EVENT } from "@/lib/ai-settings-events";
 
 const PRESETS: { id: PresetId; label?: string; labelKey?: string; hintKey: string }[] = [
   { id: "etude", labelKey: "settings.ai.preset.etudeLabel", hintKey: "settings.ai.preset.etudeHint" },
@@ -74,7 +75,8 @@ const VERDICT_KEYS: Record<string, string> = {
 const sec = (ms: number | undefined) => (ms == null ? undefined : ms / 1000);
 const ms = (s: number) => (Number.isNaN(s) ? NaN : Math.round(s * 1000));
 
-export function AiSection({ ai, saved, errors, onChange }: { ai: AiSettings; saved: SettingsResponse; errors: Errors; onChange(ai: AiSettings): void }) {
+export function AiSection({ ai, saved, errors, onChange, onConnected }: { ai: AiSettings; saved: SettingsResponse; errors: Errors; onChange(ai: AiSettings): void; onConnected(): void }) {
+  const local = useLocalAgents();
   const { t } = useI18n();
   const defaults = saved.defaults?.ai;
   const preset = matchPreset(ai, defaults);
@@ -99,6 +101,12 @@ export function AiSection({ ai, saved, errors, onChange }: { ai: AiSettings; sav
   return (
     <Section id="ai" title={t("settings.ai.title")} bare>
       <div className="flex flex-col gap-7">
+        <Group>
+          <Block title={t("wave1.assistant")} aside={<BigSwitch aria-label={t("wave1.assistant")} checked={ai.assistantEnabled !== false} onCheckedChange={(assistantEnabled) => set({ assistantEnabled })} />} />
+          <Block title={t("wave1.grading")} aside={<BigSwitch aria-label={t("wave1.grading")} checked={ai.gradingEnabled !== false} onCheckedChange={(gradingEnabled) => set({ gradingEnabled })} />} />
+          <Block title={t("wave1.floatingAsk")} aside={<BigSwitch aria-label={t("wave1.floatingAsk")} disabled={ai.assistantEnabled === false} checked={ai.floatingAsk !== false} onCheckedChange={(floatingAsk) => set({ floatingAsk })} />} />
+        </Group>
+        <LocalAgents scan={local} enabled={saved.ai.assistantEnabled !== false} onConnected={onConnected} />
         <Group title={t("settings.ai.whoGrades")}>
           <div role="radiogroup" aria-label={t("settings.ai.whoGrades")} data-settings-row className="settings-block relative first:rounded-t-[14px] last:rounded-b-[14px]">
             <span data-settings-title className="sr-only">{t("settings.ai.quickSetup")}</span>
@@ -187,9 +195,11 @@ export function AiSection({ ai, saved, errors, onChange }: { ai: AiSettings; sav
           </Block>
         </Group>
 
-        <Group title={t("settings.ai.tryIt")}>
-          <TestBlock ai={ai} saved={saved} />
-        </Group>
+        {ai.gradingEnabled !== false && saved.ai.gradingEnabled !== false && (
+          <Group title={t("settings.ai.tryIt")}>
+            <TestBlock ai={ai} saved={saved} />
+          </Group>
+        )}
 
         <Disclosure id="ai-endpoints" title={t("settings.ai.endpoints.title")} open={endpointError} defaultOpen={!preset && !fbGpt && !fbEtude}>
           <Group
@@ -391,7 +401,7 @@ export function AiSection({ ai, saved, errors, onChange }: { ai: AiSettings; sav
           </Group>
         </Disclosure>
 
-        <AskSettings saved={saved} />
+        {ai.assistantEnabled !== false && <AskSettings saved={saved} hermes={local.result} />}
       </div>
     </Section>
   );

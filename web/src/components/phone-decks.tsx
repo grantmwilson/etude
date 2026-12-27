@@ -1,8 +1,8 @@
 // The Library on a phone. One level at a time instead of an indented tree: the top level here, a deck's
 // subdecks on its own page. Today's session leads; every row is one tap to open and a press-and-hold
 // for everything else. Edit shows the handles to reorder and each deck's ⋯ menu.
-import { useEffect, useRef, useState } from "react";
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ArrowUpLeft, ArrowUpToLine, BarChart3, ChevronRight, Eye, FastForward, FolderInput, FolderPlus, GripVertical, Pencil, Play, Plus, Search, Smile, Trash2, Upload, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ArrowUpLeft, ArrowUpToLine, BarChart3, ChevronRight, Eye, FastForward, FolderInput, FolderPlus, GripVertical, Pencil, Play, Plus, Smile, Trash2, Upload, X } from "lucide-react";
 import { relative, type DeckNode } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { cn } from "@/lib/utils";
@@ -10,15 +10,18 @@ import { fmtNumber, t as tr, useI18n } from "@/lib/i18n";
 import { useLongPress } from "@/lib/phone";
 import { childrenOf, clashes, leafOf, moveDeck, MoveDeckDialog, parentOf } from "@/components/move-deck";
 import { ActionSheet, PhoneIconButton, PhoneTitle, type SheetAction } from "@/components/phone-shell";
-import { DeckCounts, NewDeckDialog, todayKicker, useImportPicker, useLibrary } from "@/pages/deck-helpers";
+import { DeckCounts, EmptyDecks, NewDeckDialog, todayKicker, useDeckComposer, useImportPicker, useLibrary } from "@/pages/deck-helpers";
 import { DeckMenu, type DeckMenuEntry, useDeckActions } from "@/components/deck-actions";
-import { ArchiveLink, useArchiveCount } from "@/components/archive-link";
+import { ArchivePage } from "@/pages/archive";
 import { ChangeIconDialog, DeckBadge } from "@/components/deck-icon";
 import { DonePanel, SessionCard, StreakCelebration, useMilestone } from "@/components/library-session";
 import { CoursesSection } from "@/components/library-courses";
+import { useDeckWindow, WindowedDeck } from "@/pages/decks-window";
+import { FlashcardsSubpageStrip } from "@/components/flashcards-subpages";
+import { studyRemainingCounts } from "@/lib/study-counts";
 
 const enc = encodeURIComponent;
-const work = (d: DeckNode) => d.new + d.learning + d.review;
+const work = (d: DeckNode) => studyRemainingCounts(d).total;
 
 export function practiceUrl(d: DeckNode) {
   if (d.mode === "watch") return `/watch?deck=${enc(d.name)}`;
@@ -26,13 +29,13 @@ export function practiceUrl(d: DeckNode) {
   return `/study?deck=${enc(d.name)}${work(d) ? "" : "&ahead=1"}`;
 }
 
-export function PhoneDecks() {
+export function PhoneDecks({ archiveOpen }: { archiveOpen: boolean }) {
   const { t, fmtNumber: fn } = useI18n();
-  const { decks, courses, stats, reload } = useLibrary();
-  const archivedCount = useArchiveCount();
+  const { decks, courses, stats, reload, afterSave } = useLibrary();
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);
   const pickFile = useImportPicker(reload);
+  const { composer, start } = useDeckComposer(afterSave);
 
   const all = decks ?? [];
   const names = new Set(all.map((d) => d.name));
@@ -46,31 +49,20 @@ export function PhoneDecks() {
     <div className="flex min-h-[calc(100dvh-var(--tabbar-h,0px)-2.5rem)] flex-col pb-4">
       <PhoneTitle
         kicker={todayKicker()}
-        title={t("decks.common.library")}
-        className="lib-phone-title pb-4"
-        actions={
-          <>
-            {all.length > 0 && <PhoneIconButton label={t("decks.phone.browseCardsAria")} onClick={() => navigate("/browse")}><Search /></PhoneIconButton>}
-            <PhoneIconButton label={t("decks.phone.addAria")} onClick={() => setAdding(true)}><Plus /></PhoneIconButton>
-          </>
-        }
+        title={t("decks.common.decks")}
+        className="ui-page lib-phone-title pb-2"
+        actions={all.length > 0 && (
+          <PhoneIconButton label={t("decks.phone.addAria")} onClick={() => setAdding(true)}><Plus /></PhoneIconButton>
+        )}
       />
+      <FlashcardsSubpageStrip phone />
+      {composer}
 
       {decks && top.length > 0 && (
         <div className="@container mx-5">{allDone ? <DonePanel decks={all} stats={stats} phone /> : due > 0 ? <SessionCard decks={all} stats={stats} phone /> : null}</div>
       )}
 
-      {decks && decks.length === 0 && courses.length === 0 && (
-        <div className="mx-5 mt-4 rounded-3xl border border-dashed px-6 py-12 text-center">
-          <div className="lib-title text-2xl font-semibold">{t("decks.phone.emptyTitle")}</div>
-          <p className="mx-auto mt-2 max-w-64 text-[14px] text-muted-foreground">{t("decks.phone.emptyBody")}</p>
-          <div className="mt-6 flex flex-col gap-2">
-            <button onClick={() => setCreating(true)} className="lib-primary h-12 rounded-xl text-[15px] font-semibold">{t("decks.common.newDeck")}</button>
-            <button onClick={pickFile} className="h-12 rounded-xl border bg-card text-[15px]">{t("decks.common.importFile")}</button>
-          </div>
-        </div>
-      )}
-
+      {decks?.length === 0 && <EmptyDecks onMake={() => start()} onNew={() => setCreating(true)} onImport={pickFile} />}
       {!decks && <div className="mx-5 mt-2 h-44 animate-pulse rounded-2xl bg-muted/50" />}
 
       {top.length > 0 && (
@@ -86,8 +78,8 @@ export function PhoneDecks() {
         />
       )}
       <CoursesSection courses={courses} phone onChanged={reload} />
-      {decks && (decks.length > 0 || courses.length > 0) && (
-        <div className="mx-5 mt-auto pt-8"><ArchiveLink count={archivedCount} /></div>
+      {decks && (
+        <ArchivePage initiallyOpen={archiveOpen} decks={decks} onChanged={reload} hideIfEmpty={!decks.length && !courses.length} className="mx-5 mt-auto pt-8" />
       )}
 
       <ActionSheet
@@ -105,6 +97,18 @@ export function PhoneDecks() {
   );
 }
 
+// Count midpoints strictly above the dragged center, excluding the original slot.
+function dropIndex(mids: number[], from: number, dy: number) {
+  const y = mids[from] + dy;
+  let lo = 0, hi = mids.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (mids[mid] < y) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > from ? lo - 1 : lo;
+}
+
 /**
  * The children of `parent`, one level. Rows open the deck; hold for the actions sheet. Edit shows a
  * handle to drag them into a new order and each deck's ⋯ menu.
@@ -116,14 +120,32 @@ export function DeckList({ decks, parent, label, aside, onChanged }: { decks: De
   const [moving, setMoving] = useState<string | null>(null);
   const [iconFor, setIconFor] = useState<DeckNode | null>(null);
   const [editing, setEditing] = useState(false);
-  const [drag, setDrag] = useState<{ name: string; dy: number; to: number } | null>(null);
+  const [lifted, setLifted] = useState<string | null>(null);
   const rows = useRef(new Map<string, HTMLDivElement>());
-  const dragCleanup = useRef<(() => void) | null>(null);
+  const drag = useRef<{ decks: DeckNode[]; cleanup(): void } | null>(null);
   const deckActions = useDeckActions(onChanged);
-  const names = new Set(decks.map((d) => d.name));
-  const kids = parent ? decks.filter((d) => parentOf(d.name) === parent) : decks.filter((d) => !names.has(parentOf(d.name)));
+  const { kids, subCounts } = useMemo(() => {
+    const names = new Set(decks.map((d) => d.name));
+    const subCounts = new Map<string, number>();
+    const kids = decks.filter((d) => {
+      const owner = parentOf(d.name);
+      subCounts.set(owner, (subCounts.get(owner) ?? 0) + 1);
+      return parent ? owner === parent : !names.has(owner);
+    });
+    return { kids, subCounts };
+  }, [decks, parent]);
+  const observe = useDeckWindow(kids.length);
   useEffect(() => { if (!kids.length) setEditing(false); }, [kids.length]);
-  useEffect(() => () => dragCleanup.current?.(), []);
+  useLayoutEffect(() => () => drag.current?.cleanup(), [parent, editing]);
+  useLayoutEffect(() => {
+    const active = drag.current;
+    if (!active) return;
+    // Counts can refresh mid-drag. Only a structural change invalidates the captured order.
+    if (decks.length !== active.decks.length || decks.some((deck, i) => {
+      const before = active.decks[i];
+      return deck.id !== before.id || deck.name !== before.name || deck.depth !== before.depth || deck.archived !== before.archived;
+    })) active.cleanup();
+  }, [decks]);
   if (!kids.length) return null;
   const place = (name: string, to: string, index: number | undefined) => moveDeck(decks, name, to, index, () => onChanged());
 
@@ -137,7 +159,7 @@ export function DeckList({ decks, parent, label, aside, onChanged }: { decks: De
     const i = sibs.indexOf(d.name);
     const w = work(d);
     const watch = d.mode === "watch";
-    const first: SheetAction[] = watch
+    const first: SheetAction[] = !d.cards || d.archived ? [] : watch
       ? [{ label: t("decks.phone.watchTour"), icon: Eye, onClick: () => navigate(practiceUrl(d)), disabled: !d.cards }]
       : [
           w ? { label: t("decks.common.practice"), icon: Play, hint: fn(w), onClick: () => navigate(practiceUrl(d)) } : null,
@@ -145,7 +167,7 @@ export function DeckList({ decks, parent, label, aside, onChanged }: { decks: De
         ].filter(Boolean) as SheetAction[];
     const gp = parentOf(parentOf(d.name));
     return [
-      first,
+      ...(first.length ? [first] : []),
       [
         { label: t("decks.common.rename"), icon: Pencil, onClick: () => navigate(`/deck?name=${enc(d.name)}&rename=1`) },
         { label: t("decks.common.changeIcon"), icon: Smile, onClick: () => setIconFor(d) },
@@ -166,52 +188,91 @@ export function DeckList({ decks, parent, label, aside, onChanged }: { decks: De
   };
 
   // Edit: drag a row by its handle; the others make room, and letting go puts it there (with Undo).
-  const startDrag = (name: string, e: React.PointerEvent) => {
+  const startDrag = (from: number, e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
-    dragCleanup.current?.();
-    const grip = e.currentTarget as HTMLElement;
-    grip.setPointerCapture(e.pointerId);
-    const y0 = e.clientY;
-    const from = kids.findIndex((d) => d.name === name);
-    const mids = kids.map((d) => { const r = rows.current.get(d.name)!.getBoundingClientRect(); return r.top + r.height / 2; });
-    const h = rows.current.get(name)!.getBoundingClientRect().height;
+    if (drag.current) return;
+    const { currentTarget: grip, pointerId, clientY: startY } = e;
+    grip.setPointerCapture(pointerId);
+    const name = kids[from].name;
+    const elements = kids.map(d => rows.current.get(d.name)!);
+    const list = elements[from].parentElement!;
+    const bounds = list.getBoundingClientRect();
+    const resized = (rect: DOMRect) => rect.width !== bounds.width || rect.height !== bounds.height;
+    const rects = elements.map(el => el.getBoundingClientRect());
+    const height = rects[from].height;
+    const mids = rects.map(r => r.top + r.height / 2);
+    // Track the list itself so scrolling any ancestor keeps the row under the pointer.
+    let scrollDelta = 0;
+    let scrolled = false;
+    let clientY = startY;
+    let frame: number | null = null;
     let to = from;
+
+    // Only the lifted row and siblings crossed since the last frame need new transforms.
+    const paint = (dy: number, next: number) => {
+      elements[from].style.transform = dy ? `translateY(${dy}px)` : "";
+      if (next === to) return;
+      for (let i = Math.min(to, next); i <= Math.max(to, next); i++) {
+        if (i === from) continue;
+        const shift = i > from && i <= next ? -height : i < from && i >= next ? height : 0;
+        elements[i].style.transform = shift ? `translateY(${shift}px)` : "";
+      }
+      to = next;
+    };
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        if (scrolled) scrollDelta = bounds.top - list.getBoundingClientRect().top;
+        scrolled = false;
+        const dy = clientY - startY + scrollDelta;
+        paint(dy, dropIndex(mids, from, dy));
+      });
+    };
+    const onScroll = () => {
+      scrolled = true;
+      schedule();
+    };
     const move = (ev: PointerEvent) => {
-      const dy = ev.clientY - y0;
-      const y = mids[from] + dy;
-      to = mids.filter((m, i) => i !== from && m < y).length;
-      setDrag({ name, dy, to });
+      if (ev.pointerId !== pointerId) return;
+      clientY = ev.clientY;
+      schedule();
     };
     const cleanup = () => {
+      observer?.disconnect();
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll, true);
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", end);
       grip.removeEventListener("pointercancel", cancel);
-      if (dragCleanup.current === cleanup) dragCleanup.current = null;
+      grip.removeEventListener("lostpointercapture", cancel);
+      if (grip.hasPointerCapture?.(pointerId)) grip.releasePointerCapture(pointerId);
+      paint(0, from);
+      drag.current = null;
+      setLifted(null);
     };
-    const end = () => {
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const rect = list.getBoundingClientRect();
+      if (resized(rect)) return cleanup();
+      const target = dropIndex(mids, from, ev.clientY - startY + bounds.top - rect.top);
       cleanup();
-      setDrag(null);
-      if (to !== from) place(name, parent, to);
+      if (target !== from) place(name, parent, target);
     };
-    const cancel = () => {
-      cleanup();
-      setDrag(null);
+    const cancel = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) cleanup();
     };
-    dragCleanup.current = cleanup;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (resized(list.getBoundingClientRect())) cleanup();
+    });
+    observer?.observe(list);
+    drag.current = { decks, cleanup };
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", end);
     grip.addEventListener("pointercancel", cancel);
-    setDrag({ name, dy: 0, to: from });
-    void h;
-  };
-  const shift = (i: number) => {
-    if (!drag) return 0;
-    const from = kids.findIndex((d) => d.name === drag.name);
-    const h = rows.current.get(drag.name)?.getBoundingClientRect().height ?? 64;
-    if (i === from) return drag.dy;
-    if (from < drag.to && i > from && i <= drag.to) return -h;
-    if (from > drag.to && i < from && i >= drag.to) return h;
-    return 0;
+    grip.addEventListener("lostpointercapture", cancel);
+    setLifted(name);
   };
   const anyIcon = kids.some((d) => d.icon && d.icon !== "none");
 
@@ -228,24 +289,24 @@ export function DeckList({ decks, parent, label, aside, onChanged }: { decks: De
       )}
       <div className={cn("px-3", editing && "lib-coarse")}>
         {kids.map((d, i) => (
+          <WindowedDeck key={d.id} index={i} name={d.name} rows={rows} observe={observe}>{(near, ref) => (
           <div
-            key={d.id}
-            ref={(el) => { if (el) rows.current.set(d.name, el); else rows.current.delete(d.name); }}
-            className={cn("relative", drag && drag.name === d.name ? "z-10" : drag && "transition-transform duration-150")}
-            style={drag ? { transform: `translateY(${shift(i)}px)` } : undefined}
+            ref={ref}
+            className={cn("relative", lifted === d.name ? "z-10" : lifted && "transition-transform duration-150")}
           >
             <DeckRow
               d={d}
-              decks={decks}
+              near={near}
+              subs={subCounts.get(d.name) ?? 0}
               first={i === 0}
               iconGap={anyIcon}
-              lifted={drag?.name === d.name}
+              lifted={lifted === d.name}
               editing={editing}
               onHold={() => { swallowNextClick(); setSheet(d); }}
               grip={editing && kids.length > 1 ? (
                 <button
                   className="flex h-12 w-9 shrink-0 touch-none items-center justify-center text-muted-foreground"
-                  onPointerDown={(e) => startDrag(d.name, e)}
+                  onPointerDown={(e) => startDrag(i, e)}
                   aria-label={t("decks.phone.gripAria", { name: leafOf(d.name) })}
                 >
                   <GripVertical className="size-5" />
@@ -254,6 +315,7 @@ export function DeckList({ decks, parent, label, aside, onChanged }: { decks: De
               menu={editing ? <DeckMenu name={d.name} archived={d.archived} disabled={deckActions.busy} onArchive={() => deckActions.archive(d.name, !d.archived)} onDelete={() => deckActions.requestDelete(d.name)} extra={extra(d)} /> : null}
             />
           </div>
+          )}</WindowedDeck>
         ))}
       </div>
       <ActionSheet
@@ -285,9 +347,10 @@ function summary(d: DeckNode) {
   return tr("decks.common.cardsCount", { count: d.cards, n: fmtNumber(d.cards) });
 }
 
-function DeckRow({ d, decks, onHold, menu, grip, first, iconGap, lifted, editing, crumb }: {
+function DeckRow({ d, subs, near, onHold, menu, grip, first, iconGap, lifted, editing, crumb }: {
   d: DeckNode;
-  decks: DeckNode[];
+  near: boolean;
+  subs: number;
   onHold(): void;
   menu?: React.ReactNode;
   grip?: React.ReactNode;
@@ -300,7 +363,6 @@ function DeckRow({ d, decks, onHold, menu, grip, first, iconGap, lifted, editing
 }) {
   const { t, fmtNumber: fn } = useI18n();
   const { handlers, held } = useLongPress(onHold);
-  const subs = childrenOf(decks, d.name).length;
   const w = work(d);
   const watch = d.mode === "watch";
   const soon = d.deadline && new Date(d.deadline) > new Date();
@@ -317,12 +379,12 @@ function DeckRow({ d, decks, onHold, menu, grip, first, iconGap, lifted, editing
         onClick={() => { if (!held() && !editing) navigate(`/deck?name=${enc(d.name)}`); }}
         aria-label={t("decks.phone.rowAria", { name: leafOf(d.name), summary: summary(d) })}
       >
-        {icon ? <DeckBadge icon={d.icon} d={d} size={44} /> : null}
+        {icon && (near ? <DeckBadge icon={d.icon} d={d} size={44} /> : <span className="lib-art size-[44px] shrink-0" />)}
         <span className="min-w-0 flex-1">
           {crumb && parentOf(d.name) && <span className="block truncate text-[12.5px] text-muted-foreground">{parentOf(d.name).split("::").join(" › ")}</span>}
           <span className={cn("block truncate text-[16px] leading-snug", d.depth === 0 ? "font-semibold" : "font-medium")}>{leafOf(d.name)}</span>
           <span className="mt-1 flex items-center gap-3">
-            <DeckCounts d={d} note={subs ? t("decks.common.subdecksCount", { count: subs, n: fn(subs) }) : undefined} className="text-[13px]" />
+            {near ? <DeckCounts d={d} note={subs ? t("decks.common.subdecksCount", { count: subs, n: fn(subs) }) : undefined} className="text-[13px]" /> : <span className="text-[13px]">&nbsp;</span>}
             {soon && <span className="shrink-0 text-[12.5px] text-highlight">{relative(d.deadline!)}</span>}
           </span>
         </span>
@@ -335,7 +397,7 @@ function DeckRow({ d, decks, onHold, menu, grip, first, iconGap, lifted, editing
           aria-label={watch ? t("decks.list.watchDeckAria", { name: leafOf(d.name) }) : w ? t("decks.list.practiceDeckAria", { name: leafOf(d.name) }) : t("decks.list.practiceAheadDeckAria", { name: leafOf(d.name) })}
           className={cn("lib-play flex size-[42px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-90", !w && !watch && "dim")}
         >
-          {watch ? <Eye className="size-[18px]" /> : w ? <Play className="size-4 translate-x-px fill-current" /> : <FastForward className="size-4" />}
+          {near && (watch ? <Eye className="size-[18px]" /> : w ? <Play className="size-4 translate-x-px fill-current" /> : <FastForward className="size-4" />)}
         </button>
       ) : (
         <span className="flex size-[42px] shrink-0 items-center justify-center"><ChevronRight className="size-4 text-muted-foreground" /></span>

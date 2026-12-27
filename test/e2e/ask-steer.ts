@@ -73,20 +73,15 @@ try {
   assert.ok(before.tabs.includes(ids.inside) && before.tabs.includes(ids.other), `both pages open: ${before.tabs}`);
   await shot("0-notebook-before");
 
-  // Off to Stats in a screen tab and back through the sidebar, then across a reload.
-  await page.getByRole("button", { name: "Stats", exact: true }).first().click({ modifiers: ["Control"] });
-  await page.waitForURL(/\/stats/);
-  const statsTab = page.locator('.note-tab[data-tab^="screen:"]');
-  await statsTab.waitFor();
+  // Off to Agenda (full-width App Room) and back through the sidebar, then across a reload.
+  await page.getByRole("button", { name: "Agenda", exact: true }).first().click();
+  await page.waitForURL(/\/agenda/);
   await sleep(400);
-  await page.getByRole("button", { name: "Notebook", exact: true }).first().click();
+  await page.getByRole("button", { name: "Notes", exact: true }).first().click();
   await page.locator("[data-pane] .note-title").first().waitFor();
   await sleep(500);
-  const withoutScreen = (await tabs()).filter((t: string) => !t.startsWith("screen:"));
-  assert.deepEqual(withoutScreen, before.tabs, "the same page tabs, no New tab added");
+  assert.deepEqual(await tabs(), before.tabs, "the same page tabs, no New tab or screen tab added");
   assert.equal(await page.locator("[data-pane]").count(), before.panes);
-  await statsTab.locator(".note-tab-x").click({ force: true });
-  await statsTab.waitFor({ state: "detached" });
   await page.locator(`.note-tab[data-tab="${ids.inside}"]`).first().click();
   await page.reload();
   await page.locator("[data-pane] .note-title").first().waitFor();
@@ -113,16 +108,13 @@ try {
   await sleep(2500); // past the save and the list reload
   assert.equal(await row(ids.inside).count(), 0, "the folder stayed folded while its page was edited");
   await shot("2-stays-folded");
-  // …and after visiting another screen tab and returning to the page tab.
-  await page.getByRole("button", { name: "Stats", exact: true }).first().click({ modifiers: ["Control"] });
-  await page.waitForURL(/\/stats/);
-  await statsTab.waitFor();
-  await page.locator(`.note-tab[data-tab="${ids.inside}"]`).first().click();
+  // …and after visiting another App Room and returning to the Workbench.
+  await page.getByRole("button", { name: "Agenda", exact: true }).first().click();
+  await page.waitForURL(/\/agenda/);
+  await page.getByRole("button", { name: "Notes", exact: true }).first().click();
   await page.locator("[data-pane] .note-title").first().waitFor();
-  await statsTab.locator(".note-tab-x").click({ force: true });
-  await statsTab.waitFor({ state: "detached" });
   await sleep(600);
-  assert.equal(await row(ids.inside).count(), 0, "still folded after a visit to Stats");
+  assert.equal(await row(ids.inside).count(), 0, "still folded after a visit to Agenda");
   // Going to another page and back to it shows it in the tree again.
   await row(ids.other).click();
   await sleep(300);

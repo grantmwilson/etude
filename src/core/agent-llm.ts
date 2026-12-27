@@ -65,30 +65,46 @@ async function readSse(body: ReadableStream<Uint8Array>, on: (data: any) => bool
   const abort = () => reader.cancel().catch(() => {});
   signal?.addEventListener("abort", abort, { once: true });
   let doneReading = false;
+  const processBlock = (block: string): boolean => {
+    for (const line of block.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload) continue;
+      if (payload === "[DONE]") return true;
+      let data: any;
+      try {
+        data = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      if (on(data) === true) return true;
+    }
+    return false;
+  };
   try {
+    if (signal?.aborted) return;
     for (;;) {
       const { value, done } = await reader.read();
       if (done) {
         doneReading = true;
+        if (!signal?.aborted) {
+          buffer += decoder.decode();
+          let m: RegExpExecArray | null;
+          while ((m = /\r?\n\r?\n/.exec(buffer)) !== null) {
+            const block = buffer.slice(0, m.index);
+            buffer = buffer.slice(m.index + m[0].length);
+            if (processBlock(block)) return;
+          }
+          if (buffer.trim()) processBlock(buffer);
+        }
         break;
       }
       buffer += decoder.decode(value, { stream: true });
-      let cut: number;
-      while ((cut = buffer.search(/\r?\n\r?\n/)) >= 0) {
-        const block = buffer.slice(0, cut);
-        buffer = buffer.slice(cut + (buffer[cut] === "\r" ? 4 : 2));
-        for (const line of block.split(/\r?\n/)) {
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          let data: any;
-          try {
-            data = JSON.parse(payload);
-          } catch {
-            continue;
-          }
-          if (on(data) === true) return;
-        }
+      let m: RegExpExecArray | null;
+      while ((m = /\r?\n\r?\n/.exec(buffer)) !== null) {
+        const block = buffer.slice(0, m.index);
+        buffer = buffer.slice(m.index + m[0].length);
+        if (processBlock(block)) return;
       }
     }
   } finally {
@@ -97,6 +113,7 @@ async function readSse(body: ReadableStream<Uint8Array>, on: (data: any) => bool
     try {
       reader.releaseLock();
     } catch {}
+    // oxlint-disable-next-line no-unsafe-finally -- An explicit stop takes precedence over a concurrent stream error or early return.
     if (signal?.aborted) throw new AiError("stopped");
   }
 }
@@ -514,6 +531,8 @@ async function anthropicTurn(req: LlmRequest, p: Extract<ChatProvider, { kind: "
           case "message_delta":
             if (ev.usage?.output_tokens != null) outputTokens = Number(ev.usage.output_tokens) || outputTokens;
             break;
+          case "message_stop":
+            return true;
           case "error":
             failure = new AiError(String(ev.error?.message ?? JSON.stringify(ev.error ?? ev)).slice(0, 300));
             return true;

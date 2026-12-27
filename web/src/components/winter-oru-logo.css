@@ -1,0 +1,131 @@
+/* Brushed metallic origami Oru: silver-graphite facets blending into the canvas with crisp specular bevels. */
+.oru-metallic {
+  --oru-light: #f4f5f7;
+  --oru-deep: color-mix(in oklab, var(--foreground) 7%, var(--background));
+  --oru-shade: color-mix(in oklab, var(--foreground) 14%, var(--background));
+  --oru-blue: color-mix(in oklab, var(--foreground) 22%, var(--background));
+  --oru-ice: color-mix(in oklab, var(--foreground) 31%, var(--background));
+  --oru-frost: color-mix(in oklab, var(--foreground) 42%, var(--background));
+  --oru-edge: rgb(255 255 255 / 0.22);
+  --oru-crease: rgb(255 255 255 / 0.42);
+  --oru-snow: color-mix(in oklab, var(--foreground) 84%, var(--background));
+  --oru-ink: var(--foreground);
+  --oru-sheen-tint: #f2f3f5;
+  --oru-sheen-fade: #e8eaed;
+  --oru-spot-mid: #f5f6f8;
+  --oru-spot-edge: #dcdfe4;
+  --oru-prism-edge: #e4e6ea;
+  --oru-prism-mid: #f0f2f5;
+  --oru-prism-end: #f4f5f7;
+  --oru-title-glint: 255 255 255;
+}
+
+:root:not(.dark) .oru-metallic {
+  --oru-light: #ffffff;
+  --oru-deep: color-mix(in oklab, var(--foreground) 44%, var(--background));
+  --oru-shade: color-mix(in oklab, var(--foreground) 34%, var(--background));
+  --oru-blue: color-mix(in oklab, var(--foreground) 26%, var(--background));
+  --oru-ice: color-mix(in oklab, var(--foreground) 19%, var(--background));
+  --oru-frost: color-mix(in oklab, var(--foreground) 13%, var(--background));
+  --oru-edge: color-mix(in oklab, var(--foreground) 24%, transparent);
+  --oru-crease: rgb(255 255 255 / 0.72);
+  --oru-snow: #f4f5f7;
+  --oru-ink: var(--foreground);
+}
+
+/* Frosted matte ice-blue Oru: muted opaque glacier facets with soft diffused frost instead of metallic sheen. */
+.oru-metallic.winter-oru {
+  --oru-light: #d6eefc;
+  --oru-deep: color-mix(in oklab, #5899c4 24%, var(--background));
+  --oru-shade: color-mix(in oklab, #6eaed6 30%, var(--background));
+  --oru-blue: color-mix(in oklab, #89c2e4 36%, var(--background));
+  --oru-ice: color-mix(in oklab, #a8d5ef 42%, var(--background));
+  --oru-frost: color-mix(in oklab, #cae6f8 47%, var(--background));
+  --oru-edge: rgb(188 228 250 / 0.15);
+  --oru-crease: rgb(214 239 253 / 0.22);
+  --oru-snow: color-mix(in oklab, #eaf4fc 84%, var(--background));
+  --oru-ink: color-mix(in oklab, #a8d2ee 40%, var(--foreground));
+  --oru-sheen-opacity: 0;
+  --oru-frost-veil: 0.11;
+  --oru-spot-opacity: 0.28;
+  --oru-prism-opacity: 0.16;
+  --oru-crease-glow-opacity: 0.32;
+  --oru-sheen-tint: #c8e7fa;
+  --oru-sheen-fade: #9ccae8;
+  --oru-spot-mid: #d4ecfb;
+  --oru-spot-edge: #8ec3e6;
+  --oru-prism-edge: #a8d5f0;
+  --oru-prism-mid: #cce8fa;
+  --oru-prism-end: #d8effc;
+  --oru-title-glint: 206 235 252;
+}
+
+:root:not(.dark) .oru-metallic.winter-oru {
+  --oru-light: #e4f3fc;
+  --oru-deep: color-mix(in oklab, #4c84b2 44%, var(--background));
+  --oru-shade: color-mix(in oklab, #6299c5 37%, var(--background));
+  --oru-blue: color-mix(in oklab, #7cb2da 31%, var(--background));
+  --oru-ice: color-mix(in oklab, #9dcae9 25%, var(--background));
+  --oru-frost: color-mix(in oklab, #c2e1f6 19%, var(--background));
+  --oru-edge: rgb(88 138 180 / 0.18);
+  --oru-crease: rgb(240 249 255 / 0.46);
+  --oru-snow: #f1f7fc;
+  --oru-ink: color-mix(in oklab, #5486b0 48%, var(--foreground));
+  --oru-frost-veil: 0.08;
+}
+
+.oru-metallic-light {
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+}
+
+.oru-metallic[data-lit] .oru-metallic-light {
+  opacity: 1;
+  transition-duration: 100ms;
+}
+
+@property --oru-gloss {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.oru-metallic .agent-empty-title {
+  background: radial-gradient(ellipse 38% 95% at var(--oru-x, 50%) 40%, rgb(var(--oru-title-glint) / var(--oru-gloss)), transparent) currentColor;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  transition: color 300ms ease-out, --oru-gloss 300ms ease-out;
+}
+
+.oru-metallic[data-lit] .agent-empty-title {
+  color: color-mix(in oklab, var(--oru-ink) 56%, var(--background));
+  --oru-gloss: .48;
+  transition-duration: 150ms;
+}
+
+.oru-metallic.winter-oru[data-lit] .agent-empty-title {
+  --oru-gloss: .3;
+}
+
+:root:not(.dark) .oru-metallic[data-lit] .agent-empty-title {
+  --oru-gloss: .26;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oru-metallic :is(.oru-metallic-light, .agent-empty-title) { transition: none; }
+}
+
+html[data-reduce-motion="on"] .oru-metallic :is(.oru-metallic-light, .agent-empty-title) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .oru-metallic .agent-empty-title { -webkit-text-fill-color: currentColor; }
+}
+
+.oru-button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.oru-button:focus:not(:focus-visible) { outline: none; }
+.oru-button svg { overflow: visible; }

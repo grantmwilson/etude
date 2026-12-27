@@ -62,14 +62,19 @@ $("[data-theme-toggle]")?.addEventListener("click", (e) => {
   const drawer = $("[data-nav-drawer]");
   if (toggle && drawer) {
     if (!drawer.firstElementChild) {
+      const escAttr = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       const links = $$(".nav-links a")
-        .map((a) => `<a href="${a.getAttribute("href")}" data-nav-link><span>${a.textContent}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>`)
+        .map((a) => `<a href="${escAttr(a.getAttribute("href") || "")}" data-nav-link><span>${escAttr(a.textContent || "")}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>`)
         .join("");
       const footerLangs = $$(".footer-langs a");
       const langLinks = footerLangs.length
-        ? footerLangs.map((a) => `<a href="${a.getAttribute("href")}" hreflang="${a.getAttribute("hreflang") || ""}" lang="${a.getAttribute("lang") || ""}"${a.getAttribute("aria-current") ? ' aria-current="page"' : ""} onclick="${a.getAttribute("onclick") || ""}">${(a.getAttribute("lang") || "").toLowerCase().startsWith("pt") ? "PT-BR" : "EN"}</a>`).join("")
-        : `<a href="${SITE_ROOT || "./"}" aria-current="page">EN</a>`;
-      const appHref = $(".nav-open")?.getAttribute("href") || `${SITE_ROOT}app/`;
+        ? footerLangs.map((a) => {
+          const oc = a.getAttribute("onclick");
+          const ocAttr = oc ? ` onclick="${escAttr(oc)}"` : "";
+          return `<a href="${escAttr(a.getAttribute("href") || "")}" hreflang="${escAttr(a.getAttribute("hreflang") || "")}" lang="${escAttr(a.getAttribute("lang") || "")}"${a.getAttribute("aria-current") ? ' aria-current="page"' : ""}${ocAttr}>${(a.getAttribute("lang") || "").toLowerCase().startsWith("pt") ? "PT-BR" : "EN"}</a>`;
+        }).join("")
+        : `<a href="${escAttr(SITE_ROOT || "./")}" aria-current="page">EN</a>`;
+      const appHref = escAttr($(".nav-open")?.getAttribute("href") || `${SITE_ROOT}app/`);
       drawer.innerHTML = `<div class="nav-drawer-backdrop" data-nav-close></div>
         <div class="nav-drawer-panel" role="dialog" aria-modal="true" aria-label="${PT ? "Menu de navegação" : "Navigation menu"}">
           <nav class="nav-drawer-links" aria-label="${PT ? "Seções" : "Sections"}">${links}</nav>
@@ -94,6 +99,7 @@ $("[data-theme-toggle]")?.addEventListener("click", (e) => {
             <a href="compare">${PT ? "Comparar" : "Compare"}</a>
             <a href="sync">Sync</a>
             <a href="support">${PT ? "Suporte" : "Support"}</a>
+            <a href="https://ko-fi.com/jhca" target="_blank" rel="noopener noreferrer">${PT ? "Doar" : "Donate"}</a>
             <a href="https://github.com/Zibhelina/etude">GitHub</a>
           </div>
         </div>`;
@@ -159,24 +165,25 @@ $("[data-theme-toggle]")?.addEventListener("click", (e) => {
 const revealer = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && (e.target.classList.add("in"), revealer.unobserve(e.target))), { rootMargin: "0px 0px -8% 0px" });
 $$("[data-reveal]").forEach((el) => revealer.observe(el));
 
+const nodeVersion = PT ? "node --version   # v24 ou mais recente" : "node --version   # v24 or newer";
 const OS = {
   mac: {
     note: I18N.macNote ?? "With Homebrew, or the installer from <a href=\"https://nodejs.org/en/download\">nodejs.org</a>.",
-    cmd: ["brew install node", "node --version   # v24 or newer"],
+    cmd: ["brew install node", nodeVersion],
     ps: "$ ",
     home: "~/.etude/etude.db",
     env: "~/.etude/.env",
   },
   windows: {
     note: I18N.windowsNote ?? "In PowerShell with winget, or the installer from <a href=\"https://nodejs.org/en/download\">nodejs.org</a>. You'll also want <a href=\"https://git-scm.com/download/win\">Git</a>.",
-    cmd: ["winget install OpenJS.NodeJS Git.Git", "node --version   # v24 or newer"],
+    cmd: ["winget install OpenJS.NodeJS Git.Git", nodeVersion],
     ps: "> ",
     home: "%USERPROFILE%\\.etude\\etude.db",
     env: "%USERPROFILE%\\.etude\\.env",
   },
   linux: {
     note: I18N.linuxNote ?? "With your package manager, or a version manager like <a href=\"https://mise.jdx.dev\">mise</a> or <a href=\"https://github.com/nvm-sh/nvm\">nvm</a> if your distribution ships an older Node.",
-    cmd: ["mise use -g node@24", "node --version   # v24 or newer"],
+    cmd: ["mise use -g node@24", nodeVersion],
     ps: "$ ",
     home: "~/.etude/etude.db",
     env: "~/.etude/.env",
@@ -210,7 +217,7 @@ function show(os) {
   $("[data-node-note]").innerHTML = o.note;
   const pre = $("[data-node-cmd]");
   pre.innerHTML = o.cmd.map((c) => {
-    const [cmd, comment] = c.split(/(?=\s+#)/);
+    const [cmd, comment] = c.split(/(\s+#.*)/, 2);
     return `<span class="ps">${o.ps}</span>${esc(cmd)}${comment ? `<span class="c">${esc(comment)}</span>` : ""}`;
   }).join("\n");
   pre.nextElementSibling.dataset.copyText = o.cmd[0];
@@ -255,7 +262,8 @@ macChip().then((chip) => {
   $("[data-mac-label]").textContent = I18N.macIntelLabel ?? "Download for Intel Mac";
   alt.textContent = I18N.macSiliconAlt ?? "Mac with Apple Silicon (M1 or newer)?";
 });
-show(OS[location.hash.slice(1)] || location.hash === "#web" ? location.hash.slice(1) : detect());
+const requested = location.hash.slice(1);
+show(Object.hasOwn(OS, requested) || requested === "web" ? requested : detect());
 
 // Every command block gets a copy button.
 const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
@@ -319,6 +327,19 @@ for (const b of $$(".cmd .copy-btn")) {
         return;
       } catch {}
       if (copyFallback(shareUrl)) showStatus(copiedMsg);
+    });
+  }
+}
+
+// Post-download gentle support notice when a desktop installer link is clicked
+{
+  const thanks = $("[data-dl-thanks]");
+  if (thanks) {
+    $$('.easy-dl a[href*="releases/latest/download"]').forEach((link) => {
+      link.addEventListener("click", () => {
+        link.closest(".easy-dl")?.after(thanks);
+        thanks.hidden = false;
+      });
     });
   }
 }

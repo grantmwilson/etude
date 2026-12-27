@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { ArrowRight, ChevronLeft, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { CardFrame, type CardFrameHandle, type CardResult } from "@/components/card-frame";
+import { EtudeLoadingScreen } from "@/components/etude-logo-fold";
 import { api, type Grade, type Scope, type StudyCard, type WatchEntry } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { navigate } from "@/lib/router";
@@ -15,7 +16,7 @@ import { track } from "@/lib/telemetry";
 import { useStudyTypeLabel, CardStage, cardEyebrow, crumbPath, Eyebrow, Feedback, fixedRect, flyOff, IconButton, reducedMotion, shownVerdict, Slot, splitSlot, studyScroller, StudyTop, Track, turnOver, useGlide, useSwapIn, Verdict, type FlipSide } from "@/components/study-shell";
 import { useI18n } from "@/lib/i18n";
 
-type Phase = "loading" | "answer" | "grading" | "result" | "done" | "empty";
+type Phase = "loading" | "answer" | "grading" | "result" | "done" | "empty" | "failed";
 
 interface Shown {
   card: StudyCard;
@@ -55,6 +56,7 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
   // Usage count (only when the person turned usage stats on).
   useEffect(() => track("watch.open"), []);
   const [list, setList] = useState<WatchEntry[] | null>(null);
+  const [listAttempt, setListAttempt] = useState(0);
   const [index, setIndex] = useState(0);
   const [shown, setShown] = useState<Shown | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
@@ -81,11 +83,19 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
   live.current = { shown, result, by, flip, phase };
 
   useEffect(() => {
+    let live = true;
+    setPhase("loading");
     api.watchList(scope).then((r) => {
+      if (!live) return;
       setList(r.cards);
       if (!r.cards.length) setPhase("empty");
-    }).catch((e) => toast.error((e as Error).message));
-  }, [scope.deck, scope.q]);
+    }).catch((e) => {
+      if (!live) return;
+      toast.error((e as Error).message);
+      setPhase("failed");
+    });
+    return () => { live = false; };
+  }, [scope.deck, scope.q, listAttempt]);
 
   const load = useCallback(async (i: number, dir: 1 | -1 = 1) => {
     if (!list) return;
@@ -96,11 +106,11 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
     if (fly && cur.shown && el) {
       setLeaving({ stageKey: stageKeyOf(cur.shown), shown: cur.shown, result: cur.result, by: cur.by, flip: cur.flip, rect: fixedRect(el), dir, done: false });
     }
+    setPhase("loading");
     if (i >= list.length) {
       if (fly) await sleep(NEXT_AFTER_MS);
       return setPhase("done");
     }
-    setPhase("loading");
     setResult(null);
     setBy(null);
     setFlip("front");
@@ -115,6 +125,9 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
     } catch (e) {
       toast.error((e as Error).message);
       setLeaving(null);
+      setShown(null);
+      setIndex(i);
+      setPhase("failed");
     }
   }, [list]);
 
@@ -185,7 +198,7 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
 
   /** The reader answered it themselves. */
   const onSubmit = useCallback(async (answer: unknown) => {
-    if (!shown || busy.current) return;
+    if (!shown || busy.current || phase !== "answer") return;
     busy.current = true;
     setPhase("grading");
     try {
@@ -198,13 +211,14 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
       setPhase("result");
     } catch (e) {
       toast.error((e as Error).message);
-      setPhase("answer");
+      setShown(null);
+      setPhase("failed");
     } finally {
       busy.current = false;
     }
-  }, [shown]);
+  }, [shown, phase]);
 
-  const moving = phase === "loading" || phase === "grading" || (flip === "turning");
+  const moving = phase === "done" || phase === "loading" || phase === "failed" || phase === "grading" || (flip === "turning");
   const next = useCallback(() => { if (list && !moving) load(index + 1); }, [list, index, moving, load]);
   const prev = useCallback(() => { if (index > 0 && !moving) load(index - 1, -1); }, [index, moving, load]);
   const again = useCallback(() => load(index), [index, load]);
@@ -218,13 +232,18 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      const field = t?.closest("input, textarea, [contenteditable]") as HTMLInputElement | null;
-      const arrow = e.key === "ArrowRight" || e.key === "ArrowLeft";
-      if (field && !(arrow && !(field.isContentEditable ? field.textContent : field.value))) return;
-      if (e.key === "Escape") return navigate("/");
-      if (e.key === "ArrowRight") return next();
-      if (e.key === "ArrowLeft") return prev();
+      if (e.defaultPrevented || e.isComposing) return;
+      if (rootRef.current?.closest("[inert]")) return;
+      if (rootRef.current?.closest(".notes-split.is-multi .note-pane:not(.is-focus)")) return;
+      if (document.querySelector('[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"])')) return;
+      const t = e.target instanceof Element ? e.target : document.activeElement;
+      if (t?.closest("[data-agent-panel], [data-minimi-chat], .cm-editor, .excalidraw, select, input, textarea, [contenteditable]")) return;
+      if ((e.key === " " || e.key === "Enter") && t?.closest("button, a[href]")) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        navigate("/?library=1");
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") return onKey("Mod+Enter");
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === " ") e.preventDefault();
@@ -318,8 +337,8 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
   };
 
   return (
-    <div ref={rootRef} className="flex min-h-dvh w-full flex-col pb-[calc(9.5rem+env(safe-area-inset-bottom))]">
-      <StudyTop title={title} crumb={crumbPath(entry?.deck, scope.deck)} onBack={() => navigate("/")}>
+    <div ref={rootRef} className={cn("flex min-h-dvh w-full flex-col", !(phase === "loading" && !card) && "pb-[calc(9.5rem+env(safe-area-inset-bottom))]")}>
+      <StudyTop title={title} crumb={crumbPath(entry?.deck, scope.deck)} onBack={() => navigate("/?library=1")}>
         {card && phase !== "done" && phase !== "empty" && <span className="st-tag max-md:hidden">{typeLabel(card.type)}</span>}
         {total > 0 && phase !== "done" && (
           <div className="st-prog">
@@ -329,8 +348,8 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
         )}
         {total > 0 && phase !== "done" && (
           <div className="flex items-center gap-0.5">
-            <IconButton label={t("study.action.previousCard")} title={t("study.watch.previousCardTitle", { key: "←" })} onClick={prev} disabled={index === 0}><ChevronLeft className="size-5" strokeWidth={1.8} /></IconButton>
-            <IconButton label={t("study.watch.nextCard")} title={t("study.watch.nextCardTitle", { key: "→" })} onClick={next} disabled={phase === "loading" || phase === "grading"}><ChevronRight className="size-5" strokeWidth={1.8} /></IconButton>
+            <IconButton label={t("study.action.previousCard")} title={t("study.watch.previousCardTitle", { key: "←" })} onClick={prev} disabled={moving || index === 0}><ChevronLeft className="size-5" strokeWidth={1.8} /></IconButton>
+            <IconButton label={t("study.watch.nextCard")} title={t("study.watch.nextCardTitle", { key: "→" })} onClick={next} disabled={moving}><ChevronRight className="size-5" strokeWidth={1.8} /></IconButton>
           </div>
         )}
       </StudyTop>
@@ -339,7 +358,7 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
         <div className="st-rise flex flex-1 flex-col items-center justify-center gap-3 px-6 py-24 text-center">
           <h2 className="st-serif text-4xl font-semibold tracking-tight">{t("study.watch.emptyTitle")}</h2>
           <p className="max-w-sm text-muted-foreground">{t("study.watch.emptyDescription")}</p>
-          <button className="st-sec mt-4" onClick={() => navigate("/")}>{t("study.backToLibrary")}</button>
+          <button className="st-sec mt-4" onClick={() => navigate("/?library=1")}>{t("study.backToLibrary")}</button>
         </div>
       )}
 
@@ -349,7 +368,7 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
           <p className="max-w-sm text-muted-foreground">{t("study.watch.doneDescription", { count: total, n: fmtNumber(total) })}</p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <button className="st-sec !max-w-full !flex-none" onClick={() => load(0)}><RotateCcw className="size-4" />{t("study.watch.watchAgain")}</button>
-            <button className="st-pri" onClick={() => navigate("/")}>{t("study.backToLibrary")}</button>
+            <button className="st-pri" onClick={() => navigate("/?library=1")}>{t("study.backToLibrary")}</button>
           </div>
         </div>
       )}
@@ -389,7 +408,7 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
                   <RotateCcw className="size-4" />{card.generated ? t("study.watch.anotherVariant") : t("study.rating.again")}
                 </button>
                 <button className="st-pri" onClick={next}>
-                  {last ? t("study.watch.finish") : t("study.watch.nextCard")} <ArrowRight className="size-4" /><kbd>Space</kbd>
+                  {last ? t("study.watch.finish") : t("study.watch.nextCard")} <ArrowRight className="size-4" />
                 </button>
               </>
             ) : (
@@ -405,7 +424,12 @@ export function WatchPage({ scope, title }: { scope: Scope; title: string }) {
         </Slot>
       )}
       {phase === "loading" && !card && (
-        <div className="flex flex-1 items-center justify-center text-muted-foreground"><Loader2 className="animate-spin" /></div>
+        <EtudeLoadingScreen size={96} className="flex-1 pb-[54px]" />
+      )}
+      {phase === "failed" && (
+        <div className="flex flex-1 items-center justify-center">
+          <button className="st-pri" onClick={() => list ? load(index) : setListAttempt((n) => n + 1)}>{t("compose.retry")}</button>
+        </div>
       )}
     </div>
   );

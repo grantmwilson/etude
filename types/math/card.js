@@ -32,7 +32,7 @@ const render = () => {
   }
   const showPreview = (expression) => {
     const text = etude.escape(etude.t("card.math.readsAs", "reads as {expression}", { expression: "\u0000" }));
-    preview.innerHTML = `<span class="mx-reads" data-i18n-slots="card.math.readsAs" data-i18n-fallback="reads as {expression}">${text.replace("\u0000", `<span class="mx-expression" data-i18n-slot="expression">${etude.tex(expression)}</span>`)}</span>`;
+    preview.innerHTML = `<span class="mx-reads" data-i18n-slots="card.math.readsAs" data-i18n-fallback="reads as {expression}">${text.replace("\u0000", () => `<span class="mx-expression" data-i18n-slot="expression">${etude.tex(expression)}</span>`)}</span>`;
   };
   try {
     showPreview(math.toLatex(math.parse(src)));
@@ -51,7 +51,7 @@ const render = () => {
 };
 input.addEventListener("input", render);
 input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { e.preventDefault(); etude.submit(); }
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); etude.submit(); }
 });
 render();
 etude.getAnswer(() => input.value);
@@ -99,23 +99,25 @@ function redraw() {
 const ppos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top, e.pointerType === "pen" ? e.pressure || 0.5 : 0.5]; };
 cv.addEventListener("pointerdown", (e) => {
   if (e.button > 0 || etude.mode !== "answer") return;
+  if (cur && e.pointerType !== "pen") return;
   if (e.pointerType === "pen") penSeen = true;
   if (e.pointerType === "touch" && penSeen) return;
   try { cv.setPointerCapture(e.pointerId); } catch {}
   const p = ppos(e);
-  cur = { e: ptool === "erase", p: [p] };
+  cur = { pointerId: e.pointerId, e: ptool === "erase", p: [p] };
   paths.push(cur);
   seg(cur, p, p);
   etude.$(".mx-ph")?.remove();
 });
 cv.addEventListener("pointermove", (e) => {
-  if (!cur) return;
+  if (!cur || cur.pointerId !== e.pointerId) return;
   const evs = e.getCoalescedEvents?.() ?? [];
   for (const ev of evs.length ? evs : [e]) { const p = ppos(ev), l = cur.p[cur.p.length - 1]; cur.p.push(p); seg(cur, l, p); }
 });
-const end = () => { cur = null; };
+const end = (e) => { if (cur?.pointerId === e.pointerId) cur = null; };
 cv.addEventListener("pointerup", end);
 cv.addEventListener("pointercancel", end);
+cv.addEventListener("lostpointercapture", end);
 etude.$(".mx-tools").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -128,7 +130,7 @@ toggle.addEventListener("click", () => {
   pad.hidden = !pad.hidden;
   toggle.setAttribute("aria-pressed", String(!pad.hidden));
   if (!pad.hidden) requestAnimationFrame(sizePad);
-  input.focus();
+  if (!(window.parent !== window && navigator.userActivation && !navigator.userActivation.hasBeenActive && !document.hasFocus())) input.focus();
 });
 new ResizeObserver(() => { if (!pad.hidden) sizePad(); }).observe(pad);
 
@@ -157,7 +159,7 @@ etude.onResult(({ grade, key, answer }) => {
   if (yours) {
     const cls = s == null ? "" : s >= 1 ? "ok" : s > 0 ? "part" : "no";
     yours.innerHTML = given
-      ? `<span data-i18n-slots="card.math.youWrote" data-i18n-fallback="You wrote {answer}">${etude.escape(etude.t("card.math.youWrote", "You wrote {answer}", { answer: "\u0000" })).replace("\u0000", `<b data-i18n-slot="answer" class="${cls}">${shown(given)}</b>`)}</span>`
+      ? `<span data-i18n-slots="card.math.youWrote" data-i18n-fallback="You wrote {answer}">${etude.escape(etude.t("card.math.youWrote", "You wrote {answer}", { answer: "\u0000" })).replace("\u0000", () => `<b data-i18n-slot="answer" class="${cls}">${shown(given)}</b>`)}</span>`
       : document.body.dataset.preview
         ? ""
         : `<span data-i18n="card.math.noAnswer">${etude.escape(etude.t("card.math.noAnswer", "You didn’t answer"))}</span>`;

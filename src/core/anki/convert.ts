@@ -71,6 +71,7 @@ export interface ImportPlan {
 
 export interface ConvertOptions {
   deckPrefix?: string;
+  dayStartHour?: number;
   scheduling: boolean;
   media: Map<string, () => Buffer>;
 }
@@ -117,13 +118,35 @@ function mediaUrl(name: string) {
   return `/media/anki/${encodeURIComponent(name)}`;
 }
 
+function resolveMediaName(raw: string, media: Map<string, () => Buffer>): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (media.has(trimmed)) return trimmed;
+  try {
+    const decoded = decodeURIComponent(trimmed);
+    if (media.has(decoded)) return decoded;
+  } catch {
+    // Malformed percent-encoding: leave untouched.
+  }
+  return null;
+}
+
 function rewriteMedia(html: string, media: Map<string, () => Buffer>): string {
   if (!media.size) return html;
-  const known = (u: string) => media.has(u.trim());
+  const resolve = (u: string) => resolveMediaName(u, media);
   return html
-    .replace(/\[sound:([^\]]+)\]/gi, (m, name: string) => (known(name) ? `<audio controls preload="none" src="${mediaUrl(name)}"></audio>` : m))
-    .replace(/\b(src|href)\s*=\s*(["'])([^"']+)\2/gi, (m, attr: string, q: string, url: string) => (known(url) ? `${attr}=${q}${mediaUrl(url)}${q}` : m))
-    .replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q: string, url: string) => (known(url) ? `url(${q}${mediaUrl(url)}${q})` : m));
+    .replace(/\[sound:([^\]]+)\]/gi, (m, name: string) => {
+      const resolved = resolve(name);
+      return resolved ? `<audio controls preload="none" src="${mediaUrl(resolved)}"></audio>` : m;
+    })
+    .replace(/\b(src|href)\s*=\s*(["'])([^"']+)\2/gi, (m, attr: string, q: string, url: string) => {
+      const resolved = resolve(url);
+      return resolved ? `${attr}=${q}${mediaUrl(resolved)}${q}` : m;
+    })
+    .replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q: string, url: string) => {
+      const resolved = resolve(url);
+      return resolved ? `url(${q}${mediaUrl(resolved)}${q})` : m;
+    });
 }
 
 // ------------------------------------------------------------------ rendering (runs in prepare)
@@ -228,6 +251,7 @@ function clozeAnswers(src, num) {
     if (end < 0) break;
     var inner = src.slice(start + m[0].length, hint >= 0 ? hint : end);
     if (Number(m[1]) === num) found.push(plain(clozePass(inner, -1, true)));
+    else if (inner.includes("{{")) found.push(...clozeAnswers(inner, num));
     i = end + 2;
   }
   return found;
@@ -355,7 +379,7 @@ if (HAS_TYPE) {
     etude.setReady(false);
     input.addEventListener("input", () => etude.setReady(input.value.trim().length > 0));
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); etude.submit(); } });
-    input.focus();
+    if (!(window.parent !== window && navigator.userActivation && !navigator.userActivation.hasBeenActive && !document.hasFocus())) input.focus();
   }
 }
 etude.onResult(({ key, answer }) => show((key || {}).answerHtml, answer));
@@ -442,7 +466,7 @@ function buildType(nt: AnkiNotetype, ids: Map<number, string>, used: Set<string>
     cloze: nt.cloze,
   };
 
-  const prepare = RENDERER.replace("__ANKI__", JSON.stringify(data));
+  const prepare = RENDERER.replace("__ANKI__", () => JSON.stringify(data));
 
   // Cloze types get one face per cloze number used; standard ones only the templates that can exist.
   let facesWhen: string | undefined;
@@ -504,7 +528,7 @@ return { score: ok ? 1 : 0, feedback: ok ? undefined : "Expected: " + String((ke
 function minutesToSteps(steps: number[]): string[] {
   return steps
     .filter((m) => Number.isFinite(m) && m > 0)
-    .map((m) => (m % 1440 === 0 ? `${m / 1440}d` : m % 60 === 0 && m >= 60 ? `${m / 60}h` : `${Math.round(m)}m`));
+    .map((m) => (m % 1440 === 0 ? `${m / 1440}d` : m % 60 === 0 && m >= 60 ? `${m / 60}h` : `${Math.max(1, Math.round(m))}m`));
 }
 
 function presetConfig(cfg: AnkiDeckConfig | undefined): Partial<PresetConfig> {
@@ -527,14 +551,8 @@ function presetConfig(cfg: AnkiDeckConfig | undefined): Partial<PresetConfig> {
 
 /** Review-card due dates are day numbers counted from the collection's creation day. */
 function dayDate(created: number, day: number, dayStartHour: number): Date {
-  const d = new Date((created + day * 86_400) * 1000);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), dayStartHour, 0, 0, 0);
-}
-
-function addDays(d: Date, days: number) {
-  const x = new Date(d);
-  x.setDate(x.getDate() + days);
-  return x;
+  const d = new Date(created * 1000);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, dayStartHour);
 }
 
 const isDayDue = (c: AnkiCard) => c.queue === 2 || c.queue === 3 || c.type === 2;
@@ -574,7 +592,7 @@ function planCard(
     return { itemId, face, state: 0, due: new Date().toISOString(), stability: 0, difficulty: 0, elapsedDays: 0, scheduledDays: 0, reps: 0, lapses: 0, learningSteps: 0, lastReview: null, suspended: false, buriedUntil: null, reviews };
   }
 
-  let row: CardRow = { ...empty };
+  const row: CardRow = { ...empty };
   for (const r of log) {
     const next = sched.schedule(row, r.rating as 1 | 2 | 3 | 4, r.ts, cfg).next;
     reviews.push({
@@ -585,25 +603,29 @@ function planCard(
       cardBefore: JSON.stringify(row),
       dueAfter: next.due,
     });
-    row = { ...row, ...next };
+    Object.assign(row, next);
   }
 
-  const due = isDayDue(card)
-    ? dayDate(created, card.originalDeckId ? card.originalDue : card.due, dayStartHour)
-    : new Date((card.originalDeckId ? card.originalDue : card.due) * 1000);
+  const state = card.type === 2 ? 2 : card.type === 3 ? 3 : card.type === 1 ? 1 : 0;
+  const due =
+    state === 0
+      ? new Date()
+      : isDayDue(card)
+        ? dayDate(created, card.originalDeckId ? card.originalDue : card.due, dayStartHour)
+        : new Date((card.originalDeckId ? card.originalDue : card.due) * 1000);
   const dueIso = (Number.isNaN(due.getTime()) ? new Date() : due).toISOString();
 
-  const state = card.type === 2 ? 2 : card.type === 3 ? 3 : card.type === 1 ? 1 : 0;
   const fsrs = fsrsState(card);
   const lastReview = fsrs ? new Date(fsrs.lrt * 1000).toISOString() : (row.last_review ?? null);
   const stability = fsrs ? fsrs.s : row.stability;
   const difficulty = fsrs ? fsrs.d : row.difficulty;
   const totalSteps = state === 3 ? cfg.relearningSteps.length : cfg.learningSteps.length;
-  const learningSteps = state === 1 || state === 3 ? Math.max(0, totalSteps - Math.max(0, card.left)) : 0;
+  const remainingSteps = card.left > 0 ? card.left % 1000 : 0;
+  const learningSteps = state === 1 || state === 3 ? Math.max(0, totalSteps - remainingSteps) : 0;
 
   const buried = card.queue === -2 || card.queue === -3;
-  const tomorrow = addDays(new Date(), 1);
-  const buriedUntil = buried ? new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), dayStartHour, 0, 0, 0).toISOString() : null;
+  const today = sched.studyDayStart(new Date(), dayStartHour);
+  const buriedUntil = buried ? new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, dayStartHour).toISOString() : null;
 
   return {
     itemId,
@@ -700,14 +722,22 @@ export function convertCollection(col: AnkiCollection, opts: ConvertOptions): Im
   }
   for (const d of col.decks) if (d.filtered) skipped.push({ what: "deck", name: d.name, reason: "filtered deck; its cards go to their home deck" });
 
-  const presetFor = (cfg: AnkiDeckConfig | undefined) => (cfg ? `anki-${slug(cfg.name)}` : null);
+  const presetIds = new Map<number, string>();
+  const takenPresets = new Set<string>();
+  for (const cfg of col.configs) {
+    const base = `anki-${slug(cfg.name)}`;
+    let id = base;
+    for (let i = 2; takenPresets.has(id); i++) id = `${base}-${i}`;
+    takenPresets.add(id);
+    presetIds.set(cfg.id, id);
+  }
   const presets = new Map<string, { id: string; name: string; config: Partial<PresetConfig> }>();
   const decks: { name: string; presetId: string | null; description: string }[] = [];
   const seenDecks = new Set<string>();
   for (const full of [...wantedDecks].sort()) {
     const d = col.decks.find((x) => prefix(x.name) === full)!;
     const cfg = d.configId ? configsById.get(d.configId) : undefined;
-    const presetId = presetFor(cfg);
+    const presetId = cfg ? presetIds.get(cfg.id)! : null;
     if (presetId && cfg) presets.set(presetId, { id: presetId, name: cfg.name, config: presetConfig(cfg) });
     // Parents are implicit in Etude; only the leaf carries the preset and description.
     if (!seenDecks.has(full)) {
@@ -734,7 +764,7 @@ export function convertCollection(col: AnkiCollection, opts: ConvertOptions): Im
     cardsByNote.set(c.noteId, list);
   }
 
-  const dayStartHour = 4;
+  const dayStartHour = opts.dayStartHour ?? 4;
   let skippedReviews = 0;
   const homeDeckOf = (note: AnkiNote) => {
     const noteCards = cardsByNote.get(note.id) ?? [];

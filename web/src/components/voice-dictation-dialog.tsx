@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Cpu, Globe, KeyRound, Loader2, Mic, RotateCw, Search, Server, Volume2, X } from "lucide-react";
@@ -47,6 +48,7 @@ function directProviderOf(id: string | null): "groq" | "openai" | "gemini" {
 }
 
 export function VoiceDictationDialog({
+  purpose = "dictation",
   open,
   selectedModel,
   startOnPick,
@@ -55,6 +57,7 @@ export function VoiceDictationDialog({
   onClose,
 }: {
   open: boolean;
+  purpose?: "dictation" | "lecture" | "existing";
   selectedModel: string | null;
   startOnPick: boolean;
   onSelectModel(id: string): void;
@@ -106,7 +109,10 @@ export function VoiceDictationDialog({
     setKeyDraft("");
     void load();
     const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
     };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
@@ -212,13 +218,14 @@ export function VoiceDictationDialog({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Voice dictation"
+      aria-label={purpose === "dictation" ? "Voice dictation" : t("notes.lecture.model")}
+      data-state={presence.state}
       aria-hidden={presence.closing || undefined}
       inert={presence.closing || undefined}
       data-voice-dialog
     >
       <div
-        className="et-modal-scrim fixed inset-0 bg-black/55 backdrop-blur-sm"
+        className="et-modal-scrim fixed inset-0 bg-black/60"
         data-state={presence.state}
         data-closing={presence.closing ? "" : undefined}
         onClick={onClose}
@@ -230,14 +237,14 @@ export function VoiceDictationDialog({
       >
         <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-4 pb-3">
           <div>
-            <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-foreground">Voice dictation</h2>
+            <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-foreground">{purpose === "dictation" ? "Voice dictation" : t("notes.lecture.model")}</h2>
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-              {allowLocal ? "Choose local offline, direct API, or OpenRouter" : "Choose direct API or OpenRouter"}
+              {purpose === "existing" ? t("notes.lecture.below") : purpose === "lecture" ? t("notes.lecture.select") : allowLocal ? "Choose local offline, direct API, or OpenRouter" : "Choose direct API or OpenRouter"}
             </p>
           </div>
           <button
             type="button"
-            aria-label="Close voice dictation settings"
+            aria-label={purpose === "dictation" ? "Close voice dictation settings" : t("editor.common.close")}
             onClick={onClose}
             className="grid size-8 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
           >
@@ -533,7 +540,7 @@ export function VoiceDictationDialog({
             className="inline-flex h-9 items-center gap-1.5 rounded-full bg-foreground px-4 text-[13px] font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-35"
           >
             <Mic className="size-3.5" strokeWidth={2.1} />
-            <span>{startOnPick ? "Start dictating" : "Use model"}</span>
+            <span>{!startOnPick ? t("notes.lecture.use") : purpose === "existing" ? t("notes.lecture.transcribe") : purpose === "lecture" ? t("notes.lecture.start") : "Start dictating"}</span>
           </button>
         </div>
       </div>
@@ -586,7 +593,10 @@ export function ReadAloudDialog({
     setDraftVoice(selectedVoice);
     void load();
     const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
     };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
@@ -659,12 +669,13 @@ export function ReadAloudDialog({
       role="dialog"
       aria-modal="true"
       aria-label="Read aloud"
+      data-state={presence.state}
       aria-hidden={presence.closing || undefined}
       inert={presence.closing || undefined}
       data-tts-dialog
     >
       <div
-        className="et-modal-scrim fixed inset-0 bg-black/55 backdrop-blur-sm"
+        className="et-modal-scrim fixed inset-0 bg-black/60"
         data-state={presence.state}
         data-closing={presence.closing ? "" : undefined}
         onClick={onClose}

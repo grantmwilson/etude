@@ -1,11 +1,11 @@
 // Third-party AI (App Review 5.1.2(i)), in the iPhone app only: before Etude sends anything to an AI provider (cards and
 // answers for grading, messages for Ask), the person agrees to it, once per provider, by name. One OK covers both. There
 // the engine sends nothing to a provider missing from settings.aiConsent (requireAiConsent, set by
-// src/browser/worker-core.ts). It's asked up front: in first-run setup, where the connect buttons are the agreement
-// (onboarding.tsx), and once at launch for AI set up before this was asked (AiConsentAtLaunch). The dialogs on a key
+// src/browser/worker-core.ts). It's asked once at launch for AI set up before this was asked (AiConsentAtLaunch).
+// The dialogs on a key
 // save, ChatGPT sign-in, the test and an Ask message (agent-panel.tsx), and Settings → AI grading, are the fallback.
 // Everywhere else nothing here shows and every action runs at once.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtDate, fmtList, t as translate, useI18n } from "@/lib/i18n";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -75,43 +75,55 @@ export function useAiConsent() {
     return () => window.removeEventListener(CHANGED, h);
   }, [load, asks]);
 
-  const missing = (providers: (string | null | undefined)[]) => (asks ? [...new Set(providers.filter((p): p is string => !!p))].filter((p) => !agreed?.[p]) : []);
-  /** `ask`: the engine said these aren't agreed to; ask whatever this window last heard. */
-  const confirm = (providers: (string | null | undefined)[], action: () => void, ask = false) => {
-    if (!asks) return action();
-    const ids = ask ? [...new Set(providers.filter((p): p is string => !!p))] : missing(providers);
-    if (!ids.length) return action();
-    setAsking({ ids, action });
-  };
-  const agree = async (providers: (string | null | undefined)[]) => {
-    const ids = missing(providers);
-    if (!ids.length) return true;
-    const ok = await recordConsent(ids);
-    await load();
-    return ok;
-  };
-  const dialog = (
-    <ConsentDialog
-      open={Boolean(asking)}
-      ids={asking?.ids ?? null}
-      onCancel={() => setAsking(null)}
-      onAgree={() => {
-        if (!asking) return;
-        const { ids, action } = asking;
-        setAsking(null);
-        // Saved first, so what the action sends finds the OK there.
-        void recordConsent(ids).then((ok) => {
-          if (ok) {
-            const now = new Date().toISOString();
-            setAgreed((prev) => ({ ...(prev ?? {}), ...Object.fromEntries(ids.map((id) => [id, now])) }));
-            action();
-          }
-          void load();
-        });
-      }}
-    />
+  const missing = useCallback(
+    (providers: (string | null | undefined)[]) => (asks ? [...new Set(providers.filter((p): p is string => !!p))].filter((p) => !agreed?.[p]) : []),
+    [asks, agreed],
   );
-  return { asks, agreed, missing, confirm, agree, dialog };
+  /** `ask`: the engine said these aren't agreed to; ask whatever this window last heard. */
+  const confirm = useCallback(
+    (providers: (string | null | undefined)[], action: () => void, ask = false) => {
+      if (!asks) return action();
+      const ids = ask ? [...new Set(providers.filter((p): p is string => !!p))] : missing(providers);
+      if (!ids.length) return action();
+      setAsking({ ids, action });
+    },
+    [asks, missing],
+  );
+  const agree = useCallback(
+    async (providers: (string | null | undefined)[]) => {
+      const ids = missing(providers);
+      if (!ids.length) return true;
+      const ok = await recordConsent(ids);
+      await load();
+      return ok;
+    },
+    [missing, load],
+  );
+  const dialog = useMemo(
+    () => (
+      <ConsentDialog
+        open={Boolean(asking)}
+        ids={asking?.ids ?? null}
+        onCancel={() => setAsking(null)}
+        onAgree={() => {
+          if (!asking) return;
+          const { ids, action } = asking;
+          setAsking(null);
+          // Saved first, so what the action sends finds the OK there.
+          void recordConsent(ids).then((ok) => {
+            if (ok) {
+              const now = new Date().toISOString();
+              setAgreed((prev) => ({ ...(prev ?? {}), ...Object.fromEntries(ids.map((id) => [id, now])) }));
+              action();
+            }
+            void load();
+          });
+        }}
+      />
+    ),
+    [asking, load],
+  );
+  return useMemo(() => ({ asks, agreed, missing, confirm, agree, dialog }), [asks, agreed, missing, confirm, agree, dialog]);
 }
 
 async function recordConsent(ids: string[]): Promise<boolean> {

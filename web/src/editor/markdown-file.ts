@@ -13,7 +13,19 @@ import { createMarkdownEditor, mdNodes, type Katex, type MdBuild } from "./markd
 import { loadVim, replaceKeymap, saveOf, type FileEditorHandle } from "./file-editor";
 import { isPseudocode, renderPseudocodeHtml, renderPseudocodeLineHtml, tokenizePseudocodeLine, type PseudoMathRender } from "./pseudocode";
 import { safeDecodeURIComponent } from "@/lib/http";
+import { cssZoom } from "@/lib/pane-zoom";
 import { t } from "@/lib/i18n";
+import {
+  computeImageResize,
+  IMAGE_MAX_HEIGHT,
+  IMAGE_MIN_HEIGHT,
+  IMAGE_WIDTH_PRESETS,
+  parseMarkdownAltSize,
+  presetWidthPx,
+  setMarkdownImageSize,
+  type ImageResizeEdge,
+  type ImageResizeResult,
+} from "./image-resize-math";
 
 export interface RichMarkdownOptions {
   katex?: Katex;
@@ -154,23 +166,99 @@ export const noteSyntax: MarkdownConfig = {
 
 // ---------------------------------------------------------------- widgets
 
+/** Count how many times `needle` occurs in `haystack` strictly before `offset`. */
+function occurrenceBefore(haystack: string, needle: string, offset: number): number {
+  if (!needle) return 0;
+  let count = 0;
+  let idx = 0;
+  while (idx < offset) {
+    const hit = haystack.indexOf(needle, idx);
+    if (hit < 0 || hit >= offset) break;
+    count++;
+    idx = hit + needle.length;
+  }
+  return count;
+}
+
+/** Locate the `occ`-th occurrence of `needle` in `haystack`, falling back to the first match. */
+function nthIndexOf(haystack: string, needle: string, occ: number): number {
+  if (!needle) return -1;
+  let idx = 0;
+  for (let i = 0; i <= occ; i++) {
+    const hit = haystack.indexOf(needle, idx);
+    if (hit < 0) return i === 0 ? -1 : haystack.indexOf(needle);
+    if (i === occ) return hit;
+    idx = hit + needle.length;
+  }
+  return -1;
+}
+
 class ImageWidget extends WidgetType {
-  constructor(readonly src: string, readonly alt: string, readonly width: number | null, readonly block: boolean) {
+  private dragCleanup: (() => void) | null = null;
+  constructor(
+    readonly src: string,
+    readonly alt: string,
+    readonly width: number | null,
+    readonly height: number | null,
+    readonly block: boolean,
+    readonly raw: string,
+    readonly occ: number,
+  ) {
     super();
   }
   eq(o: ImageWidget) {
-    return o.src === this.src && o.alt === this.alt && o.width === this.width && o.block === this.block;
+    return (
+      o.src === this.src &&
+      o.alt === this.alt &&
+      o.width === this.width &&
+      o.height === this.height &&
+      o.block === this.block &&
+      o.raw === this.raw &&
+      o.occ === this.occ
+    );
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement(this.block ? "div" : "span");
     wrap.className = this.block ? "cm-md-img cm-md-img-block" : "cm-md-img";
+    const frame = document.createElement("span");
+    frame.className = this.block ? "cm-md-img-frame is-active" : "cm-md-img-frame";
     const img = document.createElement("img");
     img.alt = this.alt;
     img.draggable = false;
-    if (this.width) img.style.width = `${this.width}px`;
+
+    const applyBox = (w: number | null, h: number | null, livePx = false) => {
+      const cropped = h != null;
+      frame.classList.toggle("is-cropped", cropped);
+      if (cropped) {
+        if (livePx && w != null) {
+          frame.style.width = `${w}px`;
+          frame.style.height = `${h}px`;
+          frame.style.aspectRatio = "";
+        } else if (w != null) {
+          frame.style.width = `${w}px`;
+          frame.style.height = "";
+          frame.style.aspectRatio = `${w} / ${h}`;
+        } else {
+          frame.style.width = "100%";
+          frame.style.height = `${h}px`;
+          frame.style.aspectRatio = "";
+        }
+        img.style.width = "";
+      } else {
+        frame.style.width = w != null ? `${w}px` : "";
+        frame.style.height = "";
+        frame.style.aspectRatio = "";
+        img.style.width = w != null ? "100%" : "";
+      }
+    };
+    applyBox(this.width, this.height);
+
     // The picture arrives after the line was measured: the editor measures again, or clicks and arrow keys below
     // it would land a few lines off.
-    img.onload = () => view.requestMeasure();
+    img.onload = () => {
+      syncActivePreset();
+      view.requestMeasure();
+    };
     // A picture that isn't there shows its name, the way the file names it.
     img.onerror = () => {
       wrap.classList.add("is-missing");
@@ -178,11 +266,265 @@ class ImageWidget extends WidgetType {
       view.requestMeasure();
     };
     img.src = this.src;
-    wrap.appendChild(img);
+    frame.appendChild(img);
+    wrap.appendChild(frame);
+
+    const measureCol = (z: number) => {
+      const host = this.block
+        ? wrap
+        : wrap.closest<HTMLElement>(".cm-line") ?? wrap.closest<HTMLElement>(".cm-content");
+      if (!host) return 720;
+      const cs = getComputedStyle(host);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      return Math.max(80, host.getBoundingClientRect().width / z - padX);
+    };
+
+    const commitSize = (nextWidth: number | null, nextHeight: number | null) => {
+      if (view.state.readOnly) return;
+      let pos: number;
+      try {
+        pos = view.posAtDOM(wrap);
+      } catch {
+        return;
+      }
+      const line = view.state.doc.lineAt(pos);
+      const hit = nthIndexOf(line.text, this.raw, this.occ);
+      if (hit < 0) return;
+      const from = line.from + hit;
+      const to = from + this.raw.length;
+      const nextRaw = setMarkdownImageSize(this.raw, nextWidth, nextHeight);
+      if (nextRaw === this.raw) return;
+      view.dispatch({ changes: { from, to, insert: nextRaw } });
+      view.requestMeasure();
+    };
+
+    const presetButtons: { pct: number; el: HTMLButtonElement }[] = [];
+    const syncActivePreset = () => {
+      if (!presetButtons.length) return;
+      const z = cssZoom(frame) || 1;
+      const col = measureCol(z);
+      const curW = frame.getBoundingClientRect().width / z;
+      if (curW <= 0) return;
+      const pct = Math.round((curW / col) * 100);
+      for (const b of presetButtons) {
+        const on = Math.abs(pct - b.pct) <= 2;
+        b.el.classList.toggle("is-on", on);
+        b.el.setAttribute("aria-pressed", String(on));
+      }
+    };
+
+    if (!view.state.readOnly) {
+      const resizeTitle = t("notes.editor.image.resizeTitle");
+      const badge = document.createElement("span");
+      badge.className = "note-img-badge";
+      badge.style.display = "none";
+
+      const startResize = (edge: ImageResizeEdge) => (e: PointerEvent) => {
+        if (view.state.readOnly || e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.dragCleanup?.();
+
+        const handle = e.currentTarget as HTMLElement;
+        try {
+          handle.setPointerCapture(e.pointerId);
+        } catch {}
+
+        const z = cssZoom(frame) || 1;
+        const col = measureCol(z);
+        const rect = frame.getBoundingClientRect();
+        const w0 = rect.width / z;
+        const h0 = rect.height / z || w0;
+        const naturalW = img.naturalWidth > 0 ? img.naturalWidth : null;
+        const naturalH = img.naturalHeight > 0 ? img.naturalHeight : null;
+        const x0 = e.clientX;
+        const y0 = e.clientY;
+        const cursorClass =
+          edge === "corner-br"
+            ? "note-resizing-nwse"
+            : edge === "corner-bl"
+              ? "note-resizing-nesw"
+              : edge === "bottom"
+                ? "note-resizing-y"
+                : "note-resizing-x";
+
+        let latest: ImageResizeResult | null = null;
+        let moved = false;
+        let cancelled = false;
+        let lastX = x0;
+        let lastY = y0;
+        frame.classList.add("is-resizing");
+        handle.classList.add("is-active");
+        document.body.classList.add(cursorClass, "note-resizing-img");
+
+        const applyAt = (clientX: number, clientY: number, shiftKey: boolean, altKey: boolean) => {
+          lastX = clientX;
+          lastY = clientY;
+          if (Math.abs(clientX - x0) > 2 || Math.abs(clientY - y0) > 2) moved = true;
+          const res = computeImageResize({
+            edge,
+            align: "left",
+            startWidth: w0,
+            startHeight: h0,
+            hadCustomHeight: this.height != null,
+            dx: (clientX - x0) / z,
+            dy: (clientY - y0) / z,
+            columnWidth: col,
+            naturalWidth: naturalW,
+            naturalHeight: naturalH,
+            lockAspect: shiftKey,
+            snap: !altKey,
+          });
+          latest = res;
+          applyBox(res.width, res.cropped ? res.height : null, true);
+          badge.textContent = res.cropped ? `${res.width} × ${res.height}` : `${res.width} px · ${res.percent}%`;
+          badge.style.display = "";
+          view.requestMeasure();
+        };
+
+        const move = (ev: PointerEvent) => {
+          applyAt(ev.clientX, ev.clientY, ev.shiftKey, ev.altKey);
+        };
+
+        const onKey = (ev: KeyboardEvent) => {
+          if (ev.key === "Escape") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            cancelled = true;
+            finish();
+            return;
+          }
+          if ((ev.key === "Shift" || ev.key === "Alt") && moved) {
+            applyAt(lastX, lastY, ev.shiftKey, ev.altKey);
+          }
+        };
+
+        const cancel = () => {
+          cancelled = true;
+          finish();
+        };
+
+        const finish = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", finish);
+          window.removeEventListener("pointercancel", cancel);
+          window.removeEventListener("keydown", onKey, true);
+          window.removeEventListener("keyup", onKey, true);
+          frame.classList.remove("is-resizing");
+          handle.classList.remove("is-active");
+          document.body.classList.remove(cursorClass, "note-resizing-img");
+          badge.style.display = "none";
+          try {
+            if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+          } catch {}
+          this.dragCleanup = null;
+          if (cancelled || !moved || !latest) {
+            applyBox(this.width, this.height);
+            view.requestMeasure();
+            return;
+          }
+          const fillsCol = latest.width >= Math.round(col) - 2 && (naturalW == null || naturalW >= col - 4);
+          const nextW =
+            edge === "bottom" && this.width == null && w0 >= col - 4 && (naturalW == null || naturalW >= col - 4)
+              ? null
+              : fillsCol
+                ? null
+                : latest.width;
+          commitSize(nextW, latest.persistHeight);
+        };
+
+        this.dragCleanup = cancel;
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", finish);
+        window.addEventListener("pointercancel", cancel);
+        window.addEventListener("keydown", onKey, true);
+        window.addEventListener("keyup", onKey, true);
+      };
+
+      const makeHandle = (cls: string, edge: ImageResizeEdge, dblResetHeightOnly = false) => {
+        const h = document.createElement("span");
+        h.className = cls;
+        h.title = resizeTitle;
+        h.setAttribute("aria-label", resizeTitle);
+        h.addEventListener("mousedown", (e) => e.stopPropagation());
+        h.addEventListener("pointerdown", startResize(edge));
+        h.addEventListener("dblclick", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          commitSize(dblResetHeightOnly ? this.width : null, null);
+        });
+        return h;
+      };
+
+      frame.appendChild(makeHandle("note-img-rs note-img-rs-r", "right"));
+      frame.appendChild(makeHandle("note-img-rs note-img-rs-b", "bottom", true));
+      frame.appendChild(makeHandle("note-img-rs-corner is-br", "corner-br"));
+      frame.appendChild(badge);
+
+      const bar = document.createElement("span");
+      bar.className = "cm-md-img-bar";
+      bar.setAttribute("role", "toolbar");
+      bar.setAttribute("aria-label", t("notes.editor.image.toolbarAria"));
+      bar.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+
+      for (const pct of IMAGE_WIDTH_PRESETS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cm-md-img-btn";
+        btn.textContent = `${pct}%`;
+        const label = t("notes.editor.image.widthPercent", { percent: pct });
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const z = cssZoom(frame) || 1;
+          const col = measureCol(z);
+          const fRect = frame.getBoundingClientRect();
+          const curW = fRect.width / z || col;
+          const curH = fRect.height / z || this.height || 0;
+          const naturalW = img.naturalWidth > 0 ? img.naturalWidth : null;
+          const nextW = presetWidthPx(pct, col, naturalW);
+          const targetW = nextW ?? col;
+          const nextH =
+            this.height != null && curW > 0 && curH > 0
+              ? Math.min(IMAGE_MAX_HEIGHT, Math.max(IMAGE_MIN_HEIGHT, Math.round(curH * (targetW / curW))))
+              : null;
+          commitSize(nextW, nextH);
+        });
+        presetButtons.push({ pct, el: btn });
+        bar.appendChild(btn);
+      }
+
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "cm-md-img-btn cm-md-img-reset";
+      reset.textContent = "↺";
+      reset.title = t("notes.editor.image.originalSize");
+      reset.setAttribute("aria-label", t("notes.editor.image.originalSize"));
+      reset.disabled = this.width == null && this.height == null;
+      reset.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        commitSize(null, null);
+      });
+      bar.appendChild(reset);
+      frame.appendChild(bar);
+      frame.addEventListener("pointerenter", syncActivePreset);
+      if (this.block) requestAnimationFrame(syncActivePreset);
+    }
+
     return wrap;
   }
-  ignoreEvent() {
-    return false;
+  destroy() {
+    this.dragCleanup?.();
+  }
+  ignoreEvent(event: Event) {
+    const el = event.target as HTMLElement | null;
+    return !!el?.closest?.(".note-img-rs, .note-img-rs-corner, .cm-md-img-bar");
   }
 }
 
@@ -579,30 +921,60 @@ function propRows(lines: string[]): [string, string][] {
 }
 
 export function richMarkdownDrawing(opts: RichMarkdownOptions) {
-  const ends = new WeakMap<object, number>();
+  const docMetaCache = new WeakMap<object, { end: number; details: [number, number][] }>();
+  const htmlCache = new Map<string, string>();
+  const cachedHtml = (kind: "t" | "d", raw: string, render: (src: string) => string): string => {
+    const key = `${kind}\0${raw}`;
+    const hit = htmlCache.get(key);
+    if (hit !== undefined) return hit;
+    const html = render(raw);
+    htmlCache.set(key, html);
+    if (htmlCache.size > 128) {
+      const oldest = htmlCache.keys().next().value;
+      if (oldest !== undefined) htmlCache.delete(oldest);
+    }
+    return html;
+  };
   let skippedRanges: [number, number][] = [];
   const image = (target: string) => (/^(https?:|data:image\/|\/(?!\/))/i.test(target) ? target : opts.imageUrl?.(target) ?? null);
   const renderDetails = opts.renderDetails ?? opts.renderTable;
+  const getDocMeta = (cx: MdBuild) => {
+    let meta = docMetaCache.get(cx.doc);
+    if (!meta) {
+      const end = propsEnd(cx, opts.strictFrontmatter);
+      const details = renderDetails ? findDetailsBlocks(cx.doc, end) : [];
+      meta = { end, details };
+      docMetaCache.set(cx.doc, meta);
+    }
+    return meta;
+  };
   return (node: SyntaxNodeRef, cx: MdBuild): boolean | void => {
     const { from, to, name } = node;
     const doc = cx.doc;
     if (name === "Document") {
-      const end = propsEnd(cx, opts.strictFrontmatter);
-      ends.set(doc, end);
+      const { end, details } = getDocMeta(cx);
+      const range = cx.range;
       skippedRanges = [];
-      if (opts.title) cx.push(Decoration.widget({ widget: new TitleWidget(opts.title(), cx.state.readOnly, opts.onTitle), block: true, side: -1 }).range(0));
-      if (renderDetails) {
-        for (const [df, dt] of findDetailsBlocks(doc, end)) {
+      if (opts.title && (!range || range.from === 0)) {
+        cx.push(Decoration.widget({ widget: new TitleWidget(opts.title(), cx.state.readOnly, opts.onTitle), block: true, side: -1 }).range(0));
+      }
+      if (renderDetails && details.length) {
+        for (const [df, dt] of details) {
           if (!cx.touches(df, dt)) {
             skippedRanges.push([df, dt]);
-            cx.push(Decoration.replace({ widget: new DetailsWidget(renderDetails(tableSource(doc.sliceString(df, dt), image))), block: true }).range(df, dt));
+            if (!range || (df <= range.to && dt >= range.from)) {
+              const src = tableSource(doc.sliceString(df, dt), image);
+              cx.push(Decoration.replace({ widget: new DetailsWidget(cachedHtml("d", src, renderDetails)), block: true }).range(df, dt));
+            }
           }
         }
       }
       // An empty line between two blocks is the space between them, as tall as a page leaves there. In code it's code.
       // Never shrink the first/last line, an empty document's placeholder line, or the line holding the cursor.
       const tree = syntaxTree(cx.state);
-      for (let n = 1; n <= doc.lines; n++) {
+      const firstLine = range ? doc.lineAt(Math.max(0, range.from)).number : 1;
+      const lastLine = range ? doc.lineAt(Math.min(doc.length, range.to)).number : doc.lines;
+      for (let n = firstLine; n <= lastLine; n++) {
         const line = doc.line(n);
         if (line.length || line.from < end || n === 1 || n === doc.lines || cx.lineActive(line.from)) continue;
         if (skippedRanges.some(([a, b]) => line.from >= a && line.to <= b)) continue;
@@ -610,7 +982,7 @@ export function richMarkdownDrawing(opts: RichMarkdownOptions) {
         for (let at: { name: string; parent: unknown } | null = tree.resolveInner(line.from, 1); at; at = at.parent as typeof at) if (CODE_NODES.has(at.name)) inCode = true;
         if (!inCode) cx.push(Decoration.line({ class: "cm-md-blank" }).range(line.from));
       }
-      if (!end) return;
+      if (!end || (range && range.from > end)) return;
       const last = doc.lineAt(end);
       if (!cx.touches(0, end)) {
         const lines: string[] = [];
@@ -620,7 +992,7 @@ export function richMarkdownDrawing(opts: RichMarkdownOptions) {
       return;
     }
     // Inside the properties block or collapsed <details> nothing is decorated separately.
-    if (from < (ends.get(doc) ?? 0)) return false;
+    if (from < (docMetaCache.get(doc)?.end ?? 0)) return false;
     if (skippedRanges.some(([a, b]) => from >= a && to <= b)) return false;
     switch (name) {
       case "FencedCode": {
@@ -670,45 +1042,74 @@ export function richMarkdownDrawing(opts: RichMarkdownOptions) {
         return;
       }
       case "WikiLink": {
-        const inner = doc.sliceString(from + 2, to - 2);
+        const innerFrom = from + 2;
+        const innerTo = to - 2;
+        const inner = doc.sliceString(innerFrom, innerTo);
         const bar = inner.indexOf("|");
         const target = (bar < 0 ? inner : inner.slice(0, bar)).trim();
         if (cx.touches(from, to)) {
-          cx.push(Decoration.mark({ class: "cm-md-mark" }).range(from, from + 2), Decoration.mark({ class: "cm-md-link", attributes: { "data-md-wiki": target, "data-md-raw": "" } }).range(from + 2, to - 2), Decoration.mark({ class: "cm-md-mark" }).range(to - 2, to));
+          cx.push(Decoration.mark({ class: "cm-md-mark" }).range(from, innerFrom));
+          if (innerFrom < innerTo) cx.push(Decoration.mark({ class: "cm-md-link", attributes: { "data-md-wiki": target, "data-md-raw": "" } }).range(innerFrom, innerTo));
+          cx.push(Decoration.mark({ class: "cm-md-mark" }).range(innerTo, to));
           return false;
         }
-        const shown = bar < 0 ? from + 2 : from + 2 + bar + 1;
-        cx.push(hide.range(from, shown), Decoration.mark({ class: "cm-md-link cm-md-wiki", attributes: { "data-md-wiki": target } }).range(shown, to - 2), hide.range(to - 2, to));
+        if (bar >= 0) {
+          const aliasFrom = innerFrom + bar + 1;
+          const aliasText = inner.slice(bar + 1);
+          if (aliasFrom < innerTo && aliasText.trim().length > 0) {
+            cx.push(hide.range(from, aliasFrom), Decoration.mark({ class: "cm-md-link cm-md-wiki", attributes: { "data-md-wiki": target } }).range(aliasFrom, innerTo), hide.range(innerTo, to));
+            return false;
+          }
+          // Empty or whitespace-only alias (e.g. `[[foo|]]`): fall back to displaying `target` if non-empty, else raw link.
+          const targetEnd = innerFrom + bar;
+          if (bar > 0 && target.length > 0 && innerFrom < targetEnd) {
+            cx.push(hide.range(from, innerFrom), Decoration.mark({ class: "cm-md-link cm-md-wiki", attributes: { "data-md-wiki": target } }).range(innerFrom, targetEnd), hide.range(targetEnd, to));
+            return false;
+          }
+          cx.push(Decoration.mark({ class: "cm-md-mark" }).range(from, innerFrom));
+          if (innerFrom < innerTo) cx.push(Decoration.mark({ class: "cm-md-link", attributes: { "data-md-wiki": target, "data-md-raw": "" } }).range(innerFrom, innerTo));
+          cx.push(Decoration.mark({ class: "cm-md-mark" }).range(innerTo, to));
+          return false;
+        }
+        if (innerFrom < innerTo) {
+          cx.push(hide.range(from, innerFrom), Decoration.mark({ class: "cm-md-link cm-md-wiki", attributes: { "data-md-wiki": target } }).range(innerFrom, innerTo), hide.range(innerTo, to));
+        }
         return false;
       }
       case "WikiEmbed": {
+        const raw = doc.sliceString(from, to);
         const inner = doc.sliceString(from + 3, to - 2);
-        const [target, size] = inner.split("|").map((s) => s.trim());
-        const width = /^\d+/.test(size ?? "") ? parseInt(size, 10) : null;
+        const parts = inner.split("|").map((s) => s.trim());
+        const target = parts[0] ?? "";
+        const last = parts.length > 1 ? parts[parts.length - 1] : "";
+        const { width, height } = parseMarkdownAltSize(`|${last}`);
         const src = IMAGE.test(target.split("#")[0]) ? image(target) : null;
+        const line = doc.lineAt(from);
+        const occ = occurrenceBefore(line.text, raw, from - line.from);
         if (cx.touches(from, to)) {
           cx.push(Decoration.mark({ class: "cm-md-mark" }).range(from, to));
-          if (src) cx.push(Decoration.widget({ widget: new ImageWidget(src, target, width, true), block: true, side: 1 }).range(doc.lineAt(to).to));
+          if (src) cx.push(Decoration.widget({ widget: new ImageWidget(src, target, width, height, true, raw, occ), block: true, side: 1 }).range(doc.lineAt(to).to));
           return false;
         }
-        if (src) cx.push(Decoration.replace({ widget: new ImageWidget(src, target, width, false) }).range(from, to));
+        if (src) cx.push(Decoration.replace({ widget: new ImageWidget(src, target, width, height, false, raw, occ) }).range(from, to));
         else cx.push(Decoration.replace({ widget: new ChipWidget(target, "cm-md-embed", { "data-md-wiki": target }) }).range(from, to));
         return false;
       }
       case "Image": {
         let url = "";
         for (let c = node.node.firstChild; c; c = c.nextSibling) if (c.name === "URL") url = doc.sliceString(c.from, c.to);
-        const text = doc.sliceString(from, to);
-        const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? "";
-        const width = /\|(\d+)/.exec(alt)?.[1];
+        const raw = doc.sliceString(from, to);
+        const rawAlt = /^!\[([^\]]*)\]/.exec(raw)?.[1] ?? "";
+        const { alt, width: w, height: h } = parseMarkdownAltSize(rawAlt);
         const src = url ? image(url.replace(/^<|>$/g, "")) : null;
         if (!src) return;
-        const w = width ? parseInt(width, 10) : null;
+        const line = doc.lineAt(from);
+        const occ = occurrenceBefore(line.text, raw, from - line.from);
         if (cx.touches(from, to)) {
-          cx.push(Decoration.widget({ widget: new ImageWidget(src, alt, w, true), block: true, side: 1 }).range(doc.lineAt(to).to));
+          cx.push(Decoration.widget({ widget: new ImageWidget(src, alt, w, h, true, raw, occ), block: true, side: 1 }).range(doc.lineAt(to).to));
           return;
         }
-        cx.push(Decoration.replace({ widget: new ImageWidget(src, alt.replace(/\|\d+.*$/, ""), w, false) }).range(from, to));
+        cx.push(Decoration.replace({ widget: new ImageWidget(src, alt, w, h, false, raw, occ) }).range(from, to));
         return false;
       }
       case "Link": {
@@ -778,7 +1179,7 @@ export function richMarkdownDrawing(opts: RichMarkdownOptions) {
       }
       case "Task": {
         const marker = node.node.firstChild;
-        if (marker?.name === "TaskMarker" && /x/i.test(doc.sliceString(marker.from, marker.to))) cx.push(Decoration.mark({ class: "cm-md-done" }).range(marker.to, to));
+        if (marker?.name === "TaskMarker" && to > marker.to && /x/i.test(doc.sliceString(marker.from, marker.to))) cx.push(Decoration.mark({ class: "cm-md-done" }).range(marker.to, to));
         return;
       }
       case "TaskMarker": {
@@ -804,7 +1205,8 @@ export function richMarkdownDrawing(opts: RichMarkdownOptions) {
       case "Table": {
         const first = doc.lineAt(from), last = doc.lineAt(to);
         if (!opts.renderTable || cx.touches(first.from, last.to)) return;
-        cx.push(Decoration.replace({ widget: new HtmlWidget(opts.renderTable(tableSource(doc.sliceString(first.from, last.to), image)), "cm-md-table-view prose-etude"), block: true }).range(first.from, last.to));
+        const src = tableSource(doc.sliceString(first.from, last.to), image);
+        cx.push(Decoration.replace({ widget: new HtmlWidget(cachedHtml("t", src, opts.renderTable), "cm-md-table-view prose-etude"), block: true }).range(first.from, last.to));
         return false;
       }
     }
@@ -842,7 +1244,21 @@ export const richMarkdownTheme = EditorView.theme({
   ".cm-md-code": { fontFamily: "var(--font-mono)", fontSize: "0.86em", backgroundColor: "var(--muted)", color: "color-mix(in oklab, var(--danger) 70%, var(--foreground))", padding: "0.12em 0.36em", borderRadius: "5px" },
   ".cm-md-embed": { display: "inline-flex", alignItems: "center", padding: "0.05em 0.5em", borderRadius: "6px", border: "1px solid var(--border)", fontSize: "0.92em" },
   ".cm-md-embed::before": { content: '"↗"', marginRight: "0.35em", opacity: "0.7" },
-  ".cm-md-img img": { maxWidth: "100%", borderRadius: "8px", verticalAlign: "middle" },
+  ".cm-md-img img": { display: "block", maxWidth: "100%", height: "auto", borderRadius: "8px", verticalAlign: "middle" },
+  ".cm-md-img-frame": { position: "relative", display: "inline-block", maxWidth: "100%", lineHeight: "0", borderRadius: "8px", verticalAlign: "middle" },
+  ".cm-md-img-frame.is-cropped": { overflow: "hidden" },
+  ".cm-md-img-frame.is-cropped img": { position: "absolute", inset: "0", width: "100%", height: "100%", maxWidth: "none", objectFit: "cover", objectPosition: "center", borderRadius: "0" },
+  ".cm-md-img-frame > .note-img-rs:hover::after, .cm-md-img-frame > .note-img-rs.is-active::after": { opacity: "1" },
+  ".cm-md-img-frame > .note-img-rs-corner:hover, .cm-md-img-frame > .note-img-rs-corner.is-active": { opacity: "1" },
+  ".cm-md-img-frame.is-resizing > .note-img-rs:not(.is-active)::after, .cm-md-img-frame.is-resizing > .note-img-rs-corner:not(.is-active)": { opacity: "0 !important" },
+  ".cm-md-img-bar": { position: "absolute", top: "8px", left: "8px", zIndex: "6", display: "inline-flex", alignItems: "center", gap: "2px", padding: "3px", borderRadius: "9px", border: "1px solid var(--et-glass-border)", backgroundColor: "var(--et-glass-bg-strong)", boxShadow: "var(--et-glass-shadow)", backdropFilter: "blur(14px) saturate(150%)", WebkitBackdropFilter: "blur(14px) saturate(150%)", opacity: "0", pointerEvents: "none", transition: "opacity 120ms", lineHeight: "1" },
+  ".cm-md-img-frame:hover > .cm-md-img-bar, .cm-md-img-frame.is-active > .cm-md-img-bar": { opacity: "1", pointerEvents: "auto" },
+  ".cm-md-img-frame.is-resizing > .cm-md-img-bar": { opacity: "0", pointerEvents: "none" },
+  ".cm-md-img-btn": { height: "24px", padding: "0 7px", borderRadius: "6px", border: "0", background: "transparent", color: "var(--muted-foreground)", font: "500 11.5px/1 var(--font-sans)", fontVariantNumeric: "tabular-nums", cursor: "pointer" },
+  ".cm-md-img-btn:hover": { backgroundColor: "var(--accent)", color: "var(--foreground)" },
+  ".cm-md-img-btn.is-on": { backgroundColor: "var(--accent)", color: "var(--foreground)" },
+  ".cm-md-img-btn:disabled": { opacity: "0.35", pointerEvents: "none" },
+  ".cm-md-img-reset": { padding: "0 6px", fontSize: "13px" },
   ".cm-md-img-block": { display: "block", padding: `0.3em ${GUTTER}` },
   ".cm-md-img.is-missing": { color: "var(--muted-foreground)", fontSize: "0.88em", fontStyle: "italic" },
   ".cm-md-hl": { backgroundColor: "color-mix(in oklab, var(--warning) 32%, transparent)", borderRadius: "3px", padding: "0 2px" },
@@ -888,7 +1304,8 @@ export const richMarkdownTheme = EditorView.theme({
   ".cm-md-cb-fence.cm-md-cb-first": { fontSize: "11.5px", lineHeight: "2", paddingLeft: "12px !important", paddingTop: "4px", paddingBottom: "2px" },
   ".cm-md-cb-fence.cm-md-cb-last": { fontSize: "0.3em", lineHeight: "1", paddingBottom: "1em" },
   ".cm-md-cb-label": { fontFamily: "var(--font-sans)", fontWeight: "500", color: "var(--muted-foreground)", letterSpacing: "0" },
-  ".cm-md-math-preview": { margin: `0 ${GUTTER}` },
+  ".cm-md-math-preview-box": { padding: `0.15rem ${GUTTER} 0.35rem` },
+  ".cm-md-math-preview": { margin: "0" },
 });
 
 export const pageLayoutTheme = EditorView.theme({
@@ -900,6 +1317,19 @@ export const pageLayoutTheme = EditorView.theme({
   "&:not(.cm-focused) .cm-fat-cursor": { display: "none !important", background: "none !important", outline: "none !important" },
 });
 
+/** Counts consecutive copies of single-char `ch` walking outward from `pos` in direction `step` (-1 or +1). */
+function runLength(doc: MdBuild["doc"], pos: number, ch: string, step: -1 | 1): number {
+  let n = 0;
+  let i = pos;
+  while (step < 0 ? i > 0 : i < doc.length) {
+    const c = step < 0 ? doc.sliceString(i - 1, i) : doc.sliceString(i, i + 1);
+    if (c !== ch) break;
+    n++;
+    i += step;
+  }
+  return n;
+}
+
 /** Ctrl/⌘+B, I, E, U: the marks go around the selection, or come off when they're already there. Nothing selected: an empty pair to type in. */
 function togglePair(open: string, close = open) {
   return (view: EditorView): boolean => {
@@ -910,8 +1340,19 @@ function togglePair(open: string, close = open) {
       view.state.changeByRange((r) => {
         const doc = view.state.doc;
         const inside = doc.sliceString(r.from, r.to);
-        if (inside.length >= o + c && inside.startsWith(open) && inside.endsWith(close)) return { changes: [{ from: r.from, to: r.from + o }, { from: r.to - c, to: r.to }], range: EditorSelection.range(r.from, r.to - o - c) };
-        if (r.from >= o && doc.sliceString(r.from - o, r.from) === open && doc.sliceString(r.to, r.to + c) === close) return { changes: [{ from: r.from - o, to: r.from }, { from: r.to, to: r.to + c }], range: EditorSelection.range(r.from - o, r.to - o) };
+        const singleStar = open === "*" && close === "*";
+        const insideMatches =
+          inside.length >= o + c &&
+          inside.startsWith(open) &&
+          inside.endsWith(close) &&
+          (!singleStar || ((inside.match(/^\*+/)?.[0].length ?? 0) % 2 === 1 && (inside.match(/\*+$/)?.[0].length ?? 0) % 2 === 1));
+        if (insideMatches) return { changes: [{ from: r.from, to: r.from + o }, { from: r.to - c, to: r.to }], range: EditorSelection.range(r.from, r.to - o - c) };
+        const outsideMatches =
+          r.from >= o &&
+          doc.sliceString(r.from - o, r.from) === open &&
+          doc.sliceString(r.to, r.to + c) === close &&
+          (!singleStar || (runLength(doc, r.from, "*", -1) % 2 === 1 && runLength(doc, r.to, "*", 1) % 2 === 1));
+        if (outsideMatches) return { changes: [{ from: r.from - o, to: r.from }, { from: r.to, to: r.to + c }], range: EditorSelection.range(r.from - o, r.to - o) };
         return { changes: [{ from: r.from, insert: open }, { from: r.to, insert: close }], range: EditorSelection.range(r.from + o, r.to + o) };
       }),
       { scrollIntoView: true, userEvent: "input" },

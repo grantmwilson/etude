@@ -18,6 +18,7 @@ export interface ChatMeta {
   title: string;
   profile: string;
   busy: boolean;
+  ready?: boolean;
 }
 interface DockState {
   chats: DockedChat[];
@@ -26,6 +27,7 @@ interface DockState {
   slots: Record<string, HTMLElement | null>;
   /** Which chats are in front in their pane (the others keep working out of sight). */
   shown: Record<string, boolean>;
+  focused: string | null;
 }
 
 const KEY = "etude.agent.docked";
@@ -37,7 +39,7 @@ function saved(): DockedChat[] {
   return [];
 }
 
-let state: DockState = { chats: typeof localStorage === "undefined" ? [] : saved(), metas: {}, slots: {}, shown: {} };
+let state: DockState = { chats: typeof localStorage === "undefined" ? [] : saved(), metas: {}, slots: {}, shown: {}, focused: null };
 const subs = new Set<() => void>();
 function set(next: DockState) {
   if (next === state) return;
@@ -49,6 +51,9 @@ function set(next: DockState) {
 const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const useDock = () => useSyncExternalStore(subscribe, () => state);
 export const dockState = () => state;
+export function frontDockedChat({ chats, shown, focused }: DockState) {
+  return chats.find((c) => c.key === focused && shown[c.key]) ?? chats.find((c) => shown[c.key]) ?? null;
+}
 
 // A chat on its way to the Notebook from another screen: the Notebook opens it when it shows.
 let waiting: string[] = [];
@@ -80,7 +85,7 @@ export const dock = {
     const { [key]: _v, ...shown } = state.shown;
     nodes.get(key)?.remove();
     nodes.delete(key);
-    set({ chats: state.chats.filter((c) => c.key !== key), metas, slots, shown });
+    set({ chats: state.chats.filter((c) => c.key !== key), metas, slots, shown, focused: state.focused === key ? null : state.focused });
   },
   /** Chats whose tab is gone (closed in the Notebook) leave. */
   keep(keys: Set<string>) {
@@ -93,12 +98,15 @@ export const dock = {
   },
   setMeta(key: string, meta: ChatMeta) {
     const m = state.metas[key];
-    if (!dock.has(key) || (m && m.title === meta.title && m.profile === meta.profile && m.busy === meta.busy)) return;
+    if (!dock.has(key) || (m && m.title === meta.title && m.profile === meta.profile && m.busy === meta.busy && m.ready === meta.ready)) return;
     set({ ...state, metas: { ...state.metas, [key]: meta } });
   },
   setSlot(key: string, el: HTMLElement | null) {
     if ((state.slots[key] ?? null) === el) return;
     set({ ...state, slots: { ...state.slots, [key]: el } });
+  },
+  setFocused(key: string | null) {
+    if (state.focused !== key) set({ ...state, focused: key });
   },
   setShown(key: string, on: boolean) {
     if (!!state.shown[key] === on) return;
@@ -119,28 +127,33 @@ export function dockNode(key: string): HTMLElement {
   return n;
 }
 
-// ---- dragging between the panel and the Notebook. Each side says what it can take while it's on screen.
+// ---- dragging & opening chats between the right sidebar and Etudex (/agents). Each side says what it can take.
 
 export interface DragStart {
   clientX: number;
   clientY: number;
   button: number;
 }
-interface NotebookSide {
-  /** A panel tab being dragged: the Notebook follows the pointer and, dropped on a pane, calls `taken`. */
+export interface EtudexSide {
+  /** A panel tab being dragged: Etudex follows the pointer and, dropped on a pane, calls `taken`. */
   dragIn(chat: DockedChat, meta: ChatMeta | undefined, e: DragStart, taken: () => void): void;
-  /** A chat opened as a page: a new tab in the focused pane. */
+  /** A chat opened in full-screen Etudex: activates if already open, or opens a tab in the focused pane. */
   open(chat: DockedChat, meta: ChatMeta | undefined): void;
+  /** A side chat (/btw) opened beside an existing docked chat in Etudex. */
+  openBeside?(chat: DockedChat, meta: ChatMeta | undefined, fromConv: string): void;
 }
 interface PanelSide {
-  /** A chat coming back from the Notebook as a tab of the panel. */
+  /** A chat coming back from Etudex as a tab of the right sidebar panel. */
   take(chat: DockedChat): void;
 }
-let notebook: NotebookSide | null = null;
+let etudex: EtudexSide | null = null;
 let panel: PanelSide | null = null;
-export const registerNotebook = (n: NotebookSide | null) => void (notebook = n);
+export const registerEtudex = (e: EtudexSide | null) => void (etudex = e);
+export const etudexSide = () => etudex;
+/** Backwards-compatible alias forwarding to Etudex so existing callers open chats cleanly in /agents. */
+export const registerNotebook = (n: EtudexSide | null) => void (etudex = n);
 export const registerPanel = (p: PanelSide | null) => void (panel = p);
-export const notebookSide = () => notebook;
+export const notebookSide = () => etudex;
 export const panelSide = () => panel;
 
 // ---- the Notebook's chat list talking to a chat that's open in a tab.

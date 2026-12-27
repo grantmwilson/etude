@@ -1,7 +1,7 @@
 // Pane tab strip and tab-group UI for the Notebook screen: custom group colour mixer,
 // collapsible group label chips, and the scrollable tab bar with pinned icons and context menus.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Code2, FileCode2, Loader2, X } from "lucide-react";
+import { Code2, Database, FileCode2, Loader2, X } from "lucide-react";
 import type { NoteSummary } from "@/lib/api";
 import { NoteIcon, NoteIconPicker } from "@/editor/note-icon";
 import { hexToHsv, hsvToHex, useDrag, type Hsv } from "@/components/accent-wheel";
@@ -15,8 +15,6 @@ import { StartTabIcon, isStartTab } from "@/components/note-start";
 import { chatKey, isChatTab, useDock } from "@/lib/agent-dock";
 import { isScreenTab, screenTitle, useScreenRoutes } from "@/lib/screen-tabs";
 import { screenIcon } from "@/components/nav-icons";
-import { AgentAvatar } from "@/components/agent-avatar";
-import { profileFrom, useAgentProfiles } from "@/lib/agent-profiles";
 import { WebTabIcon, isWebTab, useWebTabs, webTitle } from "@/lib/web-tabs";
 import { GROUP_COLORS, groupOf, groupTint, isPinned, type GroupColor, type PaneNode, type TabGroup } from "@/lib/note-layout";
 import { display, isFile, isWeb, tabDisplay } from "./helpers";
@@ -56,6 +54,8 @@ type ClosingGhost = { tid: string; beforeTid: string | null; title: string; pinn
 type OpeningEntry = { startedAt: number; expiresAt: number };
 type PaneTabAnim = {
   prev: TabAnimMeta[];
+  prevTabs: Set<string>;
+  wasActive: boolean;
   unmountedAt: number | null;
   opening: Map<string, OpeningEntry>;
   closing: ClosingGhost[];
@@ -206,7 +206,9 @@ export function TabGroupChip({ g, act, shown }: { g: TabGroup; act: GroupActions
 /** One pane's open pages as tabs in its top bar. Drag a tab to reorder it, to another pane, or to a pane's
  *  edge to split. Middle click or × closes one; right-click has Pin, groups, Split right / Split down.
  *  Pinned tabs are small and first; a group's tabs follow its label and carry its colour. */
-export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, onPick, onClose, onDrag, menu, dragging }: {
+export function NoteTabs({ scope, active = true, pane, node, groupAct, iconAct, tabs, all, current, onPick, onClose, onDrag, menu, dragging }: {
+  scope?: string;
+  active?: boolean;
   pane: string;
   node: PaneNode;
   groupAct: GroupActions;
@@ -220,11 +222,11 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
   menu(id: string): MenuEntry[];
   dragging: string | null;
 }) {
+  const animKey = scope ? `${scope}:${pane}` : pane;
   const { t } = useI18n();
   const by = useMemo(() => new Map(all.map((n) => [n.id, n])), [all]);
   const strip = useRef<HTMLDivElement>(null);
   const docked = useDock();
-  const profiles = useAgentProfiles();
   const webs = useWebTabs();
   const screens = useScreenRoutes();
   const shown = useMemo(
@@ -272,7 +274,7 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
 
   const resolveTab = (tid: string) => {
     const pinned = isPinned(node, tid);
-    const chat = isChatTab(tid) ? (docked.metas[chatKey(tid)] ?? { title: "", profile: "", busy: false }) : null;
+    const chat = isChatTab(tid) ? (docked.metas[chatKey(tid)] ?? { title: "", profile: "", busy: false, ready: false }) : null;
     const web = isWebTab(tid) ? webs[tid] : undefined;
     const screen = isScreenTab(tid) ? (screens[tid] ?? "/") : null;
     const n = by.get(tid) ?? { id: tid, title: screen ? screenTitle(screen) : chat ? chat.title || t("notes.tabs.newChat") : web || isWebTab(tid) ? webTitle(web) : t("notes.tabs.newTab"), kind: "page" as const, icon: null };
@@ -284,25 +286,31 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
     return { tid, title: info.title, pinned: info.pinned, wasOn: tid === current };
   };
 
+  const tabsKey = tabs.join("\n");
   const shownKey = shown.join("\n");
 
   useLayoutEffect(() => {
-    const pendingCleanup = paneTabAnimCleanup.get(pane);
+    const pendingCleanup = paneTabAnimCleanup.get(animKey);
     if (pendingCleanup !== undefined) {
       window.clearTimeout(pendingCleanup);
-      paneTabAnimCleanup.delete(pane);
+      paneTabAnimCleanup.delete(animKey);
     }
     const now = Date.now();
     const curMeta = shown.map(resolveMeta);
-    const existing = paneTabAnim.get(pane);
+    const curTabsSet = new Set(tabs);
+    const existing = paneTabAnim.get(animKey);
     const stale = !existing || (existing.unmountedAt !== null && now - existing.unmountedAt > 1500);
 
-    if (stale || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      paneTabAnim.set(pane, { prev: curMeta, unmountedAt: null, opening: new Map(), closing: [] });
+    // Never play tab open/close animations on initial mount, while backgrounded, or right when entering the room.
+    if (stale || !active || !existing.wasActive || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const hadAnim = !!existing && (existing.opening.size > 0 || existing.closing.length > 0);
+      paneTabAnim.set(animKey, { prev: curMeta, prevTabs: curTabsSet, wasActive: active, unmountedAt: null, opening: new Map(), closing: [] });
+      if (hadAnim) setAnimRev((r) => r + 1);
       return;
     }
 
     existing.unmountedAt = null;
+    existing.wasActive = active;
     let changed = false;
     for (const [id, info] of existing.opening) {
       if (info.expiresAt <= now) {
@@ -320,7 +328,9 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
     const prevSet = new Set(prev.map((x) => x.tid));
     const curSet = new Set(curMeta.map((x) => x.tid));
 
-    const added = curMeta.filter((x) => !prevSet.has(x.tid)).map((x) => x.tid);
+    // Tabs already present in the layout's tab list whose metadata just finished hydrating (e.g. DB notes or
+    // local folder files after reload) are restored tabs, not newly opened tabs — never animate them in.
+    const added = curMeta.filter((x) => !prevSet.has(x.tid) && !existing.prevTabs.has(x.tid)).map((x) => x.tid);
     const nextSurvivorAfter = (fromIdx: number): string | null => {
       for (let j = fromIdx + 1; j < prev.length; j++) {
         if (curSet.has(prev[j].tid)) return prev[j].tid;
@@ -329,7 +339,7 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
     };
     const removed: ClosingGhost[] = [];
     prev.forEach((item, idx) => {
-      if (!curSet.has(item.tid)) {
+      if (!curSet.has(item.tid) && !curTabsSet.has(item.tid)) {
         removed.push({
           tid: item.tid,
           beforeTid: nextSurvivorAfter(idx),
@@ -364,13 +374,14 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
     }
 
     existing.prev = curMeta;
+    existing.prevTabs = curTabsSet;
 
     const schedulePrune = () => {
       if (animTimerRef.current !== null) {
         window.clearTimeout(animTimerRef.current);
         animTimerRef.current = null;
       }
-      const st = paneTabAnim.get(pane);
+      const st = paneTabAnim.get(animKey);
       if (!st) return;
       let soonest = Infinity;
       for (const info of st.opening.values()) soonest = Math.min(soonest, info.expiresAt);
@@ -378,7 +389,7 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
       if (!Number.isFinite(soonest)) return;
       animTimerRef.current = window.setTimeout(() => {
         animTimerRef.current = null;
-        const cur = paneTabAnim.get(pane);
+        const cur = paneTabAnim.get(animKey);
         if (!cur) return;
         const tNow = Date.now();
         for (const [id, info] of cur.opening) {
@@ -394,7 +405,7 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
       if (changed) setAnimRev((r) => r + 1);
       schedulePrune();
     }
-  }, [pane, shownKey, current]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [animKey, tabsKey, shownKey, current, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(
     () => () => {
@@ -402,26 +413,26 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
         window.clearTimeout(animTimerRef.current);
         animTimerRef.current = null;
       }
-      const st = paneTabAnim.get(pane);
+      const st = paneTabAnim.get(animKey);
       if (st) {
         const unmountedAt = Date.now();
         st.unmountedAt = unmountedAt;
-        const prevCleanup = paneTabAnimCleanup.get(pane);
+        const prevCleanup = paneTabAnimCleanup.get(animKey);
         if (prevCleanup !== undefined) window.clearTimeout(prevCleanup);
         // Evict closed panes once past the 1500ms remount handoff grace window.
         paneTabAnimCleanup.set(
-          pane,
+          animKey,
           window.setTimeout(() => {
-            paneTabAnimCleanup.delete(pane);
-            const cur = paneTabAnim.get(pane);
+            paneTabAnimCleanup.delete(animKey);
+            const cur = paneTabAnim.get(animKey);
             if (cur && cur.unmountedAt !== null && Date.now() - cur.unmountedAt >= 1500) {
-              paneTabAnim.delete(pane);
+              paneTabAnim.delete(animKey);
             }
           }, 1800),
         );
       }
     },
-    [pane],
+    [animKey],
   );
 
   // Folding a group tucks its tabs into the label one by one, last first; unfolding deals them back out.
@@ -445,7 +456,8 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
 
   const renderNow = Date.now();
-  const animState = paneTabAnim.get(pane);
+  const rawAnimState = paneTabAnim.get(animKey);
+  const animState = active && rawAnimState?.wasActive ? rawAnimState : undefined;
   const activeClosing = animState && animState.closing.length > 0 ? animState.closing.filter((g) => g.expiresAt > renderNow) : [];
   const shownSet = useMemo(() => new Set(shown), [shown]);
   const groupShownCounts = useMemo(() => {
@@ -548,7 +560,7 @@ export function NoteTabs({ pane, node, groupAct, iconAct, tabs, all, current, on
                     </PopoverContent>
                   </Popover>
                 )}
-                <span className="note-tab-icon" aria-hidden>{chat?.busy ? <Loader2 className="size-3.5 animate-spin" /> : own ? <NoteIcon icon={own} size={18} /> : chat ? <AgentAvatar profile={profileFrom(profiles, chat.profile || null)} size={16} /> : screen ? screenIcon(screen, "size-3.5") : isWebTab(tid) ? <WebTabIcon meta={web} /> : start ? <StartTabIcon /> : isFile(n) && !n.icon ? <FileCode2 className="size-3.5" /> : isWeb(n) && !n.icon ? <Code2 className="size-3.5" /> : <NoteIcon icon={n.icon} size={15} />}</span>
+                <span className="note-tab-icon" aria-hidden>{chat ? (chat.busy ? <Loader2 className="size-3.5 animate-spin text-primary" /> : own ? <NoteIcon icon={own} size={18} /> : <span className={cn("note-tab-chat-dot", on && chat.ready ? "is-warm" : "is-idle")} />) : own ? <NoteIcon icon={own} size={18} /> : screen ? screenIcon(screen, "size-3.5") : isWebTab(tid) ? <WebTabIcon meta={web} /> : start ? <StartTabIcon /> : isFile(n) && !n.icon ? <FileCode2 className="size-3.5" /> : isWeb(n) && !n.icon ? <Code2 className="size-3.5" /> : n.kind === "database" && !n.icon ? <Database className="size-3.5" /> : <NoteIcon icon={n.icon} size={15} />}</span>
                 <span className={cn("note-tab-title min-w-0 flex-1 truncate", !n.title.trim() && "text-muted-foreground")}>{title}</span>
                 <button
                   type="button"

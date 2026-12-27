@@ -14,6 +14,9 @@ import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ChevronDown, Columns2, Copy, Trash2 } from "lucide-react";
 import { COLORS, FONTS, SIZES } from "./note-style";
 import { BLOCK_MENU_EVENT, type BlockMenuDetail } from "./note-handle";
+import { IMAGE_WIDTH_PRESETS, normalizeImageWidth, presetWidthPx } from "./image-resize-math";
+import { RESIZABLE_BLOCK_TYPES } from "./note-block-resize";
+import { cssZoom } from "@/lib/pane-zoom";
 import { cn } from "@/lib/utils";
 import { intlLocale, useI18n } from "@/lib/i18n";
 import { EXIT_MS, usePresence, useRetainedValue, type PresenceProps } from "@/lib/motion-presence";
@@ -168,18 +171,18 @@ export function AlignButton({ editor }: { editor: Editor }) {
 type PMNode = NonNullable<ReturnType<Editor["state"]["doc"]["nodeAt"]>>;
 type Cmd = (c: ChainedCommands) => ChainedCommands;
 /**
- * `kind` is what a list item becomes; text kinds (`then`) first make the item plain text, in place. `toggle` marks the
+ * `kind` is what a list item becomes; text kinds (`after`) first make the item plain text, in place. `toggle` marks the
  * toggles: a line becomes one taking in its section (a heading's), a toggle just changes size.
  */
-const TURN_INTO: { id: string; labelKey: string; level?: number; glyph: string; kind: TurnKind; cmd: Cmd; then?: Cmd; toggle?: ToggleLevel; on(n: PMNode): boolean }[] = [
+const TURN_INTO: { id: string; labelKey: string; level?: number; glyph: string; kind: TurnKind; cmd: Cmd; after?: Cmd; toggle?: ToggleLevel; on(n: PMNode): boolean }[] = [
   { id: "p", labelKey: "notes.editor.block.text", glyph: "¶", kind: "text", cmd: (c) => c.setParagraph(), on: (n) => n.type.name === "paragraph" },
-  ...([1, 2, 3] as const).map((level) => ({ id: `h${level}`, labelKey: "notes.editor.block.heading", level, glyph: `H${level}`, kind: "text" as const, cmd: (c: ChainedCommands) => c.setHeading({ level }), then: (c: ChainedCommands) => c.setHeading({ level }), on: (n: PMNode) => n.type.name === "heading" && n.attrs.level === level })),
+  ...([1, 2, 3] as const).map((level) => ({ id: `h${level}`, labelKey: "notes.editor.block.heading", level, glyph: `H${level}`, kind: "text" as const, cmd: (c: ChainedCommands) => c.setHeading({ level }), after: (c: ChainedCommands) => c.setHeading({ level }), on: (n: PMNode) => n.type.name === "heading" && n.attrs.level === level })),
   { id: "ul", labelKey: "notes.editor.block.bulletList", glyph: "•", kind: "bulletList", cmd: (c) => c.toggleBulletList(), on: (n) => n.type.name === "bulletList" },
   { id: "ol", labelKey: "notes.editor.block.orderedList", glyph: "1.", kind: "orderedList", cmd: (c) => c.toggleOrderedList(), on: (n) => n.type.name === "orderedList" },
   { id: "todo", labelKey: "notes.editor.block.todoList", glyph: "☐", kind: "taskList", cmd: (c) => c.toggleTaskList(), on: (n) => n.type.name === "taskList" },
-  { id: "quote", labelKey: "notes.editor.block.quote", glyph: "❝", kind: "text", cmd: (c) => c.toggleBlockquote(), then: (c) => c.toggleBlockquote(), on: (n) => n.type.name === "blockquote" },
-  { id: "code", labelKey: "notes.editor.block.code", glyph: "</>", kind: "text", cmd: (c) => c.toggleCodeBlock(), then: (c) => c.toggleCodeBlock(), on: (n) => n.type.name === "codeBlock" && !isPseudocode(n.attrs.language) },
-  { id: "pseudocode", labelKey: "notes.editor.block.pseudocode", glyph: "ƒ", kind: "text", cmd: (c) => c.setCodeBlock({ language: "pseudocode" }), then: (c) => c.setCodeBlock({ language: "pseudocode" }), on: (n) => n.type.name === "codeBlock" && isPseudocode(n.attrs.language) },
+  { id: "quote", labelKey: "notes.editor.block.quote", glyph: "❝", kind: "text", cmd: (c) => c.toggleBlockquote(), after: (c) => c.toggleBlockquote(), on: (n) => n.type.name === "blockquote" },
+  { id: "code", labelKey: "notes.editor.block.code", glyph: "</>", kind: "text", cmd: (c) => c.toggleCodeBlock(), after: (c) => c.toggleCodeBlock(), on: (n) => n.type.name === "codeBlock" && !isPseudocode(n.attrs.language) },
+  { id: "pseudocode", labelKey: "notes.editor.block.pseudocode", glyph: "ƒ", kind: "text", cmd: (c) => c.setCodeBlock({ language: "pseudocode" }), after: (c) => c.setCodeBlock({ language: "pseudocode" }), on: (n) => n.type.name === "codeBlock" && isPseudocode(n.attrs.language) },
   { id: "toggle", labelKey: "notes.editor.block.toggle", glyph: "▸", kind: "text", cmd: (c) => c, toggle: null, on: (n) => n.type.name === "details" && !toggleLevel(n) },
   ...([1, 2, 3] as const).map((level) => ({ id: `th${level}`, labelKey: "notes.editor.block.toggleHeading", level, glyph: `▸H${level}`, kind: "text" as const, cmd: (c: ChainedCommands) => c, toggle: level, on: (n: PMNode) => n.type.name === "details" && toggleLevel(n) === level })),
 ];
@@ -189,7 +192,7 @@ function turnToggle(editor: Editor, pos: number, node: PMNode, t: (typeof TURN_I
   if (node.type.name === "details") {
     if (t.toggle !== undefined) return setToggleAt(editor, pos, t.toggle);
     if (!untoggle(editor, pos)) return;
-    return turnBlock(editor, t.kind, t.cmd, undefined, t.then);
+    return turnBlock(editor, t.kind, t.cmd, undefined, t.after);
   }
   turnLineToToggle(editor, t.toggle ?? null);
 }
@@ -224,6 +227,7 @@ type BlockMenuSnapshot = {
   textish: boolean;
   turns: typeof TURN_INTO;
   inColumns: boolean;
+  colW: number;
 };
 
 export function BlockMenu({ editor }: { editor: Editor }) {
@@ -252,7 +256,12 @@ export function BlockMenu({ editor }: { editor: Editor }) {
       // Toggles turn from and into lines of text (and each other), not lists or quotes.
       const turns = TURN_INTO.filter((turn) => turn.toggle === undefined || isToggle || (liveNode.isTextblock && !isItem));
       const inColumns = parent.type.name === "column";
-      liveSnap = { pos: at.pos, x: at.x, y: at.y, node: liveNode, kindOf, isItem, isToggle, textish, turns, inColumns };
+      const dom = editor.view.nodeDOM(at.pos);
+      const colW =
+        dom && dom.nodeType === 1
+          ? (dom as HTMLElement).getBoundingClientRect().width / (cssZoom(dom as HTMLElement) || 1) || 720
+          : 720;
+      liveSnap = { pos: at.pos, x: at.x, y: at.y, node: liveNode, kindOf, isItem, isToggle, textish, turns, inColumns, colW };
     }
   }
   const hasLive = Boolean(liveSnap);
@@ -288,7 +297,7 @@ export function BlockMenu({ editor }: { editor: Editor }) {
   const snap = useRetainedValue(liveSnap, bmPresence.mounted);
 
   if (!bmPresence.mounted || !snap) return null;
-  const { pos, x, y, node, kindOf, isItem, isToggle, textish, turns, inColumns } = snap;
+  const { pos, x, y, node, kindOf, isItem, isToggle, textish, turns, inColumns, colW } = snap;
   const done = () => setAt(null);
   const run = (f: () => void) => () => {
     if (!at) return;
@@ -310,7 +319,7 @@ export function BlockMenu({ editor }: { editor: Editor }) {
               const on = turn.on(kindOf);
               const label = turn.level !== undefined ? t(turn.labelKey, { level: turn.level }) : t(turn.labelKey);
               return (
-                <button key={turn.id} type="button" title={label} aria-pressed={on} onMouseDown={stop} onClick={run(() => (selectInside(editor, pos), on ? undefined : isToggle || turn.toggle !== undefined ? turnToggle(editor, pos, node, turn) : node.isTextblock || isItem ? turnBlock(editor, turn.kind, turn.cmd, undefined, turn.then) : turn.cmd(editor.chain().focus()).run()))} className={cn("note-bm-turn", on && "is-on")}>
+                <button key={turn.id} type="button" title={label} aria-pressed={on} onMouseDown={stop} onClick={run(() => (selectInside(editor, pos), on ? undefined : isToggle || turn.toggle !== undefined ? turnToggle(editor, pos, node, turn) : node.isTextblock || isItem ? turnBlock(editor, turn.kind, turn.cmd, undefined, turn.after) : turn.cmd(editor.chain().focus()).run()))} className={cn("note-bm-turn", on && "is-on")}>
                   <span className="note-bm-glyph">{turn.glyph}</span>
                   <span className="truncate">{label}</span>
                 </button>
@@ -363,6 +372,79 @@ export function BlockMenu({ editor }: { editor: Editor }) {
           <div className="note-bm-sep" />
         </>
       )}
+      {(node.type.name === "image" || RESIZABLE_BLOCK_TYPES.has(node.type.name)) && (() => {
+        const isResizableBlock = RESIZABLE_BLOCK_TYPES.has(node.type.name);
+        const curAlign = node.attrs.align ?? "left";
+        const savedW = normalizeImageWidth(node.attrs.width);
+        const curPct = savedW != null ? Math.round((Math.min(colW, savedW) / Math.max(1, colW)) * 100) : 100;
+        const minW = node.type.name === "mathBlock" ? 160 : 180;
+        const patchNode = (patch: Record<string, unknown>) => {
+          if (pos < 0 || pos >= editor.state.doc.content.size) return;
+          const live = editor.state.doc.nodeAt(pos);
+          if (!live || live.type !== node.type) return;
+          const tr = editor.state.tr.setNodeMarkup(pos, undefined, { ...live.attrs, ...patch });
+          try {
+            tr.setSelection(NodeSelection.create(tr.doc, pos));
+          } catch {}
+          editor.view.dispatch(tr);
+          editor.view.focus();
+          window.dispatchEvent(new Event("etude:note-img-layout"));
+        };
+        return (
+          <>
+            <div className="note-fmt-head">{t("notes.editor.blockMenu.align")}</div>
+            <div className="note-bm-aligns">
+              {ALIGNS.slice(0, 3).map((a) => {
+                const aLabel = t(`notes.editor.format.align.${a.id}`);
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    title={aLabel}
+                    aria-label={aLabel}
+                    aria-pressed={curAlign === a.id}
+                    onMouseDown={stop}
+                    onClick={run(() => patchNode({ align: a.id === "left" ? null : a.id }))}
+                    className={cn("note-bm-align", curAlign === a.id && "is-on")}
+                  >
+                    <a.Icon className="size-4" />
+                  </button>
+                );
+              })}
+            </div>
+            {isResizableBlock && (
+              <>
+                <div className="note-fmt-head">{t("notes.editor.format.sizeHeading")}</div>
+                <div className="note-bm-aligns">
+                  {IMAGE_WIDTH_PRESETS.map((pct) => {
+                    const label = t("notes.editor.image.widthPercent", { percent: pct });
+                    const active = Math.abs(curPct - pct) <= 2;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        title={label}
+                        aria-label={label}
+                        aria-pressed={active}
+                        onMouseDown={stop}
+                        onClick={run(() => {
+                          const rawW = presetWidthPx(pct, colW, null);
+                          const nextW = rawW == null ? null : Math.min(Math.round(colW), Math.max(minW, rawW));
+                          patchNode({ width: nextW });
+                        })}
+                        className={cn("note-bm-align text-[12px] font-medium tabular-nums", active && "is-on")}
+                      >
+                        {pct}%
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            <div className="note-bm-sep" />
+          </>
+        );
+      })()}
       {!inColumns && !isItem && node.type.name !== "columns" &&
         item(t("notes.editor.blockMenu.twoColumns"), Columns2, () => {
           const tr = editor.state.tr;

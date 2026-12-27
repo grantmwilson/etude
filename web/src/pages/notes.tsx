@@ -1,154 +1,57 @@
-// Notes (beta): a tree of pages on the left, the open page on the right. Every change saves on its own
-// (a short pause after you stop typing, and when you leave the page). On a phone the tree is the list
-// screen and a page opens on its own.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-import { ChevronRight, Code2, FileCode2, FilePlus2, FolderInput, FolderPlus, GraduationCap, Loader2, MoreHorizontal, PenTool, Plus, RotateCw, SquareKanban } from "lucide-react";
-import type { NoteLinkOptions, PageRef } from "@/editor/note-link";
-import { isLocal } from "@/lib/transport";
-import { jsonFetch } from "@/lib/http";
-import { fmtFixedPercent, fmtNumber, t as tr, useI18n } from "@/lib/i18n";
-import { NoteSaver, type SaveHooks as SaverHooks, type SaveState } from "@/lib/note-saver";
-import { api, ApiError, isFsId, type FolderStamps, type ViewTarget, type ViewCommand, type CanvasScene, type KanbanBoard, type Note, type NoteDoc, type NoteLook, type NoteSummary } from "@/lib/api";
-import { appPath, navigate } from "@/lib/router";
+import { ChevronsRight, Code2, Database, FileCode2, FilePlus2, FolderInput, FolderPlus, PenTool, Plus, SquareKanban } from "lucide-react";
+import { t as tr, useI18n } from "@/lib/i18n";
+import { api, type Note } from "@/lib/api";
+import { navigate } from "@/lib/router";
 import { usePhone } from "@/lib/phone";
-import type { NoteEditorHandle } from "@/editor/note-editor";
-import { merge3, mergeDocs } from "../../../src/core/doc-merge.ts";
-import { holdReload } from "@/lib/live-reload";
-import { kanbanChanged } from "@/editor/kanban-board";
+import { clearLatestBoard } from "@/editor/kanban-board";
+import { NotionImportDialog } from "@/components/notion-import-dialog";
+import { CreateDatabaseDialog } from "@/editor/database/setup";
 import { uploadPdf } from "@/editor/note-embed";
-import { copyPath, diskPath, FolderSyncDialog, fsAncestors, fsParent, LocalMediaView, LocalOtherView, OpenFolderDialog } from "@/components/local-files";
+import { FolderSyncDialog, OpenFolderDialog } from "@/components/local-files";
 import { isTextFile } from "../../../src/core/text-files.ts";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { Action } from "@/components/ui/workspace";
 import { cn } from "@/lib/utils";
 import { ShareCtx, ShareDialog, ShareInvites, useShareStatus, type ShareCtxValue } from "@/components/note-share";
 import { openPresence, usePresencePoll } from "@/lib/presence";
 import { shareApi } from "@/lib/share";
-import { registerNotesActions, setNotesPagesOpen, setNotesView, useNotesSlot } from "@/lib/sidebar-slot";
-import { NoteStart, StartTabIcon, isStartTab, newStartTab, startShortcut } from "@/components/note-start";
-import { reportView, setViewHandler } from "@/lib/view-remote";
-import { OPEN_NOTE_EVENT, type OpenNoteDetail } from "@/components/agent-rich";
-import { chatKey, chatTabId, dock, dockState, isChatTab, registerNotebook, requestChat, takeWaiting, type ChatMeta, type DockedChat } from "@/lib/agent-dock";
-import { isScreenTab, registerScreenOpener, screenTabs, screenOf, useScreenRoutes, type ScreenOpen } from "@/lib/screen-tabs";
-import { chatToPanel } from "@/components/agent-panel";
-import { useNoteTreeDrag, type Placement } from "@/components/note-tree-drag";
-import { useScreenLines } from "@/lib/screen";
-import { inAskPanel, tabShortcut, type TabShortcut } from "@/lib/tab-keys";
-import { WEB_HOME, WebLayer, WebPage, canWebTabs, focusAddress, isWebTab, linksInTabs, useWebSettings, webBridge, webTabOfGuest, webTabs, webTitle } from "@/lib/web-tabs";
-import { activate, dropPage, closeTab as closeLayoutTab, count, editGroup, findPane, focus as focusLayout, focusedPane, GROUP_COLORS, groupOf, isGroupColor, groupTabs, isPinned, MAX_PANES, moveGroup, moveTab, newGroupId, nextZoom, openIn, openSplit, panes, paneZoom, pinTab, prune, rects, renameTab, setPaneZoom, setRatio, setTabIcon, tabToEnd, ungroup, ungroupTab, type GroupColor, type Layout, type LayoutNode, type PaneNode, type Rect, type Side, type TabDrop, type TabGroup } from "@/lib/note-layout";
-import { anchorAt, keepAnchor, ownZoom, PaneIdCtx, wheelFactor, zoomKey, type ZoomBy } from "@/lib/pane-zoom";
-import { capturePaneScroll, primaryScroller, startScrollRestore, tabScroll, tabScrollKey } from "@/lib/tab-scroll";
-import { canOpenWindows, openNewWindow, windowStore } from "@/lib/window-store";
-import {
-  buildCrumbs,
-  buildTree,
-  diskRows,
-  display,
-  tabDisplay,
-  GROUP_DRAG,
-  hitTabDrop,
-  isFile,
-  isFolder,
-  isKanban,
-  isWeb,
-  LAYOUT_KEY,
-  loadLayout,
-  loadOpenSet,
-  OPEN_KEY,
-  stampsDiffer,
-  type Disk,
-  type PanelDrop,
-  type TabDragView,
-  type Tree,
-} from "./notes/helpers";
-import { TreeRow, type MenuEntry, type RenameProps, type SelectProps, type TabMode } from "./notes/tree";
-import { groupLabel, NoteTabs, type GroupActions, type IconActions } from "./notes/note-tabs";
-import {
-  CanvasView,
-  ChatPage,
-  FileView,
-  FolderView,
-  KanbanNoteView,
-  NewFileDialog,
-  NotePlusCtx,
-  NoteTabsCtx,
-  PageView,
-  PdfNoteView,
-  ScreenPane,
-  WebNoteView,
-  type FileLink,
-} from "./notes/views";
+import { registerNotesActions, setNotesPagesOpen, toggleSidebarDrawer, useDockedDrawer, useNotesSlot } from "@/lib/sidebar-slot";
+import { computeNotebookStatus, setNotebookStatus } from "@/lib/workbench-status";
+import { shouldShowPaneTabs } from "@/lib/workbench-nav";
+import { FirstNote, newStartTab } from "@/components/note-start";
+import { openScreen } from "@/lib/screen-tabs";
+import { useNoteTreeDrag } from "@/components/note-tree-drag";
+import { WebLayer, canWebTabs, isWebTab } from "@/lib/web-tabs";
+import { closeTab as closeLayoutTab, count, findPane, openIn, panes, paneZoom, rects, setRatio, type Layout } from "@/lib/note-layout";
+import { tabScroll } from "@/lib/tab-scroll";
+import { display, isFolder, OPEN_KEY } from "./notes/helpers";
+import { NotebookDrawer } from "./notes/notebook-drawer";
+import { VirtualTreeList } from "./notes/tree";
+import { NoteTabs } from "./notes/note-tabs";
+import { NewFileDialog } from "./notes/views";
+import { createNoteCache } from "./notes/note-cache";
+import { NotePane, RetryNotebook, startActions, type PaneCtx } from "./notes/note-pane";
+import { notebookWrites } from "./notes/use-note-saver";
+import { useWorkspaceLayout, useWorkspaceNavigation } from "./notes/use-workspace-layout";
+import { useNotebookTree } from "./notes/use-notebook-tree";
+import { useNoteActions } from "./notes/use-note-actions";
+import { useTabDrag } from "./notes/use-tab-drag";
+import { useTabMenus } from "./notes/use-tab-menus";
+import { useWorkspaceZoom } from "./notes/use-workspace-zoom";
+import { useNotebookView } from "./notes/use-notebook-view";
 
 export { titleHint } from "./notes/views";
 
-const SAVE_MS = 600;
-
-function renderSlots(template: string, slots: Record<string, React.ReactNode>): React.ReactNode {
-  return template.split(/(\0[a-z]+\0)/g).map((p, i) =>
-    p.startsWith("\0") && p.endsWith("\0") ? <Fragment key={i}>{slots[p.slice(1, -1)]}</Fragment> : p,
-  );
-}
-
-// ---------------------------------------------------------------- saving
-
-type SavePatch = { title?: string; pageTitle?: string | null; doc?: NoteDoc; scene?: CanvasScene; content?: string; board?: KanbanBoard };
-type SaveHooks = SaverHooks<Note, SavePatch>;
-
-/** Keeps a page's edits and writes them a moment after the last one, or at once on flush. Only one write runs at a time so slow saves never collide with themselves. */
-function useSaver(id: string | null, onSaved: (n: Note, sent: SavePatch) => void, hooks?: React.MutableRefObject<SaveHooks>) {
-  const [state, setState] = useState<SaveState>("saved");
-  const saved = useRef(onSaved);
-  saved.current = onSaved;
-  const saverRef = useRef<NoteSaver<Note, SavePatch> | null>(null);
-  if (!saverRef.current) {
-    saverRef.current = new NoteSaver<Note, SavePatch>({
-      debounceMs: SAVE_MS,
-      save: async (target, patch, opts) => {
-        // Use keepalive on unload/hide when payload fits safely under the browser 64 KiB keepalive cap.
-        if (opts?.keepalive && new TextEncoder().encode(JSON.stringify(patch)).byteLength < 56_000) {
-          const { res, data } = await jsonFetch<Note & { error?: string }>("PATCH", `/api/notes/${encodeURIComponent(target)}`, patch, { keepalive: true });
-          if (!res.ok) throw new ApiError(data?.error ?? res.statusText, res.status);
-          return data as Note;
-        }
-        return api.updateNote(target, patch);
-      },
-      onSaved: (n, sent) => saved.current(n, sent),
-      onError: (e) => toast.error(tr("notes.toast.saveFailed", { error: (e as Error).message })),
-      onStateChange: setState,
-      getHooks: () => hooks?.current,
-    });
-    saverRef.current.setTarget(id);
-  }
-  const saver = saverRef.current;
-  // Switching pages: hand off what's left of the old one before moving to the new id.
-  useEffect(() => {
-    saver.setTarget(id);
-  }, [id, saver]);
-  useEffect(() => {
-    saver.revive();
-    const onPageHide = () => void saver.flush({ keepalive: true });
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") void saver.flush({ keepalive: true });
-    };
-    window.addEventListener("pagehide", onPageHide);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      document.removeEventListener("visibilitychange", onVisibility);
-      void saver.dispose();
-    };
-  }, [saver]);
-  const queue = useCallback((patch: SavePatch) => saver.queue(patch), [saver]);
-  const flush = useCallback(() => saver.flush(), [saver]);
-  const busy = useCallback(() => saver.busy(), [saver]);
-  const has = useCallback((target: string) => saver.has(target), [saver]);
-  const repending = useCallback((patch: SavePatch, target?: string) => saver.repending(patch, target), [saver]);
-  // A new build of the app waits for this page's edits to be written before the window reloads.
-  useEffect(() => holdReload(busy), [busy]);
-  return { queue, flush, state, busy, has, repending };
+// The pane already restored its scroll before the selected tab is reflected in the address.
+function syncNotebookUrl(id: string | null) {
+  const { scrollX: left, scrollY: top } = window;
+  navigate(id ? `/notes?id=${encodeURIComponent(id)}` : "/notes", { replace: true, top: true });
+  if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({ top, left, behavior: "instant" });
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
@@ -175,1116 +78,105 @@ async function importPicked(files: FileList, parentId: string | null) {
   return api.importNotes(texts, media, parentId, pdfs);
 }
 
-// ---------------------------------------------------------------- a pane
-
-/** What every pane needs from the screen. */
-/** Creates a fresh docked blank AI chat tab and registers it with the dock. */
-function newBlankChat() {
-  const key = Math.random().toString(36).slice(2, 9);
-  dock.add({ key, conv: null });
-  return chatTabId(key);
+/** Leaf subscriber keeping Notebook's open-document count synced independently for the sidebar badge. */
+function NotebookStatusSync({ layout }: { layout: Layout }) {
+  useEffect(() => {
+    setNotebookStatus(computeNotebookStatus(layout));
+  }, [layout]);
+  return null;
 }
 
-type PaneCtx = {
-  phone: boolean;
-  list: NoteSummary[] | null;
-  /** `list`, and the pinned and lately opened files of folders the tree doesn't list: what the start page shows. */
-  startList: NoteSummary[] | null;
-  byId: Map<string, NoteSummary>;
-  byIdRef: React.MutableRefObject<Map<string, NoteSummary>>;
-  tree: Tree;
-  listRef: React.MutableRefObject<NoteSummary[] | null>;
-  primed: Map<string, Note>;
-  getCachedNote(id: string): Note | undefined;
-  cacheNote(n: Note): void;
-  patchCache(id: string, patch: SavePatch): void;
-  evictNote(id: string): void;
-  bumps: Record<string, number>;
-  flushers: Set<() => Promise<void>>;
-  captureScroll: Map<string, () => void>;
-  patchRow(id: string, p: Partial<NoteSummary>): void;
-  /** A new name, as typing one in the sidebar gives: a file on this computer is renamed on disk and its tabs follow. */
-  renameNote(id: string, title: string): void;
-  pick(pane: string, id: string, mode?: "replace" | "new" | "background"): void;
-  focus(pane: string): void;
-  /** A pane's zoom: a step in (1), out (-1), or back to 100% (0). */
-  zoom(pane: string, by: ZoomBy): void;
-  missing(pane: string, id: string): void;
-  add(parentId: string | null, kind?: "page" | "canvas" | "file" | "web" | "kanban", title?: string, unique?: boolean): Promise<void>;
-  addFolder(parentId: string | null): Promise<void>;
-  setKind(n: NoteSummary, kind: "page" | "folder"): Promise<void>;
-  setOpen(id: string, on: boolean): void;
-  reload(): Promise<void>;
-  importVault(): void;
-  /** Open a folder from this computer (not there in the web edition or on a phone). */
-  openFolder?: () => void;
-  addTutorial(): void;
-  importMd(): void;
-  pickPdf(parentId: string | null): void;
-  newFile(): void;
-  setPinned(ids: string[], on: boolean): Promise<void>;
-  createFromStart(pane: string, title: string, newTab: boolean): Promise<void>;
-};
+export function DraftRecovery() {
+  const pages = useSyncExternalStore(notebookWrites.subscribe, notebookWrites.failedDetachedDrafts);
+  const { detachedEditorDrafts } = notebookWrites;
+  const embedded = useSyncExternalStore(detachedEditorDrafts.subscribe, detachedEditorDrafts.getSnapshot);
+  const drafts = [...pages, ...embedded];
+  if (!drafts.length) return null;
 
-/** One open page and its own top bar, editor and saving. With one pane it scrolls with the window, as before. */
-function NotePane({ pane, noteId, tabs, ctx, focused, activePane, multi, zoom, strip, plus }: {
-  pane: string;
-  noteId: string | null;
-  tabs: string[];
-  ctx: PaneCtx;
-  focused: boolean;
-  activePane: boolean;
-  multi: boolean;
-  zoom: number;
-  strip: React.ReactNode;
-  plus: React.ReactNode;
-}) {
-  const { t: tr } = useI18n();
-  const { list, tree, phone } = ctx;
-  const screenRoutes = useScreenRoutes();
-  const paneRef = useRef<HTMLElement>(null);
-  const [note, setNote] = useState<Note | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadingSlow, setLoadingSlow] = useState(false);
-  const [retryNonce, setRetryNonce] = useState(0);
-  const bump = noteId ? (ctx.bumps[noteId] ?? 0) : 0;
-  const seen = useRef<{ id: string | null; bump: number; retry: number }>({ id: null, bump: 0, retry: 0 });
-  const isNoteTab = !!noteId && !isStartTab(noteId) && !isChatTab(noteId) && !isWebTab(noteId) && !isScreenTab(noteId);
-  // Instant tab switching: if this note was already opened or primed in this session, render it on frame 0
-  // while revalidating in the background instead of blanking the pane over network latency.
-  const loaded = isNoteTab
-    ? (note && note.id === noteId ? note : (ctx.primed.get(noteId) ?? ctx.getCachedNote(noteId) ?? null))
-    : null;
+  async function copy(draft: typeof drafts[number]) {
+    try {
+      await navigator.clipboard.writeText(await draft.copyText());
+      toast.success(tr("settings.common.copied"));
+    } catch (error) {
+      toast.error(tr("settings.common.copyFailed"), { description: String(error) });
+    }
+  }
 
-  // The page as this pane last read or wrote it: its time and body, the base for merging a save made somewhere else.
-  const base = useRef<{ id: string; updated: string; doc: NoteDoc } | null>(null);
-  // Boards, files, web files and canvases: when this pane last read or wrote one, and a count that opens the view
-  // again on a version saved somewhere else.
-  const stamp = useRef<{ id: string; updated: string } | null>(null);
-  const [rev, setRev] = useState(0);
-  // A file on this computer: its text as this pane last read or wrote it, the base for putting together what was
-  // typed here and what another program wrote to the file meanwhile.
-  const fileText = useRef<{ id: string; text: string } | null>(null);
-  const noteIdRef = useRef(noteId);
-  noteIdRef.current = noteId;
-  // Per-target snapshots kept while a note is active or still draining in handover, so conflict merges after a page switch keep their own base.
-  const bases = useRef(new Map<string, { updated: string; doc?: NoteDoc; text?: string }>());
-  const edRef = useRef<NoteEditorHandle | null>(null);
-  const hooks = useRef<SaveHooks>({});
-  const saver = useSaver(
-    noteId,
-    (n, sent) => {
-      ctx.cacheNote(n);
-      const prev = bases.current.get(n.id);
-      bases.current.set(n.id, {
-        updated: n.updated,
-        doc: n.kind === "page" ? (n.doc ?? sent.doc ?? prev?.doc) : prev?.doc,
-        text: typeof n.content === "string" ? n.content.replace(/\r\n/g, "\n") : prev?.text,
-      });
-      if (base.current?.id === n.id) base.current = { id: n.id, updated: n.updated, doc: n.doc ?? sent.doc ?? base.current.doc };
-      if (stamp.current?.id === n.id) stamp.current = { id: n.id, updated: n.updated };
-      if (fileText.current?.id === n.id && typeof n.content === "string") fileText.current = { id: n.id, text: n.content.replace(/\r\n/g, "\n") };
-      ctx.patchRow(n.id, { title: n.title, updated: n.updated, ...(n.local ? { local: n.local } : {}) });
-    },
-    hooks,
-  );
-  const queueSave = useCallback(
-    (id: string, patch: SavePatch) => {
-      ctx.patchCache(id, patch);
-      saver.queue(patch);
-    },
-    [ctx.patchCache, saver.queue],
-  );
-  useEffect(() => {
-    if (loaded && loaded.kind === "page") {
-      const savedBase = saver.has(loaded.id) ? bases.current.get(loaded.id) : undefined;
-      base.current = { id: loaded.id, updated: savedBase?.updated ?? loaded.updated, doc: savedBase?.doc ?? loaded.doc };
-    }
-  }, [loaded, saver.has]);
-  useEffect(() => {
-    if (loaded && loaded.kind !== "page") {
-      const savedBase = saver.has(loaded.id) ? bases.current.get(loaded.id) : undefined;
-      stamp.current = { id: loaded.id, updated: savedBase?.updated ?? loaded.updated };
-    }
-  }, [loaded, saver.has]);
-  useEffect(() => {
-    if (loaded?.local && typeof loaded.content === "string") {
-      const savedBase = saver.has(loaded.id) ? bases.current.get(loaded.id) : undefined;
-      fileText.current = { id: loaded.id, text: savedBase?.text ?? loaded.content.replace(/\r\n/g, "\n") };
-    }
-  }, [loaded, saver.has]);
-  useEffect(() => {
-    if (!loaded) return;
-    if (loaded.local) {
-      const row = ctx.byIdRef.current.get(loaded.id);
-      if (row?.local && row.local.pageTitle !== loaded.local.pageTitle) {
-        const local = { ...row.local };
-        if (loaded.local.pageTitle) local.pageTitle = loaded.local.pageTitle;
-        else delete local.pageTitle;
-        ctx.patchRow(loaded.id, { local });
-      }
-    }
-    if (!saver.has(loaded.id)) {
-      bases.current.set(loaded.id, {
-        updated: loaded.updated,
-        doc: loaded.kind === "page" ? loaded.doc : undefined,
-        text: loaded.local && typeof loaded.content === "string" ? loaded.content.replace(/\r\n/g, "\n") : undefined,
-      });
-    }
-    for (const k of bases.current.keys()) if (k !== loaded.id && !saver.has(k)) bases.current.delete(k);
-  }, [loaded, saver.has]);
-  /** Puts the newest saved page in the editor with this pane's unsaved edits merged in. Returns the body to write, or null when nothing of ours is left to save. */
-  const takeTheirs = useCallback((latest: Note): NoteDoc | null => {
-    const ed = edRef.current;
-    const b = base.current;
-    if (!ed || !b || b.id !== latest.id) return null;
-    const theirs = ed.normalize(latest.doc);
-    const mine = ed.json();
-    const { doc, conflicts } = mergeDocs(ed.normalize(b.doc) as any, mine as any, theirs as any);
-    const merged = doc as NoteDoc;
-    if (JSON.stringify(merged) !== JSON.stringify(mine)) ed.replace(merged);
-    base.current = { id: latest.id, updated: latest.updated, doc: theirs };
-    bases.current.set(latest.id, { updated: latest.updated, doc: theirs });
-    if (conflicts) toast(tr("notes.toast.pageConflict"));
-    return JSON.stringify(merged) === JSON.stringify(theirs) ? null : merged;
-  }, []);
-  useEffect(() => {
-    if (!isNoteTab || !noteId) {
-      setNote(null);
-      setLoadError(null);
-      setLoadingSlow(false);
-      return;
-    }
-    const p = ctx.primed.get(noteId);
-    if (p) {
-      ctx.primed.delete(noteId);
-      ctx.cacheNote(p);
-      seen.current = { id: noteId, bump, retry: retryNonce };
-      setNote(p);
-      setLoadError(null);
-      setLoadingSlow(false);
-      return;
-    }
-    const cached = ctx.getCachedNote(noteId) ?? (note?.id === noteId ? note : null);
-    if (cached && note?.id !== noteId) setNote(cached);
-    if (seen.current.id === noteId && seen.current.bump === bump && seen.current.retry === retryNonce && note?.id === noteId) return;
-    seen.current = { id: noteId, bump, retry: retryNonce };
-    setLoadError(null);
-    let live = true;
-    let slowTimer: number | null = null;
-    if (!cached) {
-      setLoadingSlow(false);
-      slowTimer = window.setTimeout(() => {
-        if (live) setLoadingSlow(true);
-      }, 180);
-    } else {
-      setLoadingSlow(false);
-    }
-    let activeCtrl: AbortController | null = null;
-    let retryTimer: number | null = null;
-    const fetchOnce = async (): Promise<Note> => {
-      const ctrl = new AbortController();
-      activeCtrl = ctrl;
-      let timedOut = false;
-      const timer = window.setTimeout(() => {
-        timedOut = true;
-        ctrl.abort();
-      }, 10_000);
-      try {
-        return await api.note(noteId, { signal: ctrl.signal });
-      } catch (e) {
-        if (timedOut) throw new Error(tr("market.error.requestFailed"));
-        throw e;
-      } finally {
-        window.clearTimeout(timer);
-        if (activeCtrl === ctrl) activeCtrl = null;
-      }
-    };
-    const load = async () => {
-      let lastErr: unknown = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (!live) return;
-        try {
-          const fresh = await fetchOnce();
-          if (!live) return;
-          if (slowTimer !== null) {
-            window.clearTimeout(slowTimer);
-            slowTimer = null;
-          }
-          setLoadingSlow(false);
-          setLoadError(null);
-          if (cached && saver.has(noteId)) return;
-          ctx.cacheNote(fresh);
-          if (!cached) {
-            setNote(fresh);
-            return;
-          }
-          if (fresh.updated === cached.updated) {
-            setNote((cur) => (cur?.id === fresh.id ? cur : fresh));
-            return;
-          }
-          if (fresh.kind === "page" && edRef.current && base.current?.id === fresh.id) {
-            const doc = takeTheirs(fresh);
-            ctx.patchRow(fresh.id, { title: fresh.title, updated: fresh.updated });
-            if (doc) queueSave(fresh.id, { doc });
-            return;
-          }
-          if (fresh.kind === "kanban" && fresh.board) kanbanChanged(fresh.id, fresh.board, "outside");
-          else if (fresh.kind === "canvas" || fresh.kind === "web" || (fresh.kind === "file" && fresh.content === null)) setRev((r) => r + 1);
-          setNote(fresh);
-          ctx.patchRow(fresh.id, { title: fresh.title, updated: fresh.updated });
-          return;
-        } catch (e) {
-          if (!live) return;
-          // Only close the tab when the server explicitly says the note or file is gone (404), never on a transient network error.
-          if (e instanceof ApiError && e.status === 404) {
-            ctx.evictNote(noteId);
-            ctx.missing(pane, noteId);
-            return;
-          }
-          lastErr = e;
-          if (attempt === 0) {
-            await new Promise<void>((resolve) => {
-              retryTimer = window.setTimeout(() => {
-                retryTimer = null;
-                resolve();
-              }, 400);
-            });
-          }
-        }
-      }
-      if (!live) return;
-      if (slowTimer !== null) {
-        window.clearTimeout(slowTimer);
-        slowTimer = null;
-      }
-      setLoadingSlow(false);
-      if (!cached) {
-        const msg = lastErr instanceof Error && lastErr.message ? lastErr.message : tr("market.error.requestFailed");
-        setLoadError(msg);
-      }
-    };
-    void load();
-    return () => {
-      live = false;
-      if (slowTimer !== null) window.clearTimeout(slowTimer);
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-      activeCtrl?.abort();
-    };
-  }, [noteId, isNoteTab, bump, retryNonce]);
-  // If a transient network error hit while opening a tab, retry automatically as soon as the connection or window comes back.
-  useEffect(() => {
-    if (!loadError) return;
-    const retry = () => setRetryNonce((n) => n + 1);
-    window.addEventListener("online", retry);
-    window.addEventListener("focus", retry);
-    return () => {
-      window.removeEventListener("online", retry);
-      window.removeEventListener("focus", retry);
-    };
-  }, [loadError]);
-  hooks.current = {
-    base: (target) => bases.current.get(target)?.updated ?? (base.current?.id === target ? base.current.updated : undefined),
-    conflict: async (target, p) => {
-      for (let i = 0; i < 3; i++) {
-        const latest = await api.note(target);
-        const isActive = target === noteIdRef.current && !!edRef.current && base.current?.id === target;
-        let doc: NoteDoc | null;
-        if (isActive) {
-          doc = takeTheirs(latest);
-        } else if (p.doc !== undefined) {
-          const norm = (d: NoteDoc) => edRef.current?.normalize(d) ?? d;
-          const from = norm(bases.current.get(target)?.doc ?? latest.doc);
-          const theirs = norm(latest.doc);
-          const { doc: merged } = mergeDocs(from as any, norm(p.doc) as any, theirs as any);
-          bases.current.set(target, { updated: latest.updated, doc: theirs });
-          doc = JSON.stringify(merged) === JSON.stringify(theirs) ? null : (merged as NoteDoc);
-        } else {
-          doc = null;
-        }
-        if (!doc) {
-          p.doc = latest.doc;
-          const { doc: _drop, ...rest } = p;
-          if (Object.keys(rest).length) return await api.updateNote(target, rest);
-          return latest;
-        }
-        p.doc = doc;
-        saver.repending({ doc }, target);
-        try {
-          return await api.updateNote(target, { ...p, doc, base: latest.updated });
-        } catch (e) {
-          if (!(e instanceof ApiError && e.status === 409)) throw e;
-        }
-      }
-      throw new Error(tr("notes.toast.pageConflictRetry"));
-    },
-    fileBase: (target) => (isFsId(target) ? (bases.current.get(target)?.updated ?? (stamp.current?.id === target ? stamp.current.updated : undefined)) : undefined),
-    // Another program wrote the file while it was being edited here. What was typed and what was written are put
-    // together line by line (where both changed the same lines, both stay), shown in the editor, and saved.
-    fileConflict: async (target, p) => {
-      const lf = (t: string) => t.replace(/\r\n/g, "\n");
-      let mine = lf(p.content ?? "");
-      for (let i = 0; i < 3; i++) {
-        const latest = await api.note(target);
-        const theirs = lf(latest.content ?? "");
-        const from = bases.current.get(target)?.text ?? (fileText.current?.id === target ? fileText.current.text : theirs);
-        const { result, conflicts } = merge3(from.split("\n"), mine.split("\n"), theirs.split("\n"));
-        mine = result.join("\n");
-        bases.current.set(target, { updated: latest.updated, text: theirs });
-        const isActive = target === noteIdRef.current;
-        if (isActive) {
-          fileText.current = { id: target, text: theirs };
-          stamp.current = { id: target, updated: latest.updated };
-        }
-        // A later try writes the text put together, never the one from before.
-        p.content = mine;
-        saver.repending({ content: mine }, target);
-        if (isActive) setNote({ ...latest, content: mine });
-        if (i === 0) toast(conflicts ? tr("notes.toast.fileConflictBoth") : tr("notes.toast.fileConflictMerged"));
-        if (mine === theirs) return latest;
-        try {
-          return await api.updateNote(target, { content: mine, base: latest.updated });
-        } catch (e) {
-          if (!(e instanceof ApiError && e.status === 409)) throw e;
-        }
-      }
-      throw new Error(tr("notes.toast.fileConflictRetry"));
-    },
-  };
-  // A page saved somewhere else (the CLI, an agent, another window) shows up here on its own, without reopening it.
-  const isPage = !!loaded && loaded.id === noteId && loaded.kind === "page";
-  useEffect(() => {
-    if (!isPage || !noteId || isLocal()) return;
-    let live = true;
-    let checking = false;
-    const check = async () => {
-      if (checking || document.visibilityState !== "visible" || saver.busy()) return;
-      const b = base.current;
-      if (!b || b.id !== noteId) return;
-      checking = true;
-      try {
-        const { updated } = await api.noteStamp(noteId);
-        if (!live || updated === b.updated || saver.busy()) return;
-        const latest = await api.note(noteId);
-        if (!live || saver.busy()) return;
-        ctx.cacheNote(latest);
-        const doc = takeTheirs(latest);
-        ctx.patchRow(latest.id, { title: latest.title, updated: latest.updated });
-        if (doc) queueSave(latest.id, { doc });
-      } catch {
-        // Offline or the page went away: the next look or save says so.
-      } finally {
-        checking = false;
-      }
-    };
-    const timer = setInterval(() => void check(), 2000);
-    const now = () => void check();
-    window.addEventListener("focus", now);
-    document.addEventListener("visibilitychange", now);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      window.removeEventListener("focus", now);
-      document.removeEventListener("visibilitychange", now);
-    };
-  }, [isPage, noteId, takeTheirs]);
-  // A board, file, web file or canvas changed somewhere else (the CLI, an agent, another window) shows up here too.
-  // A board takes the new version in place, like a change from one of its portals; the others open again on it.
-  // Nothing is taken while this pane has a change of its own waiting to be written.
-  const watchOther = !!loaded && loaded.id === noteId && (loaded.kind === "kanban" || loaded.kind === "file" || loaded.kind === "web" || loaded.kind === "canvas");
-  useEffect(() => {
-    if (!watchOther || !noteId || isLocal()) return;
-    let live = true;
-    let checking = false;
-    const check = async () => {
-      if (checking || document.visibilityState !== "visible" || saver.busy()) return;
-      const s = stamp.current;
-      if (!s || s.id !== noteId) return;
-      checking = true;
-      try {
-        const { updated } = await api.noteStamp(noteId);
-        if (!live || updated === s.updated || saver.busy()) return;
-        const latest = await api.note(noteId);
-        if (!live || saver.busy() || latest.id !== noteId) return;
-        ctx.cacheNote(latest);
-        stamp.current = { id: latest.id, updated: latest.updated };
-        ctx.patchRow(latest.id, { title: latest.title, updated: latest.updated });
-        if (latest.kind === "kanban" && latest.board) kanbanChanged(latest.id, latest.board, "outside");
-        // A file's editor takes the new text where it differs, keeping the cursor; a web file or canvas opens again.
-        else if (latest.kind !== "file" || latest.content === null) setRev((r) => r + 1);
-        setNote(latest);
-      } catch {
-        // Offline or it went away: the next look says so.
-      } finally {
-        checking = false;
-      }
-    };
-    const timer = setInterval(() => void check(), 2000);
-    const now = () => void check();
-    window.addEventListener("focus", now);
-    document.addEventListener("visibilitychange", now);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      window.removeEventListener("focus", now);
-      document.removeEventListener("visibilitychange", now);
-    };
-  }, [watchOther, noteId]);
-  useEffect(() => {
-    ctx.flushers.add(saver.flush);
-    return () => void ctx.flushers.delete(saver.flush);
-  }, [saver.flush]);
-
-  const onPick = useCallback((oid: string) => ctx.pick(pane, oid), [ctx.pick, pane]);
-  // What [[links]] in the editor see: the pages as they are now. A link opens in this pane.
-  const links: NoteLinkOptions = useMemo(
-    () => ({
-      pages: (q: string): PageRef[] => {
-        const all = ctx.listRef.current ?? [];
-        const by = new Map(all.map((n) => [n.id, n]));
-        const path = (n: NoteSummary) => buildCrumbs(by, n.parentId).map(display).join(" › ");
-        const ql = q.toLowerCase();
-        const hits = ql
-          ? all.filter((n) => n.title.toLowerCase().includes(ql)).sort((a, b) => Number(!a.title.toLowerCase().startsWith(ql)) - Number(!b.title.toLowerCase().startsWith(ql)) || a.title.length - b.title.length)
-          : [...all].sort((a, b) => b.updated.localeCompare(a.updated));
-        // Pages link to pages of the collection; files on this computer link among themselves, by name.
-        return hits.filter((n) => n.id !== noteId && !isFolder(n) && !n.local).map((n) => ({ id: n.id, title: n.title, icon: n.icon, path: path(n) }));
-      },
-      create: async (title: string) => {
-        const n = await api.createNote({ title });
-        await ctx.reload();
-        return { id: n.id, title: n.title, icon: n.icon, path: "" };
-      },
-      open: (oid: string) => ctx.pick(pane, oid),
-      titleOf: (oid: string) => {
-        const n = ctx.byIdRef.current.get(oid);
-        return n ? display(n) : null;
-      },
-    }),
-    [noteId, pane, ctx.pick, ctx.reload],
-  );
-
-  // A link clicked in a Markdown file: a web address opens as one; anything else is looked for in the file's folder
-  // (beside it, from the folder's top, or by name anywhere, as Obsidian does).
-  const followLink = useCallback(
-    (link: FileLink, newTab: boolean) => {
-      const target = link.target.trim();
-      if (link.kind === "href" && /^(https?:|mailto:|tel:)/i.test(target)) return void window.open(target, "_blank", "noopener");
-      if (!isFsId(noteId)) return void toast(tr("notes.toast.fileLinksOnlyLocal"));
-      void api.resolveFolderLink(noteId, target).then(
-        ({ id }) => {
-          if (id === noteId) return;
-          if (id) return ctx.pick(pane, id, newTab ? "new" : "replace");
-          const dir = fsParent(noteId);
-          const name = target.split("|")[0].split("#")[0].trim();
-          toast(tr("notes.toast.missingFileLink", { name }), link.kind === "wiki" && dir && name && !name.includes("/") ? { action: { label: tr("notes.toast.createIt"), onClick: () => void ctx.add(dir, "file", /\.[a-z0-9]+$/i.test(name) ? name : `${name}.md`) } } : undefined);
-        },
-        (e) => toast.error((e as Error).message),
-      );
-    },
-    [noteId, pane, ctx.pick, ctx.add],
-  );
-
-  // A rename in the sidebar shows here too (canvases and files show the name from the note).
-  const row = noteId ? ctx.byId.get(noteId) : undefined;
-  const shown = loaded ? (row && row.title !== loaded.title ? { ...loaded, title: row.title } : loaded) : null;
-  const screenRoute = isScreenTab(noteId) ? (screenRoutes[noteId] ?? "/") : null;
-  const scrollKey = noteId ? tabScrollKey(noteId, screenRoute) : null;
-  const scrollReady = !noteId ? false : isNoteTab ? Boolean(shown) : isStartTab(noteId) ? Boolean(list) : true;
-  const restoringScrollRef = useRef(false);
-  const committedScrollKeyRef = useRef<string | null>(null);
-  const latestScrollRef = useRef({ scrollKey, ready: scrollReady, multi });
-  latestScrollRef.current = { scrollKey, ready: scrollReady, multi };
-  const captureNow = useCallback(
-    (includeAnchor = true) => {
-      const el = paneRef.current;
-      const { scrollKey: key, ready: isReady, multi: isMulti } = latestScrollRef.current;
-      if (phone || !el || !key || !isReady || restoringScrollRef.current || committedScrollKeyRef.current !== key) return;
-      const snap = capturePaneScroll(el, isMulti, includeAnchor);
-      if (snap) tabScroll.save(pane, key, snap);
-    },
-    [pane, phone],
-  );
-  useEffect(() => {
-    if (phone) return;
-    const fn = () => captureNow(true);
-    ctx.captureScroll.set(pane, fn);
-    return () => {
-      if (ctx.captureScroll.get(pane) === fn) ctx.captureScroll.delete(pane);
-    };
-  }, [ctx.captureScroll, pane, phone, captureNow]);
-  useEffect(() => {
-    if (phone || !scrollKey || !scrollReady) return;
-    const el = paneRef.current;
-    if (!el) return;
-    const scroller = primaryScroller(el, multi);
-    let anchorTimer: number | null = null;
-    const record = (includeAnchor: boolean) => {
-      if (restoringScrollRef.current || committedScrollKeyRef.current !== scrollKey) return;
-      const snap = capturePaneScroll(el, multi, includeAnchor);
-      if (!snap) return;
-      if (!includeAnchor) {
-        const prev = tabScroll.get(pane, scrollKey);
-        if (prev?.anchor && Math.abs(prev.top - snap.top) <= 2) snap.anchor = prev.anchor;
-      }
-      tabScroll.save(pane, scrollKey, snap);
-    };
-    const onScroll = (e: Event) => {
-      const t = e.target;
-      if (t instanceof Element && t.closest(".is-hidden")) return;
-      record(false);
-      if (anchorTimer !== null) window.clearTimeout(anchorTimer);
-      anchorTimer = window.setTimeout(() => {
-        anchorTimer = null;
-        record(true);
-      }, 120);
-    };
-    scroller?.addEventListener("scroll", onScroll, { passive: true });
-    el.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    return () => {
-      if (anchorTimer !== null) window.clearTimeout(anchorTimer);
-      scroller?.removeEventListener("scroll", onScroll);
-      el.removeEventListener("scroll", onScroll, true);
-    };
-  }, [pane, phone, multi, scrollKey, scrollReady]);
-  useLayoutEffect(() => {
-    if (phone || !scrollKey) return;
-    const el = paneRef.current;
-    if (!el) return;
-    if (!scrollReady) {
-      restoringScrollRef.current = true;
-      return;
-    }
-    committedScrollKeyRef.current = scrollKey;
-    restoringScrollRef.current = true;
-    const snap = tabScroll.get(pane, scrollKey);
-    const cancel = startScrollRestore({
-      paneEl: el,
-      multi,
-      snap,
-      onDone: () => {
-        restoringScrollRef.current = false;
-      },
-    });
-    return () => {
-      cancel();
-    };
-  }, [pane, phone, scrollKey, scrollReady, multi]);
-  const back = phone ? () => navigate("/notes") : undefined;
-  // The top bar of a file from disk that isn't text: its tabs (or its name), nothing to save.
-  const localTop = (n: Note) => (
-    <div className="note-topbar">
-      {back && (
-        <button type="button" className="note-back" onClick={back} aria-label={tr("notes.view.backToNotebookAria")}>
-          <ChevronRight className="size-4 rotate-180" /> {tr("notes.notebook")}
-        </button>
-      )}
-      {strip ?? <span className="ns-tabname">{n.local?.name ?? display(n)}</span>}
-      {plus}
-      <span className="flex-1" />
-    </div>
-  );
-  // Keep the tab bar mounted while a note loads, retries after a network blip, or waits for the list.
-  const fallbackTop = (
-    <div className="note-topbar">
-      {back && (
-        <button type="button" className="note-back" onClick={back} aria-label={tr("notes.view.backToNotebookAria")}>
-          <ChevronRight className="size-4 rotate-180" /> {tr("notes.notebook")}
-        </button>
-      )}
-      {strip ?? (row ? <span className="ns-tabname">{tabDisplay(row)}</span> : null)}
-      {plus}
-      <span className="flex-1" />
-    </div>
-  );
-  // Zoom: CSS zoom on what the pane shows (its top bar stays as it is); a web page and a canvas zoom themselves,
-  // a PDF takes the keys and re-renders. The size shows for a moment when it changes, like a browser's.
-  const selfZoom = isWebTab(noteId) || (!!shown && (shown.kind === "pdf" || shown.kind === "canvas"));
-  const [pill, setPill] = useState(false);
-  const firstZoom = useRef(true);
-  useEffect(() => {
-    if (firstZoom.current) return void (firstZoom.current = false);
-    setPill(true);
-    const t = setTimeout(() => setPill(false), 1200);
-    return () => clearTimeout(t);
-  }, [zoom]);
   return (
-    <PaneIdCtx.Provider value={pane}>
-    <NoteTabsCtx.Provider value={strip}>
-      <NotePlusCtx.Provider value={plus}>
-        <section
-          ref={paneRef}
-          data-pane={pane}
-          data-pane-note={noteId ?? ""}
-          data-pane-kind={shown?.kind ?? ""}
-          data-zoom={zoom !== 1 && !selfZoom ? "" : undefined}
-          style={zoom !== 1 && !selfZoom ? ({ "--pane-zoom": zoom } as React.CSSProperties) : undefined}
-          className={cn("notes-main note-pane", focused && "is-focus")}
-          onPointerDownCapture={() => ctx.focus(pane)}
-          onFocusCapture={() => ctx.focus(pane)}
-        >
-          {pill && !(shown && shown.kind === "pdf") && !(shown && shown.kind === "canvas") && (
-            <button key={zoom} type="button" className="pane-zoom-pill" onClick={() => ctx.zoom(pane, 0)} title={`${tr("notes.pane.resetZoomTooltip")} (Ctrl 0)`}>
-              {fmtFixedPercent(zoom, 0)}
-            </button>
-          )}
-          {tabs.filter(isChatTab).map((tid) => (
-            <ChatPage
-              key={tid}
-              id={tid}
-              active={tid === noteId}
-              strip={tid === noteId ? strip : null}
-              plus={tid === noteId ? plus : null}
-              onFocus={() => ctx.focus(pane)}
-            />
-          ))}
-          {isScreenTab(noteId) ? (
-            <ScreenPane id={noteId} focused={activePane} strip={strip} plus={plus} />
-          ) : isChatTab(noteId) && tabs.includes(noteId) ? null : isWebTab(noteId) ? (
-            <WebPage
-              key={noteId}
-              id={noteId}
-              zoom={zoom}
-              onFocus={() => ctx.focus(pane)}
-              top={
-                <div className="note-topbar">
-                  {strip ?? <span className="ns-tabname">{webTitle(webTabs.get(noteId))}</span>}
-                  {plus}
-                  <span />
-                </div>
-              }
-            />
-          ) : isStartTab(noteId) ? (
-            list ? (
-              <NoteStart
-                key={noteId}
-                list={ctx.startList ?? list}
-                phone={phone}
-                bar={
-                  <div className="note-topbar">
-                    {strip ?? <span className="ns-tabname"><StartTabIcon /> {tr("notes.tabs.newTab")}</span>}
-                    {plus}
-                    <span />
-                  </div>
-                }
-                onOpen={(oid, tab) => ctx.pick(pane, oid, tab ?? "replace")}
-                onCreate={(title, nt) => void ctx.createFromStart(pane, title, nt)}
-                onPin={(n, on) => void ctx.setPinned([n.id], on)}
-                actions={{
-                  chat: () => ctx.pick(pane, newBlankChat(), "replace"),
-                  page: () => void ctx.add(null),
-                  canvas: () => void ctx.add(null, "canvas"),
-                  file: ctx.newFile,
-                  folder: () => void ctx.addFolder(null),
-                  pdf: () => ctx.pickPdf(null),
-                  importMd: ctx.importMd,
-                  importVault: ctx.importVault,
-                  openFolder: ctx.openFolder,
-                  // A web page where the New tab was, like a browser's.
-                  web: canWebTabs() ? () => ctx.pick(pane, webTabs.create(WEB_HOME), "replace") : undefined,
-                }}
-              />
-            ) : (
-              <article className="note-page" data-note-loading>
-                {fallbackTop}
-              </article>
-            )
-          ) : shown && shown.local && shown.kind === "file" && shown.content === null ? (
-            shown.local.type === "image" || shown.local.type === "audio" || shown.local.type === "video" ? (
-              <LocalMediaView key={shown.id} note={shown} top={localTop(shown)} />
-            ) : (
-              <LocalOtherView key={shown.id} note={shown} top={localTop(shown)} path={diskPath(shown, list ?? [])} />
-            )
-          ) : shown && isFile(shown) ? (
-            <FileView
-              key={`${shown.id}:${rev}`}
-              note={shown}
-              all={list ?? []}
-              saveState={saver.state}
-              onPick={onPick}
-              onLink={followLink}
-              onTitle={(title) => {
-                // A file on this computer is renamed on disk, and its tab follows it to its new name.
-                if (isFsId(shown.id)) return ctx.renameNote(shown.id, title);
-                ctx.patchRow(shown.id, { title });
-                queueSave(shown.id, { title });
-              }}
-              onContent={(content) => queueSave(shown.id, { content })}
-              onSave={() => void saver.flush()}
-              onBack={back}
-            />
-          ) : shown && isWeb(shown) ? (
-            <WebNoteView key={`${shown.id}:${rev}`} note={shown} all={list ?? []} saveState={saver.state} onPick={onPick} onContent={(content) => queueSave(shown.id, { content })} onBack={back} />
-          ) : shown && isKanban(shown) ? (
-            <KanbanNoteView
-              key={shown.id}
-              note={shown}
-              all={list ?? []}
-              saveState={saver.state}
-              onPick={onPick}
-              links={links}
-              onBack={back}
-              onTitle={(title) => {
-                if (isFsId(shown.id)) return ctx.renameNote(shown.id, title);
-                ctx.patchRow(shown.id, { title });
-                queueSave(shown.id, { title });
-              }}
-              onPageTitle={(pageTitle) => {
-                const row = ctx.byIdRef.current.get(shown.id);
-                if (row?.local) {
-                  const trimmed = pageTitle.trim();
-                  const local = { ...row.local };
-                  if (trimmed) local.pageTitle = trimmed;
-                  else delete local.pageTitle;
-                  ctx.patchRow(shown.id, { local });
-                }
-                queueSave(shown.id, { pageTitle });
-              }}
-              onBoard={(board) => queueSave(shown.id, { board })}
-            />
-          ) : shown && shown.kind === "pdf" ? (
-            <PdfNoteView key={shown.id} note={shown} all={list ?? []} onPick={onPick} />
-          ) : shown && shown.kind === "canvas" ? (
-            <CanvasView
-              key={`${shown.id}:${rev}`}
-              note={shown}
-              all={list ?? []}
-              saveState={saver.state}
-              onPick={onPick}
-              onTitle={(title) => {
-                ctx.patchRow(shown.id, { title });
-                queueSave(shown.id, { title });
-              }}
-              onScene={(scene) => queueSave(shown.id, { scene })}
-            />
-          ) : shown && isFolder(shown) ? (
-            <FolderView
-              folder={shown}
-              kids={tree.get(shown.id) ?? []}
-              onPick={onPick}
-              onAdd={() => void ctx.add(shown.id)}
-              onAddMarkdown={shown.local ? () => void ctx.add(shown.id, "file", "Untitled.md", true) : undefined}
-              onAddFolder={() => void ctx.addFolder(shown.id)}
-              onMakePage={shown.local ? undefined : () => void ctx.setKind(shown, "page")}
-              path={diskPath(shown, list ?? [])}
-              onOpenFolder={(fid) => ctx.setOpen(fid, true)}
-              onBack={back}
-            />
-          ) : shown ? (
-            <PageView
-              key={shown.id}
-              editorRef={edRef}
-              note={shown}
-              tree={tree}
-              all={list ?? []}
-              saveState={saver.state}
-              onPick={onPick}
-              onTitle={(title) => {
-                if (isFsId(shown.id)) return ctx.renameNote(shown.id, title);
-                ctx.patchRow(shown.id, { title });
-                queueSave(shown.id, { title });
-              }}
-              onPageTitle={(pageTitle) => {
-                const row = ctx.byIdRef.current.get(shown.id);
-                if (row?.local) {
-                  const trimmed = pageTitle.trim();
-                  const local = { ...row.local };
-                  if (trimmed) local.pageTitle = trimmed;
-                  else delete local.pageTitle;
-                  ctx.patchRow(shown.id, { local });
-                }
-                queueSave(shown.id, { pageTitle });
-              }}
-              onDoc={(doc) => queueSave(shown.id, { doc })}
-              onIcon={(icon) => {
-                ctx.patchRow(shown.id, { icon });
-                void api.updateNote(shown.id, { icon }).then((n) => ctx.cacheNote(n), (e) => toast.error((e as Error).message));
-              }}
-              onLook={(look) => {
-                // The page keeps its own copy of the look; the list icon may have changed in the sidebar since, so that part comes from the row.
-                const row = ctx.byIdRef.current.get(shown.id);
-                const next: NoteLook = { ...look };
-                if (row?.look?.showIcon) next.showIcon = true;
-                else delete next.showIcon;
-                ctx.patchRow(shown.id, { look: next });
-                void api.updateNote(shown.id, { look: next }).then((n) => ctx.cacheNote(n), (e) => toast.error((e as Error).message));
-              }}
-              links={links}
-              onBack={back}
-            />
-          ) : isNoteTab ? (
-            <article className="note-page" data-note-loading={loadError ? undefined : ""} data-note-load-error={loadError ? "" : undefined}>
-              {fallbackTop}
-              {loadError ? (
-                <div className="notes-empty">
-                  <p className="max-w-sm text-[14px] text-muted-foreground">{loadError}</p>
-                  <button
-                    type="button"
-                    onClick={() => setRetryNonce((n) => n + 1)}
-                    className="lib-raised mt-1 inline-flex h-9 items-center gap-2 rounded-[10px] px-4 text-[13.5px] font-[600]"
-                  >
-                    <RotateCw className="size-3.5" /> {tr("market.action.tryAgain")}
-                  </button>
-                </div>
-              ) : loadingSlow ? (
-                <div className="notes-empty">
-                  <div className="inline-flex items-center gap-2 text-[13.5px] text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>{tr("decks.common.loading")}</span>
-                  </div>
-                </div>
-              ) : null}
-            </article>
-          ) : list && list.length === 0 ? (
-            <div className="notes-empty">
-              <div className="text-[2.4rem]" aria-hidden>📝</div>
-              <h1 className="note-empty-title">{tr("notes.empty.title")}</h1>
-              <p className="max-w-sm text-[14px] text-muted-foreground">
-                {renderSlots(tr("notes.empty.body", { slash: "\0slash\0", link: "\0link\0", hash: "\0hash\0" }), {
-                  slash: <kbd>/</kbd>,
-                  link: <kbd>[[</kbd>,
-                  hash: <kbd>#</kbd>,
-                })}
-              </p>
-              <div className="mt-2 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={() => void ctx.add(null)} className="lib-raised inline-flex h-10 items-center gap-2 rounded-[10px] px-4 text-[14px] font-[600]">
-                  <FilePlus2 className="size-4" /> {tr("notes.menu.newPage")}
-                </button>
-                <button type="button" onClick={ctx.importVault} className="lib-raised inline-flex h-10 items-center gap-2 rounded-[10px] px-4 text-[14px] font-[600]">
-                  <FolderInput className="size-4" /> {tr("notes.empty.importVault")}
-                </button>
-                <button type="button" onClick={ctx.addTutorial} className="lib-raised inline-flex h-10 items-center gap-2 rounded-[10px] px-4 text-[14px] font-[600]">
-                  <GraduationCap className="size-4" /> {tr("notes.menu.tutorial")}
-                </button>
-              </div>
+    <div className="max-h-[40dvh] divide-y overflow-y-auto border-b bg-muted/50 text-sm text-foreground" data-draft-recovery>
+      {drafts.map((draft) => {
+        const portal = "kind" in draft ? draft : null;
+        const saveLabel = portal?.kind === "web" ? tr("notes.editor.portal.saveDraft")
+          : tr("editor.common.save") + " · " + (portal?.kind === "canvas" ? tr("notes.menu.newCanvas") : tr("notes.menu.newKanban"));
+        return (
+          <div key={(portal?.kind ?? "page") + ":" + draft.id} role="group" aria-label={draft.title} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2">
+            <div role="status" className="min-w-0 flex-1 basis-56 wrap-anywhere">
+              <strong className="font-medium">{draft.title}</strong>
+              <p className="text-muted-foreground">{tr("notes.view.saveError", { error: draft.error })}</p>
             </div>
-          ) : (
-            <article className="note-page">{fallbackTop}</article>
-          )}
-        </section>
-      </NotePlusCtx.Provider>
-    </NoteTabsCtx.Provider>
-    </PaneIdCtx.Provider>
+            {(!portal || portal.retry) && (
+              <Action variant="outline" disabled={portal?.busy} onClick={() => void (portal ? portal.retry?.() : notebookWrites.flushTarget(draft.id))}>{tr("notes.database.retry")}</Action>
+            )}
+            <Action variant="ghost" onClick={() => void copy(draft)}>{portal ? tr("notes.editor.portal.copyDraft") : tr("notes.database.copy")}</Action>
+            {portal && (
+              <Action variant="outline" disabled={portal.busy} className="h-auto max-w-full whitespace-normal py-2"
+                onClick={() => void portal.save().catch(error => toast.error(tr("notes.save.error"), { description: String(error) }))}>{saveLabel}</Action>
+            )}
+            <AlertDialog>
+              <AlertDialogTrigger asChild><Action variant="ghost" disabled={portal?.busy}>{portal ? tr("notes.editor.portal.discardDraft") : tr("editor.common.discard")}</Action></AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{tr("compose.discard")}</AlertDialogTitle>
+                  <AlertDialogDescription className="wrap-anywhere">{draft.title}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{tr("notes.common.cancel")}</AlertDialogCancel>
+                  <AlertDialogAction variant="destructive" disabled={portal?.busy} onClick={() => portal ? portal.discard() : notebookWrites.discardFailed(draft.id)}>{tr("compose.discardAction")}</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+        );
+      })}
+    </div>
   );
 }
-
-// ---------------------------------------------------------------- the screen
-
-/** The page whose place in the tree was last shown; kept outside the screen so coming back doesn't unfold it again. */
-let revealedPage: string | null = null;
 
 export function NotesPage({
   id,
-  route = null,
   active = true,
-  deferTutorial = false,
 }: {
   id: string | null;
-  /** A screen's route (Library, Browse…) the window's address is on, shown in a tab. */
-  route?: string | null;
   active?: boolean;
-  /** Wait until first-run onboarding check completes so tutorial deck import does not suppress onboarding. */
-  deferTutorial?: boolean;
 }) {
   const { t: tr, fmtNumber } = useI18n();
-  const routeRef = useRef(route);
-  routeRef.current = route;
-  const activeRef = useRef(active);
-  activeRef.current = active;
   const phone = usePhone();
-  const [dbList, setList] = useState<NoteSummary[] | null>(null);
-  // Folders on this computer, open in the Notebook: their own rows, and what's inside each folder that was listed.
-  // They sit in the same list as the collection's notes, under the last of them.
-  const [disk, setDisk] = useState<Disk>({ roots: [], dirs: {} });
-  const diskRef = useRef(disk);
-  diskRef.current = disk;
-  const [diskOk, setDiskOk] = useState(false);
+  const slot = useNotesSlot();
+  const dockedDrawer = useDockedDrawer();
+  const hasTreeDemand = active || (!phone && !!slot);
+  useEffect(() => notebookWrites.mount(), []);
+  const workspace = useWorkspaceLayout(id, active, phone, notebookWrites);
+  const { layout, current, multi, setLayout, registerScroll } = workspace;
+  const notebook = useNotebookTree(workspace, hasTreeDemand);
+  const { dbList, list, listRef, startList, tree, byId, flatRows, open, setOpen, setOpenSet, diskOk, reload, patchRow } = notebook;
   const [folderDialog, setFolderDialog] = useState(false);
-  // Starting or stopping Sync for a folder on this computer.
-  const [syncAsk, setSyncAsk] = useState<{ kind: "on" | "off"; id: string; name: string } | null>(null);
-  const list = useMemo(() => (dbList ? [...dbList, ...diskRows(disk)] : null), [dbList, disk]);
-  const [open, setOpenSet] = useState<Set<string>>(loadOpenSet);
-  const openRef = useRef(open);
-  openRef.current = open;
-  const tree = useMemo(() => buildTree(list ?? []), [list]);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  // New file asks for its name first: undefined = closed, otherwise the parent it goes in.
-  const [newFileIn, setNewFileIn] = useState<string | null | undefined>(undefined);
+  const [notionOpen, setNotionOpen] = useState(false);
   // A note just made, handed to the pane that opens it so it shows without a reload.
   const primed = useRef(new Map<string, Note>()).current;
-  // Session cache of recently opened notes (LRU, 32 entries) so switching tabs never flashes blank over remote latency.
-  const noteCache = useRef(new Map<string, Note>()).current;
-  const getCachedNote = useCallback((nid: string) => noteCache.get(nid), [noteCache]);
-  const cacheNote = useCallback(
-    (n: Note) => {
-      noteCache.delete(n.id);
-      noteCache.set(n.id, n);
-      if (noteCache.size > 32) {
-        const oldest = noteCache.keys().next().value;
-        if (oldest !== undefined) noteCache.delete(oldest);
-      }
-    },
-    [noteCache],
-  );
-  const patchCache = useCallback(
-    (nid: string, patch: SavePatch) => {
-      const cur = noteCache.get(nid);
-      if (!cur) return;
-      let nextLocal = cur.local;
-      if (patch.pageTitle !== undefined && cur.local) {
-        const local = { ...cur.local };
-        const trimmed = patch.pageTitle?.trim() ?? "";
-        if (trimmed) local.pageTitle = trimmed;
-        else delete local.pageTitle;
-        nextLocal = local;
-      }
-      const next: Note = {
-        ...cur,
-        ...(patch.title !== undefined ? { title: patch.title } : {}),
-        ...(patch.doc !== undefined ? { doc: patch.doc } : {}),
-        ...(patch.scene !== undefined ? { scene: patch.scene } : {}),
-        ...(patch.content !== undefined ? { content: patch.content } : {}),
-        ...(patch.board !== undefined ? { board: patch.board } : {}),
-        ...(nextLocal !== cur.local ? { local: nextLocal } : {}),
-      };
-      noteCache.delete(nid);
-      noteCache.set(nid, next);
-    },
-    [noteCache],
-  );
-  const evictNote = useCallback(
-    (nid: string) => {
-      noteCache.delete(nid);
-      for (const k of [...noteCache.keys()]) if (k.startsWith(`${nid}/`)) noteCache.delete(k);
-    },
-    [noteCache],
-  );
+  const [{ getCachedNote, cacheNote, patchCache, evictNote }] = useState(() => createNoteCache(clearLatestBoard));
   // Bumping a note's number makes the pane showing it read it again (it turned into a folder or a page).
   const [bumps, setBumps] = useState<Record<string, number>>({});
-  const bumpNote = (nid: string) => {
+  const bumpNote = useCallback((nid: string) => {
     evictNote(nid);
     setBumps((b) => ({ ...b, [nid]: (b[nid] ?? 0) + 1 }));
-  };
-  // Each pane's saver; flushed before tabs move between panes, so the new pane reads what was typed.
-  const flushers = useRef(new Set<() => Promise<void>>()).current;
-  const flushAll = useCallback(() => Promise.all([...flushers].map((f) => f())).then(() => {}), [flushers]);
-  // Each pane's live scroll capturer, called right before tab switches or layout changes.
-  const captureScroll = useRef(new Map<string, () => void>()).current;
-  const captureAllScrolls = useCallback(() => {
-    for (const fn of captureScroll.values()) fn();
-  }, [captureScroll]);
-
-  // Files of folders on this computer that are pinned or were opened lately. The tree only knows the folders that
-  // are unfolded, so the start page gets these from the server: a pinned file shows there whether or not its
-  // folder is listed.
-  const [marked, setMarked] = useState<NoteSummary[]>([]);
-  const reloadMarked = useCallback(async () => {
-    if (isLocal()) return;
-    const [pinned, recent] = await Promise.all([api.pinnedNotes(), api.recentNotes(12)]);
-    const seen = new Set<string>();
-    setMarked([...pinned, ...recent].filter((n) => isFsId(n.id) && !seen.has(n.id) && !!seen.add(n.id)));
-  }, []);
-  // Which folders on disk the tree lists; worked out further down, from what's unfolded and what's open in tabs.
-  const diskNeed = useRef<string[]>([]);
-  const diskStamps = useRef<FolderStamps | null>(null);
-  const heldSeen = useRef(new Set<string>());
-  const reloadDisk = useCallback(async (extra: string[] = []) => {
-    // The web edition and the phone apps have no disk to open.
-    if (isLocal()) return;
-    const want = extra.length ? [...new Set([...diskNeed.current, ...extra])].sort() : diskNeed.current;
-    const r = await api.folderEntries(want);
-    diskStamps.current = r.stamps;
-    setDiskOk(r.available);
-    setDisk({ roots: r.roots, dirs: Object.fromEntries(Object.entries(r.dirs).filter((e): e is [string, NoteSummary[]] => !!e[1])) });
-    void reloadMarked().catch(() => {});
-  }, [reloadMarked]);
-  const reloadFor = useCallback(async (target?: string) => {
-    const dirs = target && isFsId(target) ? fsAncestors(target) : [];
-    const [notes] = await Promise.all([api.notes(), reloadDisk(dirs).catch(() => {})]);
-    setList(notes);
-  }, [reloadDisk]);
-  const reload = useCallback(() => reloadFor(), [reloadFor]);
-  // The first time Notes opens on a collection it gets the tutorial (once: archived or deleted, it stays gone).
-  const seeded = useRef<{ root: string; start: string | null } | null>(null);
-  const tutorialTried = useRef(false);
-  const onNotesScreen = route === null;
-  useEffect(() => {
-    if (deferTutorial || !onNotesScreen) {
-      void reload().catch(() => {});
-      return;
-    }
-    if (tutorialTried.current) return;
-    tutorialTried.current = true;
-    void api
-      .notesTutorial(true)
-      .then((r) => void (r.added && r.root && (seeded.current = { root: r.root, start: r.start })), () => {})
-      .then(reload)
-      .catch((e) => toast.error((e as Error).message));
-  }, [deferTutorial, onNotesScreen, reload]);
-  // A canvas made from a page's /canvas block shows up in the tree.
-  useEffect(() => {
-    const h = () => void reload().catch(() => {});
-    window.addEventListener("etude:notes-changed", h);
-    return () => window.removeEventListener("etude:notes-changed", h);
-  }, [reload]);
-
-  // Notes made, moved, renamed or deleted somewhere else (the CLI, an agent, another window) show up in the tree.
-  useEffect(() => {
-    if (isLocal()) return;
-    let last: string | null = null;
-    let live = true;
-    let checking = false;
-    const check = async () => {
-      if (checking || document.visibilityState !== "visible") return;
-      checking = true;
-      try {
-        const { stamp } = await api.notesTreeStamp();
-        if (!live) return;
-        if (!listRef.current || (last !== null && stamp !== last)) await reload();
-        last = stamp;
-        // Folders on this computer: a file added, removed or renamed in a listed folder, by any program, shows up too.
-        const now = await api.folderStamps(Object.keys(diskRef.current.dirs));
-        if (live && stampsDiffer(diskStamps.current, now)) await reloadDisk();
-        // Removals Sync is holding back for a folder: said once, with the way to let them through.
-        for (const h of now.held ?? [])
-          toast(tr("notes.toast.syncHeldRemovals", { name: h.name }), { id: `folder-held-${h.syncId}`, description: h.why, duration: Infinity, action: { label: tr("notes.toast.goAhead"), onClick: () => void api.folderSyncGo(h.syncId).catch((e) => toast.error((e as Error).message)) } });
-        for (const id of heldSeen.current) if (!(now.held ?? []).some((h) => h.syncId === id)) toast.dismiss(`folder-held-${id}`);
-        heldSeen.current = new Set((now.held ?? []).map((h) => h.syncId));
-      } catch {
-        // Offline: the next look says so.
-      } finally {
-        checking = false;
-      }
-    };
-    void check();
-    const timer = setInterval(() => void check(), 3000);
-    const now = () => void check();
-    window.addEventListener("focus", now);
-    document.addEventListener("visibilitychange", now);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      window.removeEventListener("focus", now);
-      document.removeEventListener("visibilitychange", now);
-    };
-  }, [reload]);
-
-  // The title in the tree follows what's typed, before it's saved.
-  const patchRow = useCallback((rid: string, p: Partial<NoteSummary>) => {
-    if (!isFsId(rid)) return setList((l) => l?.map((n) => (n.id === rid ? { ...n, ...p } : n)) ?? l);
-    const at = (rows: NoteSummary[]) => (rows.some((n) => n.id === rid) ? rows.map((n) => (n.id === rid ? { ...n, ...p } : n)) : rows);
-    setDisk((d) => ({ roots: at(d.roots), dirs: Object.fromEntries(Object.entries(d.dirs).map(([k, v]) => [k, at(v)])) }));
-    setMarked(at);
-  }, []);
-  // What the start page shows cards for: the tree's rows, and the pinned and lately opened files it doesn't list.
-  const startList = useMemo(() => {
-    if (!list) return null;
-    const have = new Set(list.map((n) => n.id));
-    const extra = marked.filter((n) => !have.has(n.id));
-    return extra.length ? [...list, ...extra] : list;
-  }, [list, marked]);
-  const listRef = useRef(list);
-  listRef.current = list;
+  }, [evictNote]);
+  const navigation = useWorkspaceNavigation(workspace, notebook, syncNotebookUrl, evictNote);
+  const { stablePickTree, pickIn, newTab, closeTabIn } = navigation;
+  const drag = useTabDrag(workspace, notebook);
+  const { tabDrag, lastDropZoneRef, lastDropLineRef, dragEnded, area, startTabDrag, startResize, outside } = drag;
+  const { groupActs, iconActs, tabMenu } = useTabMenus(workspace, navigation, drag);
+  const zoomPane = useWorkspaceZoom(workspace, notebook, navigation);
+  useNotebookView(workspace, notebook, navigation);
 
   // Sharing: the local server syncs shared folders while Notes is open; the tree reads itself again when something came in.
   // Presence: the open note goes to the others (the page's editor adds the cursor), and who's here is read every second.
@@ -1297,13 +189,6 @@ export function NotesPage({
     share.refresh();
   }, [reload, share.refresh]);
 
-  // ---- panes and their tabs. Desktop only: a phone shows one page at a time, from the address.
-  const [layout, setLayout] = useState<Layout>(loadLayout);
-  const layoutRef = useRef(layout);
-  layoutRef.current = layout;
-  useEffect(() => windowStore.set(LAYOUT_KEY, JSON.stringify(layout)), [layout]);
-  const multi = !phone && count(layout.root) > 1;
-  const current = phone ? id : (focusedPane(layout)?.active ?? null);
   const openShared = !!current && !!shareBy.get(current);
   const people = usePresencePoll(current, openShared);
   useEffect(() => openPresence(openShared ? current : null), [current, openShared]);
@@ -1312,1363 +197,6 @@ export function NotesPage({
     () => ({ available: share.available, status: share.status, shareOf: (nid) => shareBy.get(nid), open: setSharing, people }),
     [shareBy, share.available, share.status, people],
   );
-
-  // Ask Etude hears which pages are open: each pane's tabs, the one in front, and which pane has focus.
-  const byId = useMemo(() => new Map((list ?? []).map((n) => [n.id, n])), [list]);
-  const byIdRef = useRef(byId);
-  byIdRef.current = byId;
-  // The folders on disk whose contents the tree needs: the ones unfolded, and the ones above (or shown in) an open tab.
-  const diskNeedNow = useMemo(() => {
-    const need = new Set<string>();
-    for (const o of open) if (isFsId(o)) need.add(o);
-    for (const t of phone ? (id ? [id] : []) : panes(layout.root).flatMap((p) => p.tabs)) {
-      if (!isFsId(t)) continue;
-      for (const a of fsAncestors(t)) need.add(a);
-      if (byId.get(t)?.kind === "folder") need.add(t);
-    }
-    return [...need].sort();
-  }, [open, layout, byId, phone, id]);
-  diskNeed.current = diskNeedNow;
-  const diskNeedKey = diskNeedNow.join("\n");
-  useEffect(() => {
-    if (isLocal() || !dbList) return;
-    const missing = diskNeedNow.filter((d) => !(d in diskRef.current.dirs));
-    if (!missing.length) return;
-    let live = true;
-    api.folderEntries(missing).then(
-      (r) => {
-        if (!live) return;
-        const got = Object.fromEntries(Object.entries(r.dirs).filter((e): e is [string, NoteSummary[]] => !!e[1]));
-        diskStamps.current = { ...r.stamps, dirs: { ...(diskStamps.current?.dirs ?? {}), ...r.stamps.dirs } };
-        setDiskOk(r.available);
-        setDisk((d) => ({ roots: r.roots, dirs: { ...d.dirs, ...got } }));
-        // A folder that isn't there any more folds itself away.
-        for (const [k, v] of Object.entries(r.dirs)) if (!v && openRef.current.has(k)) setOpen(k, false);
-      },
-      () => {},
-    );
-    return () => void (live = false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [diskNeedKey, !!dbList]);
-  const shownPaneList = phone ? null : panes(layout.root);
-  const noteName = (nid: string) => {
-    const n = byId.get(nid);
-    if (!n) return null;
-    // A file on this computer says where it is, so an agent can read the same file.
-    if (n.local) return `"${n.local.name}" (a ${n.kind === "folder" ? "folder" : "file"} on this computer at ${diskPath(n, list ?? []) ?? n.local.path}, id ${n.id})`;
-    return `"${display(n)}" (${n.kind}, id ${n.id})`;
-  };
-  useScreenLines(
-    "notes",
-    !active || !list || !shownPaneList
-      ? null
-      : shownPaneList.map((p, i) => {
-          const webName = (t: string) => `the web page "${webTitle(webTabs.get(t))}" (${webTabs.get(t)?.url || "blank"})`;
-          const tabs = p.tabs.filter((t) => !isStartTab(t)).map((t) => (isWebTab(t) ? webName(t) : noteName(t))).filter(Boolean);
-          const front = isChatTab(p.active) ? "an Ask chat" : isWebTab(p.active) ? webName(p.active) : p.active && !isStartTab(p.active) ? noteName(p.active) : p.active ? "a New tab (start page)" : "nothing";
-          const which = shownPaneList.length > 1 ? `Notebook pane ${i + 1} of ${shownPaneList.length}${layout.focus === p.id ? " (focused)" : ""}` : "Notebook";
-          return `${which}: showing ${front}${tabs.length > 1 ? `; tabs open: ${tabs.join(", ")}` : ""}`;
-        }),
-  );
-
-  // The address opens a page in the focused pane (a plain click in the sidebar, a link, Ctrl+K), or goes to the
-  // pane where it's already open. With nothing open, the first page opens.
-  const lastId = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    if (phone || !list) return;
-    // The Notebook stays mounted behind the other screens: a load on Decks or Settings stays there.
-    if (!active) return;
-    // A screen's address is the screen tabs' business (below).
-    if (route) return void (lastId.current = undefined);
-    if (lastId.current === id) return;
-    lastId.current = id;
-    const l = layoutRef.current;
-    // No page in the address (Notebook clicked in the sidebar): the panes, tabs and front pages are as they were
-    // left. With a screen in front, the Notebook brings a page forward: one in that pane, else in another pane,
-    // else a New tab beside it. The New tab is only for a Notebook with nothing open.
-    if (!id && panes(l.root).some((p) => p.tabs.length > 0)) {
-      let front = focusedPane(l)?.active ?? null;
-      if (isScreenTab(front) || isChatTab(front)) {
-        captureAllScrolls();
-        const isPage = (t: string) => !isScreenTab(t) && !isChatTab(t);
-        const here = focusedPane(l)!;
-        const other = panes(l.root).find((p) => p.id !== l.focus && p.active && isPage(p.active));
-        const inPane = [...here.tabs].reverse().find(isPage);
-        if (inPane) {
-          setLayout((x) => activate(x, here.id, inPane));
-          front = inPane;
-        } else if (other) {
-          setLayout((x) => focusLayout(x, other.id));
-          front = other.active;
-        } else {
-          const t = newStartTab();
-          setLayout((x) => openIn(x, x.focus, t, "new"));
-          front = t;
-        }
-      }
-      if (front) {
-        lastId.current = front;
-        navigate(`/notes?id=${encodeURIComponent(front)}`, { replace: true });
-      }
-      return;
-    }
-    // Nothing open: a New tab.
-    const target = id ?? panes(l.root).flatMap((p) => p.tabs).find(isStartTab) ?? newStartTab();
-    captureAllScrolls();
-    setLayout((l) => {
-      const owner = panes(l.root).find((p) => p.tabs.includes(target));
-      return owner ? activate(l, owner.id, target) : openIn(l, l.focus, target, id ? "replace" : "new");
-    });
-  }, [id, list, phone, active, route]);
-  // Just added: its folder unfolds and Start here opens, unless the address asked for something else: another page,
-  // or a screen (a link to a Market entry or a deck opened for the first time goes where it points).
-  useEffect(() => {
-    const s = seeded.current;
-    if (!s || !list) return;
-    seeded.current = null;
-    setOpen(s.root, true);
-    const at = appPath() + location.search + location.hash;
-    if (!id && s.start && (at === "/" || at === "/notes")) navigate(`/notes?id=${encodeURIComponent(s.start)}`, { replace: true });
-  }, [list]);
-  // …and the address follows the focused pane's page, so a reload comes back to it.
-  const lastActive = useRef(current);
-  useEffect(() => {
-    if (phone || lastActive.current === current) return;
-    lastActive.current = current;
-    lastId.current = current;
-    // A screen in front: the address is its route (Library, a deck, Browse's search).
-    if (isScreenTab(current)) {
-      const r = screenTabs.route(current) ?? "/";
-      if (r !== routeRef.current) navigate(r, { replace: true });
-      return;
-    }
-    if (current !== id || routeRef.current) navigate(current ? `/notes?id=${encodeURIComponent(current)}` : "/notes", { replace: true });
-  }, [current, phone]);
-  // The address went to a screen (the sidebar, a link, a button inside a screen, Back): the screen tab in front of
-  // the focused pane goes there, the way a browser tab does. A chat in front keeps its place: the screen opens in
-  // the pane beside it, or in a new tab next to it. Agents opens a chat tab directly (the blank chat start screen).
-  useEffect(() => {
-    if (phone || !route || !active) return;
-    const l = layoutRef.current;
-    const front = findPane(l.root, l.focus)?.active ?? null;
-    if (screenOf(route) === "/agents") {
-      captureAllScrolls();
-      if (isChatTab(front)) {
-        const k = chatKey(front);
-        if (dockState().chats.find((c) => c.key === k)?.conv) requestChat(k, { open: null });
-        navigate(`/notes?id=${encodeURIComponent(front)}`, { replace: true });
-        return;
-      }
-      const there = panes(l.root).find((p) => p.active && isChatTab(p.active));
-      if (there?.active) {
-        setLayout((x) => focusLayout(x, there.id));
-        navigate(`/notes?id=${encodeURIComponent(there.active)}`, { replace: true });
-        return;
-      }
-      const same = findPane(l.root, l.focus)?.tabs.find(isChatTab);
-      if (same) {
-        setLayout((x) => activate(x, x.focus, same));
-        navigate(`/notes?id=${encodeURIComponent(same)}`, { replace: true });
-        return;
-      }
-      const tab = newBlankChat();
-      setLayout((x) => openIn(x, x.focus, tab, front ? "replace" : "new"));
-      navigate(`/notes?id=${encodeURIComponent(tab)}`, { replace: true });
-      return;
-    }
-    const stays = (t: string | null) => isChatTab(t);
-    captureAllScrolls();
-    if (isScreenTab(front) && !stays(front)) return screenTabs.go(front, route);
-    // Already in front of another pane (the focus moved there): nothing to open.
-    const there = panes(l.root).find((p) => p.active && isScreenTab(p.active) && screenTabs.route(p.active) === route);
-    if (there) return setLayout((x) => focusLayout(x, there.id));
-    // The same screen already among this pane's tabs (Back to where it was): that tab comes forward.
-    const same = findPane(l.root, l.focus)?.tabs.find((t) => isScreenTab(t) && screenTabs.route(t) === route && !stays(front));
-    if (same) return setLayout((x) => activate(x, x.focus, same));
-    const fresh = () => screenTabs.create(route);
-    if (stays(front)) {
-      const other = panes(l.root).find((p) => p.id !== l.focus && !stays(p.active));
-      if (other) {
-        if (isScreenTab(other.active)) {
-          screenTabs.go(other.active, route);
-          return setLayout((x) => focusLayout(x, other.id));
-        }
-        const tab = fresh();
-        return setLayout((x) => focusLayout(openIn(x, other.id, tab, "replace"), other.id));
-      }
-      const tab = fresh();
-      return setLayout((x) => openIn(x, x.focus, tab, "new"));
-    }
-    const tab = fresh();
-    setLayout((x) => openIn(x, x.focus, tab, front ? "replace" : "new"));
-  }, [route, active, phone]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Any saved /agents screen tab from before Agents opened a chat directly becomes a blank chat tab in place.
-  useEffect(() => {
-    if (phone) return;
-    const isOld = (t: string) => isScreenTab(t) && screenOf(screenTabs.route(t) ?? "/") === "/agents";
-    if (!panes(layout.root).some((p) => p.tabs.some(isOld))) return;
-    setLayout((l) => {
-      const old = panes(l.root).flatMap((p) => p.tabs.filter(isOld));
-      return old.length ? old.reduce((acc, t) => renameTab(acc, t, newBlankChat()), l) : l;
-    });
-  }, [layout, phone]);
-  // Opening a note tells the server, for the start page's Jump back in (folders don't count, the server knows).
-  useEffect(() => {
-    if (!current || isStartTab(current) || isChatTab(current) || isWebTab(current) || isScreenTab(current)) return;
-    let live = true;
-    api.noteOpened(current).then((n) => live && (patchRow(n.id, { opened: n.opened }), isFsId(n.id) && void reloadMarked().catch(() => {})), () => {});
-    return () => void (live = false);
-  }, [current]);
-  // Pages that were archived or deleted leave their tabs.
-  useEffect(() => {
-    if (!list) return;
-    const ids = new Set(list.map((n) => n.id));
-    // A file on disk leaves its tab once its open folder was closed, or its own folder was listed without it. Until
-    // a folder is listed, its files' tabs wait.
-    const d = diskRef.current;
-    const diskGone = (x: string) => {
-      if (!diskStamps.current) return false;
-      if (!d.roots.some((r) => r.id === x.split("/")[0])) return true;
-      const parent = fsParent(x);
-      const kids = parent ? d.dirs[parent] : undefined;
-      return !!kids && !kids.some((n) => n.id === x);
-    };
-    setLayout((l) => {
-      const keep = (x: string) => ids.has(x) || isStartTab(x) || (isScreenTab(x) && screenTabs.has(x)) || (isChatTab(x) && dock.has(chatKey(x))) || (isWebTab(x) && webTabs.has(x)) || (isFsId(x) && !diskGone(x));
-      for (const p of panes(l.root)) for (const t of p.tabs) if (!keep(t)) tabScroll.clear(p.id, t);
-      const next = prune(l, keep);
-      if (!phone && list.length > 0 && count(next.root) === 1) {
-        const only = panes(next.root)[0];
-        if (only.tabs.length === 0) return openIn(next, only.id, newStartTab(), "new");
-      }
-      return next;
-    });
-  }, [list]);
-  // Chats open here as tabs: one sent over from another screen opens now, and one whose tab closed leaves.
-  useEffect(() => {
-    if (phone) return;
-    const coming = takeWaiting().map(chatTabId);
-    if (coming.length) {
-      captureAllScrolls();
-      return setLayout((l) => coming.reduce((acc, t) => (panes(acc.root).some((p) => p.tabs.includes(t)) ? acc : openIn(acc, acc.focus, t, "new")), l));
-    }
-    dock.keep(new Set(panes(layout.root).flatMap((p) => p.tabs).filter(isChatTab).map(chatKey)));
-    // A web tab that closed forgets its page (in the desktop app; elsewhere they stay for when it's opened there).
-    if (canWebTabs()) webTabs.keep(new Set(panes(layout.root).flatMap((p) => p.tabs).filter(isWebTab)));
-    // A screen tab that closed forgets its route.
-    screenTabs.keep(new Set(panes(layout.root).flatMap((p) => p.tabs).filter(isScreenTab)));
-  }, [layout, phone]);
-
-  const setOpen = useCallback((oid: string, on: boolean) => {
-    setOpenSet((s) => {
-      const next = new Set(s);
-      if (on) next.add(oid);
-      else next.delete(oid);
-      localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
-
-  // Going to a page shows it in the tree: its parents unfold, once. Folding one of them afterwards stays folded
-  // while the page is edited (every edit reloads the list) and after a visit to another screen.
-  useEffect(() => {
-    if (!current || !list || revealedPage === current) return;
-    const by = new Map(list.map((n) => [n.id, n]));
-    if (!by.has(current)) return;
-    revealedPage = current;
-    const up = buildCrumbs(by, by.get(current)?.parentId).map((p) => p.id);
-    if (up.some((u) => !open.has(u))) for (const u of up) setOpen(u, true);
-  }, [current, list]);
-
-  /** Opening a page in a pane: a plain click replaces the pane's current tab, like a browser; "new" opens a tab
-   *  next to it, "background" adds it without going there. A page already open in another pane goes there. */
-  const pickIn = useCallback(
-    (pane: string, pid: string, mode: "replace" | "new" | "background" = "replace") => {
-      if (phone) return navigate(`/notes?id=${encodeURIComponent(pid)}`);
-      if (mode !== "background") captureAllScrolls();
-      setLayout((l) => {
-        const owner = panes(l.root).find((p) => p.tabs.includes(pid));
-        if (owner) return mode === "background" ? l : activate(l, owner.id, pid);
-        const next = openIn(l, pane, pid, mode);
-        return mode === "background" ? next : focusLayout(next, pane);
-      });
-    },
-    [phone, captureAllScrolls],
-  );
-  const pick = useCallback((pid: string, tab?: TabMode) => pickIn(layoutRef.current.focus, pid, tab ?? "replace"), [pickIn]);
-  const focusPane = useCallback((pane: string) => setLayout((l) => focusLayout(l, pane)), []);
-  const closeTabIn = useCallback((pane: string, tid: string) => {
-    captureAllScrolls();
-    tabScroll.clear(pane, tid);
-    setLayout((l) => {
-      const p = findPane(l.root, pane);
-      if (!p) return l;
-      // Closing the last tab leaves a New tab, like a browser.
-      if (count(l.root) === 1 && p.tabs.length <= 1) return isStartTab(tid) ? l : openIn(l, pane, newStartTab(), "replace");
-      return closeLayoutTab(l, pane, tid);
-    });
-  }, [captureAllScrolls]);
-
-  /** Tabs showing something that's gone (a file moved to the trash, or anything in a folder that was) close. A pane left with none shows the start page. */
-  const closeGone = useCallback((ids: string[]) => {
-    captureAllScrolls();
-    for (const id of ids) evictNote(id);
-    const gone = (tid: string) => ids.some((id) => tid === id || tid.startsWith(`${id}/`));
-    setLayout((l) => {
-      let next = l;
-      for (const p of panes(l.root))
-        for (const tid of p.tabs) {
-          if (!gone(tid)) continue;
-          tabScroll.clear(p.id, tid);
-          const cur = findPane(next.root, p.id);
-          if (!cur?.tabs.includes(tid)) continue;
-          next = count(next.root) === 1 && cur.tabs.length <= 1 ? openIn(next, p.id, newStartTab(), "replace") : closeLayoutTab(next, p.id, tid);
-        }
-      return next;
-    });
-  }, [captureAllScrolls]);
-
-  /** A page in a new pane beside one (the focused pane unless said), moving it there if it's open elsewhere. */
-  const sideLayout = (pid: string, side: Side, beside?: string): Layout | null => {
-    const l = layoutRef.current;
-    const target = beside ?? l.focus;
-    const owner = panes(l.root).find((p) => p.tabs.includes(pid));
-    return owner ? moveTab(l, owner.id, pid, { pane: target, side }) : openSplit(l, target, pid, side);
-  };
-  const openSide = async (pid: string, side: Side, beside?: string) => {
-    if (!sideLayout(pid, side, beside)) {
-      toast(count(layoutRef.current.root) >= MAX_PANES ? tr("notes.toast.maxPagesSplit") : tr("notes.toast.alreadyOpenAlone"));
-      return;
-    }
-    captureAllScrolls();
-    await flushAll();
-    const next = sideLayout(pid, side, beside);
-    if (next) setLayout(() => next);
-  };
-
-  // A reply that opens a note beside its chat (::open{note side} or clicking a linked file/note in a reply):
-  // split mode opens a dedicated pane; tab mode activates the note if already open, else opens a tab in the
-  // adjacent pane (or splits right when alone).
-  const openSideRef = useRef(openSide);
-  openSideRef.current = openSide;
-  const openTabBesideRef = useRef<(pid: string, beside?: string) => void>(() => {});
-  openTabBesideRef.current = (pid, beside) => {
-    captureAllScrolls();
-    const l = layoutRef.current;
-    const ps = panes(l.root);
-    const show = () => !activeRef.current && navigate(`/notes?id=${encodeURIComponent(pid)}`);
-    const owner = ps.find((p) => p.tabs.includes(pid));
-    if (owner) {
-      setLayout((x) => focusLayout(activate(x, owner.id, pid), owner.id));
-      return show();
-    }
-    const src = beside && findPane(l.root, beside) ? beside : null;
-    const boxes = rects(l.root).panes;
-    const me = boxes.find((r) => r.id === src);
-    const others = boxes.filter((r) => r.id !== src);
-    if (!src) pickIn(l.focus, pid, "new");
-    else if (others.length && me) {
-      const d = (r: Rect) => Math.hypot(r.x + r.w / 2 - (me.x + me.w / 2), r.y + r.h / 2 - (me.y + me.h / 2)) - (r.x >= me.x + me.w - 0.01 ? 10 : 0);
-      pickIn(others.reduce((a, b) => (d(b) < d(a) ? b : a)).id, pid, "new");
-    } else if (openSplit(l, src, pid, "right")) void flushAll().then(() => setLayout((x) => openSplit(x, src, pid, "right") ?? openIn(x, src, pid, "new")));
-    else pickIn(src, pid, "new");
-    show();
-  };
-  useEffect(() => {
-    const h = (e: Event) => {
-      const d = (e as CustomEvent<OpenNoteDetail>).detail;
-      if (!d?.note) return;
-      d.handled = true;
-      const chat = dockState().chats.find((c) => c.conv && c.conv === d.conv);
-      const beside = chat ? panes(layoutRef.current.root).find((p) => p.tabs.includes(chatTabId(chat.key)))?.id : undefined;
-      void reloadFor(d.note)
-        .catch(() => {})
-        .then(() => (d.mode === "tab" ? openTabBesideRef.current(d.note, beside) : openSideRef.current(d.note, d.side, beside)));
-    };
-    window.addEventListener(OPEN_NOTE_EVENT, h);
-    return () => window.removeEventListener(OPEN_NOTE_EVENT, h);
-  }, [reloadFor]);
-
-  // Web links (desktop app): a link clicked in Etude opens as a web tab beside where it was clicked: in the pane next
-  // to it, or in a new one on its right when it's alone; from the side panel, in the focused pane. A page's own
-  // new-window links open as a tab next to it. The same address already open just comes to the front.
-  const openWebRef = useRef<(url: string, from: string | null, opts?: { after?: string; background?: boolean }) => void>(() => {});
-  openWebRef.current = (url, from, opts) => {
-    if (!opts?.background) captureAllScrolls();
-    const l = layoutRef.current;
-    const ps = panes(l.root);
-    const there = webTabs.find(url, ps.flatMap((p) => p.tabs));
-    // Off the Notebook (a chat in the side panel on another screen), the Notebook comes up showing it.
-    const show = (tab: string) => !active && navigate(`/notes?id=${encodeURIComponent(tab)}`);
-    if (there) {
-      const owner = ps.find((p) => p.tabs.includes(there))!;
-      setLayout((x) => focusLayout(activate(x, owner.id, there), owner.id));
-      return show(there);
-    }
-    const id = webTabs.create(url);
-    const src = from && findPane(l.root, from) ? from : null;
-    const boxes = rects(l.root).panes;
-    const me = boxes.find((r) => r.id === src);
-    const others = boxes.filter((r) => r.id !== src);
-    if (!src || opts?.after) pickIn(src ?? l.focus, id, opts?.background ? "background" : "new");
-    else if (others.length && me) {
-      // The pane on its right, else the nearest one.
-      const d = (r: Rect) => Math.hypot(r.x + r.w / 2 - (me.x + me.w / 2), r.y + r.h / 2 - (me.y + me.h / 2)) - (r.x >= me.x + me.w - 0.01 ? 10 : 0);
-      pickIn(others.reduce((a, b) => (d(b) < d(a) ? b : a)).id, id, "new");
-    } else if (openSplit(l, src, id, "right")) void flushAll().then(() => setLayout((x) => openSplit(x, src, id, "right") ?? openIn(x, src, id, "new")));
-    else pickIn(src, id, "new");
-    if (!opts?.background) show(id);
-  };
-  const webSettings = useWebSettings();
-  useEffect(() => {
-    const bridge = webBridge();
-    if (!bridge || phone) return;
-    const on = linksInTabs();
-    void bridge.takeLinks(on);
-    // Where the last press was: the pane (or the side panel) a link clicked there came from.
-    let from: { pane: string | null; panel: boolean; at: number } = { pane: null, panel: false, at: 0 };
-    const press = (e: Event) => {
-      const t = e.target as Element | null;
-      from = { pane: t?.closest?.<HTMLElement>("[data-pane]")?.dataset.pane ?? null, panel: !!t?.closest?.("[data-agent-panel]"), at: Date.now() };
-    };
-    // Off the Notebook, only a chat's link brings it up (a card's link while studying goes to the browser).
-    const here = (panel: boolean) => activeRef.current || panel;
-    // A plain click on a web link in Etude (a chat's citation, a link in a page). Shift opens it in the browser.
-    const click = (e: MouseEvent) => {
-      if (!on || e.defaultPrevented || e.button !== 0 || e.altKey) return;
-      const a = (e.target as Element | null)?.closest?.<HTMLAnchorElement>("a[href]");
-      if (!a || a.hasAttribute("download") || a.closest("[contenteditable=true]")) return;
-      const href = a.href;
-      if (!/^https?:\/\//i.test(href) || new URL(href).origin === location.origin) return;
-      e.preventDefault();
-      if (e.shiftKey || !here(!!a.closest("[data-agent-panel]"))) return void bridge.outside(href);
-      openWebRef.current(href, a.closest<HTMLElement>("[data-pane]")?.dataset.pane ?? null);
-    };
-    document.addEventListener("pointerdown", press, true);
-    window.addEventListener("click", click);
-    const offOpen = bridge.onOpen(({ url, guest, background }) => {
-      if (guest != null) {
-        const tab = webTabOfGuest(guest);
-        const pane = tab ? panes(layoutRef.current.root).find((p) => p.tabs.includes(tab))?.id ?? null : null;
-        return openWebRef.current(url, pane, { after: tab, background });
-      }
-      const recent = Date.now() - from.at < 4000;
-      if (!here(recent && from.panel)) return void bridge.outside(url);
-      openWebRef.current(url, recent ? from.pane : null);
-    });
-    // App shortcuts pressed in a page: Ctrl+L is its address bar; the rest go to the app as if pressed here.
-    const offKey = bridge.onKey((k) => {
-      const tab = webTabOfGuest(k.guest);
-      if (tab && k.key.toLowerCase() === "l" && (k.ctrl || k.meta) && !k.alt) return focusAddress(tab);
-      const el = (tab && document.querySelector(`webview[data-web-tab="${CSS.escape(tab)}"]`)) || document.body;
-      el.dispatchEvent(new KeyboardEvent("keydown", { key: k.key, code: k.code, ctrlKey: k.ctrl, metaKey: k.meta, altKey: k.alt, shiftKey: k.shift, bubbles: true, cancelable: true }));
-    });
-    return () => {
-      void bridge.takeLinks(false);
-      document.removeEventListener("pointerdown", press, true);
-      window.removeEventListener("click", click);
-      offOpen();
-      offKey();
-    };
-  }, [phone, webSettings]);
-
-  // `etude view` (the CLI, an agent over MCP): what the Notebook shows, and changing it the way a person can.
-  const viewTab = (t: string, p?: PaneNode) => {
-    const base = isChatTab(t)
-      ? { id: t, kind: "chat", title: dockState().metas[chatKey(t)]?.title || "Ask chat" }
-      : isWebTab(t)
-        ? { id: t, kind: "web", title: webTitle(webTabs.get(t)), url: webTabs.get(t)?.url ?? "" }
-      : isStartTab(t)
-        ? { id: t, kind: "new", title: "New tab" }
-        : byIdRef.current.get(t)
-          ? { id: t, kind: byIdRef.current.get(t)!.kind, title: tabDisplay(byIdRef.current.get(t)!) }
-          : null;
-    if (!base || !p) return base;
-    const g = groupOf(p, t);
-    return { ...base, ...(isPinned(p, t) ? { pinned: true } : {}), ...(p.icons?.[t] ? { icon: p.icons[t] } : {}), ...(g ? { group: g.id } : {}) };
-  };
-  useEffect(() => {
-    if (!list) return;
-    const ps = phone ? [] : panes(layout.root);
-    const boxes = new Map(rects(layout.root).panes.map((r) => [r.id, r]));
-    const r2 = (v: number) => Math.round(v * 1000) / 1000;
-    reportView(
-      "/notes",
-      ps.map((p, i) => {
-        const b = boxes.get(p.id);
-        return {
-          n: i + 1,
-          focused: layout.focus === p.id,
-          front: p.active ? viewTab(p.active, p) : null,
-          tabs: p.tabs.map((t) => viewTab(t, p)).filter(Boolean),
-          groups: (p.groups ?? []).map((g) => ({ id: g.id, name: g.name, color: g.color, collapsed: !!g.collapsed, tabs: g.tabs })),
-          ...(b ? { box: { x: r2(b.x), y: r2(b.y), w: r2(b.w), h: r2(b.h) } } : {}),
-          ...(p.zoom ? { zoom: p.zoom } : {}),
-        };
-      }),
-    );
-  }, [layout, list, phone]); // eslint-disable-line react-hooks/exhaustive-deps
-  // What a command does; set further down, once everything it calls exists.
-  const viewRun = useRef<(c: ViewCommand) => Promise<void> | void>(() => {});
-  useEffect(() => {
-    setViewHandler((c) => viewRun.current(c));
-    return () => setViewHandler(null);
-  }, []);
-
-  // Dragging a tab: to reorder it, to another pane's tabs or middle, or to a pane's edge to split it.
-  const [tabDrag, setTabDrag] = useState<TabDragView | null>(null);
-  const lastDropZoneRef = useRef<TabDragView["zone"]>(null);
-  const lastDropLineRef = useRef<TabDragView["line"]>(null);
-  if (!tabDrag) {
-    lastDropZoneRef.current = null;
-    lastDropLineRef.current = null;
-  } else {
-    if (tabDrag.zone) lastDropZoneRef.current = tabDrag.zone;
-    if (tabDrag.line) lastDropLineRef.current = tabDrag.line;
-  }
-  const dragEnded = useRef(0);
-  /** A chat's tab goes back to the side panel (which opens for it). */
-  const chatToSide = (pane: string, tid: string) => {
-    const chat = dockState().chats.find((c) => c.key === chatKey(tid));
-    if (!chat) return;
-    dock.remove(chat.key);
-    closeTabIn(pane, tid);
-    chatToPanel(chat);
-  };
-  const tabDragCleanupRef = useRef<(() => void) | null>(null);
-  const splitResizeCleanupRef = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      tabDragCleanupRef.current?.();
-      splitResizeCleanupRef.current?.();
-    },
-    [],
-  );
-  /** Follows the pointer with a tab (one of a pane's, or a chat's from the side panel) until it's dropped. */
-  const runTabDrag = (pane: string | null, note: string, label: string, e: { clientX: number; clientY: number }, apply: (drop: TabDrop | PanelDrop) => void) => {
-    tabDragCleanupRef.current?.();
-    const sx = e.clientX;
-    const sy = e.clientY;
-    let on = false;
-    let moveRaf = 0;
-    let pendingPt: { x: number; y: number } | null = null;
-    let hit: Pick<TabDragView, "drop" | "zone" | "line" | "tint" | "into"> = { drop: null, zone: null, line: null };
-    const flushMove = () => {
-      if (moveRaf) {
-        cancelAnimationFrame(moveRaf);
-        moveRaf = 0;
-      }
-      const pt = pendingPt;
-      pendingPt = null;
-      if (!pt) return;
-      hit = hitTabDrop(layoutRef.current, pane, note, pt.x, pt.y);
-      setTabDrag({ pane: pane ?? "", note, label, x: pt.x, y: pt.y, tint: undefined, into: undefined, ...hit });
-    };
-    const detach = () => {
-      if (moveRaf) {
-        cancelAnimationFrame(moveRaf);
-        moveRaf = 0;
-      }
-      pendingPt = null;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", key, true);
-      document.body.classList.remove("note-tab-dragging");
-      if (tabDragCleanupRef.current === detach) tabDragCleanupRef.current = null;
-    };
-    const move = (ev: PointerEvent) => {
-      if (!on) {
-        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
-        on = true;
-        document.body.classList.add("note-tab-dragging");
-      }
-      pendingPt = { x: ev.clientX, y: ev.clientY };
-      if (!moveRaf) moveRaf = requestAnimationFrame(flushMove);
-    };
-    const end = (ok: boolean) => {
-      if (ok && on && pendingPt) {
-        const pt = pendingPt;
-        pendingPt = null;
-        hit = hitTabDrop(layoutRef.current, pane, note, pt.x, pt.y);
-      }
-      detach();
-      setTabDrag(null);
-      if (!on) return;
-      dragEnded.current = performance.now();
-      const drop = hit.drop;
-      if (ok && drop) apply(drop);
-    };
-    const up = () => end(true);
-    const cancel = () => end(false);
-    const key = (ev: KeyboardEvent) => {
-      if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      end(false);
-    };
-    tabDragCleanupRef.current = detach;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", key, true);
-  };
-  const startTabDrag = (pane: string, note: string, e: React.PointerEvent<HTMLElement>) => {
-    if (phone || e.button !== 0) return;
-    const n = listRef.current?.find((x) => x.id === note);
-    const label = n ? tabDisplay(n) : isChatTab(note) ? dockState().metas[chatKey(note)]?.title || tr("notes.tabs.newChat") : tr("notes.kind.page");
-    runTabDrag(pane, note, label, e, (drop) => {
-      if (drop === "panel") return chatToSide(pane, note);
-      captureAllScrolls();
-      void flushAll().then(() => setLayout((l) => moveTab(l, pane, note, drop) ?? l));
-    });
-  };
-  /** A group dragged by its label: along the strip, or onto another pane's tabs or page. */
-  const startGroupDrag = (pane: string, g: TabGroup, e: React.PointerEvent<HTMLElement>) => {
-    if (phone || e.button !== 0) return;
-    runTabDrag(pane, GROUP_DRAG + g.id, groupLabel(g), e, (drop) => {
-      if (drop === "panel" || "side" in drop) return;
-      captureAllScrolls();
-      void flushAll().then(() => setLayout((l) => moveGroup(l, pane, g.id, drop) ?? l));
-    });
-  };
-  // The side panel's chats can come here: dragged onto a pane (its tabs, its middle, or an edge to split), or opened as a page.
-  const fromPanel = useRef<{ dragIn(chat: DockedChat, meta: ChatMeta | undefined, e: { clientX: number; clientY: number }, taken: () => void): void; open(chat: DockedChat, meta: ChatMeta | undefined): void }>(null!);
-  fromPanel.current = {
-    dragIn: (chat, meta, e, taken) =>
-      runTabDrag(null, chatTabId(chat.key), meta?.title || tr("notes.tabs.newChat"), e, (drop) => {
-        if (drop === "panel") return;
-        captureAllScrolls();
-        dock.add(chat, meta);
-        taken();
-        void flushAll().then(() => setLayout((l) => dropPage(l, chatTabId(chat.key), drop) ?? l));
-      }),
-    open: (chat, meta) => {
-      captureAllScrolls();
-      dock.add(chat, meta);
-      setLayout((l) => openIn(l, l.focus, chatTabId(chat.key), "new"));
-    },
-  };
-  useEffect(() => {
-    if (phone) return;
-    registerNotebook({ dragIn: (...a) => fromPanel.current.dragIn(...a), open: (...a) => fromPanel.current.open(...a) });
-    return () => registerNotebook(null);
-  }, [phone]);
-
-  // Dragging the line between two panes resizes them; double-click puts it back in the middle.
-  const area = useRef<HTMLDivElement>(null);
-  const startResize = (bar: { path: string; dir: "row" | "col"; x: number; y: number; w: number; h: number }, e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !area.current) return;
-    e.preventDefault();
-    splitResizeCleanupRef.current?.();
-    const C = area.current.getBoundingClientRect();
-    const el = e.currentTarget;
-    try {
-      el.setPointerCapture(e.pointerId);
-    } catch {}
-    el.dataset.on = "";
-    document.body.classList.add("note-split-resizing", bar.dir === "row" ? "is-row" : "is-col");
-    const size = bar.dir === "row" ? bar.w * C.width : bar.h * C.height;
-    const min = Math.min(0.45, 220 / Math.max(size, 1));
-    let resizeRaf = 0;
-    let pendingRatio: number | null = null;
-    const commitRatio = () => {
-      resizeRaf = 0;
-      const next = pendingRatio;
-      pendingRatio = null;
-      if (next !== null) setLayout((l) => ({ ...l, root: setRatio(l.root, bar.path, next) }));
-    };
-    const move = (ev: PointerEvent) => {
-      const f = bar.dir === "row" ? ((ev.clientX - C.left) / C.width - bar.x) / bar.w : ((ev.clientY - C.top) / C.height - bar.y) / bar.h;
-      pendingRatio = Math.max(min, Math.min(1 - min, f));
-      if (!resizeRaf) resizeRaf = requestAnimationFrame(commitRatio);
-    };
-    const up = () => {
-      if (resizeRaf) {
-        cancelAnimationFrame(resizeRaf);
-        resizeRaf = 0;
-      }
-      if (pendingRatio !== null) {
-        const next = pendingRatio;
-        pendingRatio = null;
-        setLayout((l) => ({ ...l, root: setRatio(l.root, bar.path, next) }));
-      }
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", up);
-      delete el.dataset.on;
-      document.body.classList.remove("note-split-resizing", "is-row", "is-col");
-      if (splitResizeCleanupRef.current === up) splitResizeCleanupRef.current = null;
-    };
-    splitResizeCleanupRef.current = up;
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", up);
-  };
-
-  // A fresh copy of the tutorial, on demand (right-click Notes, or the empty Notes page).
-  const addTutorial = useCallback(async () => {
-    const t = toast.loading(tr("notes.tutorial.adding"));
-    try {
-      const r = await api.notesTutorial(false);
-      if (!phone) setNotesPagesOpen(true);
-      await reload();
-      if (r.root) setOpen(r.root, true);
-      if (r.start) navigate(`/notes?id=${encodeURIComponent(r.start)}`);
-      toast.success(tr("notes.tutorial.added"), { id: t, description: tr("notes.tutorial.addedDesc") });
-    } catch (e) {
-      toast.error(tr("notes.tutorial.addError", { error: (e as Error).message }), { id: t });
-    }
-  }, [reload, setOpen, phone]);
-  const add = useCallback(
-    async (parentId: string | null, kind: "page" | "canvas" | "file" | "web" | "kanban" = "page", title = "", unique = false) => {
-      try {
-        const n = await api.createNote({ title, parentId, kind, ...(unique ? { unique: true } : {}) });
-        if (parentId) setOpen(parentId, true);
-        await reload();
-        primed.set(n.id, n);
-        navigate(`/notes?id=${encodeURIComponent(n.id)}`);
-      } catch (e) {
-        toast.error((e as Error).message);
-      }
-    },
-    [reload, setOpen, primed],
-  );
-
-  // A folder holds pages and has no page of its own. It appears in the tree with its name ready to type.
-  const addFolder = useCallback(
-    async (parentId: string | null) => {
-      try {
-        if (!phone) setNotesPagesOpen(true);
-        const n = await api.createNote({ title: tr("notes.untitled.folder"), parentId, kind: "folder" });
-        if (parentId) setOpen(parentId, true);
-        await reload();
-        setRenaming(n.id);
-      } catch (e) {
-        toast.error((e as Error).message);
-      }
-    },
-    [reload, setOpen, phone],
-  );
-  // A file on this computer that was renamed or moved has a new id (its id is where it is): its tab, its pin in the
-  // strip and the folders unfolded inside it follow.
-  const diskMoved = useCallback((from: string, to: string) => {
-    if (from === to) return;
-    captureAllScrolls();
-    evictNote(from);
-    tabScroll.rename(from, to);
-    const map = (x: string) => (x === from ? to : x.startsWith(from + "/") ? to + x.slice(from.length) : x);
-    setLayout((l) => renameTab(l, from, to));
-    setOpenSet((o) => {
-      if (![...o].some((x) => map(x) !== x)) return o;
-      const next = new Set([...o].map(map));
-      localStorage.setItem(OPEN_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
-  const rename = useMemo<RenameProps>(
-    () => ({
-      id: renaming,
-      done: (rid, t) => {
-        setRenaming(null);
-        if (t === null) return;
-        const title = t.trim();
-        const old = listRef.current?.find((x) => x.id === rid);
-        if (!old || title === old.title) return;
-        // On disk the rename happens first (what's typed in the file is written before it).
-        if (isFsId(rid)) {
-          void flushAll()
-            .then(() => api.updateNote(rid, { title }))
-            .then((n) => {
-              primed.set(n.id, n);
-              const swap = (rows: NoteSummary[]) => (rows.some((x) => x.id === rid) ? rows.map((x) => (x.id === rid ? n : x)) : rows);
-              setDisk((d) => ({ roots: swap(d.roots), dirs: Object.fromEntries(Object.entries(d.dirs).map(([k, v]) => [k, swap(v)])) }));
-              setMarked(swap);
-              diskMoved(rid, n.id);
-              return reload();
-            })
-            .catch((e) => (toast.error((e as Error).message), void reload().catch(() => {})));
-          return;
-        }
-        patchRow(rid, { title });
-        void api.updateNote(rid, { title }).catch((e) => toast.error((e as Error).message));
-      },
-    }),
-    [renaming, patchRow, flushAll, diskMoved, reload],
-  );
-  const setKind = useCallback(
-    async (n: NoteSummary, kind: "page" | "folder") => {
-      try {
-        await flushAll();
-        await api.updateNote(n.id, { kind });
-        await reload();
-        bumpNote(n.id);
-        if (kind === "page") navigate(`/notes?id=${encodeURIComponent(n.id)}`);
-      } catch (e) {
-        toast.error((e as Error).message);
-      }
-    },
-    [flushAll, reload],
-  );
-
-  // Ctrl/⌘+T: a New tab in the pane you're in; Ctrl/⌘+W closes its tab in front; Ctrl/⌘+1…9 picks a tab (9 = last).
-  const tabKeysRef = useRef<(k: TabShortcut) => void>(() => {});
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      const k = tabShortcut(e);
-      if (!k || !activeRef.current || inAskPanel()) return;
-      e.preventDefault();
-      tabKeysRef.current(k);
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, []);
-
-  // Ctrl/⌘+Alt+N / C / F: a new page, canvas or file at the top level (never AltGr, which types characters).
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      const k = startShortcut(e);
-      if (!k || e.defaultPrevented || !activeRef.current) return;
-      e.preventDefault();
-      if (k === "file") setNewFileIn(null);
-      else void add(null, k);
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [add]);
-
-  const archive = async (n: NoteSummary) => {
-    await flushAll();
-    // A file on this computer goes to its folder's trash, once you've said yes.
-    if (n.local) return void setTrashAsk({ items: [n], open: true });
-    const r = await api.setNoteArchived(n.id, true);
-    await reload();
-    if (phone && id && r.ids.includes(id)) navigate("/notes", { replace: true });
-    const inside = r.ids.length - 1;
-    toast(
-      inside > 0
-        ? tr("notes.toast.archivedWithChildren", { title: display(n), count: inside, n: fmtNumber(inside) })
-        : tr("notes.toast.archivedOne", { title: display(n) }),
-      {
-        action: { label: tr("notes.common.undo"), onClick: async () => void (await api.setNoteArchived(n.id, false), await reload()) },
-      },
-    );
-  };
-
-  const move = async (n: NoteSummary, parentId: string | null) => {
-    try {
-      await api.moveNote(n.id, parentId);
-      if (parentId) setOpen(parentId, true);
-      await reload();
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-
-  const reorder = async (n: NoteSummary, delta: number) => {
-    const sibs = tree.get(n.parentId) ?? [];
-    const at = sibs.findIndex((s) => s.id === n.id);
-    const to = at + delta;
-    if (to < 0 || to >= sibs.length) return;
-    await api.moveNote(n.id, n.parentId, to);
-    await reload();
-  };
-
-  // ---- several pages at once (Shift+click)
-  const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const anchor = useRef<string | null>(null);
-  const sel = useMemo<SelectProps>(
-    () => ({
-      ids: picked,
-      clear: () => {
-        anchor.current = null;
-        setPicked(new Set());
-      },
-      shift: (id) => {
-        // The pages in the order they show in the tree right now.
-        const rows = [...document.querySelectorAll<HTMLElement>("[role=tree] [data-note-row]")].map((r) => r.dataset.noteRow!);
-        const from = anchor.current && rows.includes(anchor.current) ? anchor.current : current && rows.includes(current) ? current : id;
-        anchor.current = from;
-        const a = rows.indexOf(from), b = rows.indexOf(id);
-        setPicked(new Set(a < 0 || b < 0 ? [id] : rows.slice(Math.min(a, b), Math.max(a, b) + 1)));
-      },
-    }),
-    [picked, current],
-  );
-  // Esc lets go of them; so does the list changing under them.
-  useEffect(() => {
-    if (!picked.size) return;
-    // An open menu takes its own Esc; only a second Esc lets go of the pages.
-    const h = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("[role=menu]") && sel.clear();
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [picked, sel]);
-  useEffect(() => {
-    if (!list || !picked.size) return;
-    const ids = new Set(list.map((n) => n.id));
-    if ([...picked].some((x) => !ids.has(x))) setPicked(new Set([...picked].filter((x) => ids.has(x))));
-  }, [list]);
-  /** The picked pages without the ones inside another picked page (those go along with their parent), in tree order. */
-  const outermost = useCallback((): string[] => {
-    const by = new Map((listRef.current ?? []).map((n) => [n.id, n]));
-    const inPicked = (id: string) => buildCrumbs(by, by.get(id)?.parentId).some((p) => picked.has(p.id));
-    return (listRef.current ?? []).filter((n) => picked.has(n.id) && !inPicked(n.id)).map((n) => n.id);
-  }, [picked]);
-  const pickedRef = useRef(outermost);
-  pickedRef.current = outermost;
-
-  /** Puts several pages in place, one after another. They first go to the end of the top level so the order
-   * they land in can't be shuffled by each other, then each goes to its spot (lowest place first). */
-  // Files moved on disk in this session, old id → where they are now, so Undo (which names them as they were) finds them.
-  const diskAlias = useRef(new Map<string, string>()).current;
-  const place = useCallback(
-    async (items: Placement[]) => {
-      // Files on this computer move on disk, into another folder there, and take the place they were dropped at
-      // (the folder remembers the order; a disk has none).
-      if (items.some((it) => isFsId(it.id) || isFsId(it.parentId))) {
-        // Between the collection and a folder on this computer, either way: notes become files, files become notes.
-        // Nothing is deleted: the notes wait in the Archive, the files in their folder's trash.
-        if (!items.every((it) => isFsId(it.id) && isFsId(it.parentId))) {
-          const toDisk = items.every((it) => !isFsId(it.id) && isFsId(it.parentId));
-          const toNotes = items.every((it) => isFsId(it.id) && !isFsId(it.parentId));
-          if (!toDisk && !toNotes) throw new Error(tr("notes.toast.moveMixedError"));
-          await flushAll();
-          try {
-            if (toDisk) {
-              const r = await api.takeNotes(items.map((it) => it.id), items[0].parentId!);
-              for (const m of r.moved) if (m.file) diskMoved(m.id, m.file);
-              const fileCount = r.moved.filter((m) => m.file).length;
-              const key =
-                items.length === 1
-                  ? fileCount === 1
-                    ? "notes.toast.movedOneToDiskOneFile"
-                    : "notes.toast.movedOneToDiskFiles"
-                  : fileCount === 1
-                    ? "notes.toast.movedManyToDiskOneFile"
-                    : "notes.toast.movedManyToDiskFiles";
-              return { told: tr(key, { count: items.length, n: fmtNumber(items.length) }) };
-            }
-            const r = await api.bringFiles(items.map((it) => it.id), items[0].parentId, items[0].index);
-            for (const m of r.moved) if (m.kind !== "folder") diskMoved(m.file, m.id);
-            return { told: tr("notes.toast.movedToNotebook", { count: items.length, n: fmtNumber(items.length) }) };
-          } finally {
-            await reload();
-          }
-        }
-        await flushAll();
-        try {
-          const asked = items.map((it) => ({ id: diskAlias.get(it.id) ?? it.id, parentId: it.parentId!, index: it.index }));
-          const todo = asked.filter((a) => fsParent(a.id) !== a.parentId || a.index !== undefined);
-          const done = todo.length ? await api.placeFiles(todo) : [];
-          for (const d of done) {
-            if (d.id === d.from) continue;
-            const asId = items[asked.findIndex((a) => a.id === d.from)].id;
-            diskMoved(d.from, d.id);
-            if (d.id === asId) diskAlias.delete(asId);
-            else diskAlias.set(asId, d.id);
-            diskAlias.set(d.from, d.id);
-          }
-        } finally {
-          await reload();
-        }
-        return;
-      }
-      if (items.length === 1) return void (await api.moveNote(items[0].id, items[0].parentId, items[0].index), await reload());
-      try {
-        for (const it of items) await api.moveNote(it.id, null);
-        const order = [...items].sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity));
-        for (const it of order) await api.moveNote(it.id, it.parentId, it.index);
-      } finally {
-        await reload();
-      }
-    },
-    [reload, flushAll, diskMoved, diskAlias],
-  );
-  // Files on this computer leaving for their folder's trash: asked first. Then their tabs close (a pane left with
-  // none shows the start page), and Undo puts them back.
-  // (What was asked stays while the dialog fades out, so its words don't change under it.)
-  const [trashAsk, setTrashAsk] = useState<{ items: NoteSummary[]; open: boolean } | null>(null);
-  const trashNow = async (items: NoteSummary[]) => {
-    await flushAll();
-    const where = new Map<string, string>();
-    try {
-      for (const n of items) {
-        const r = await api.setNoteArchived(n.id, true);
-        if (r.trashed) where.set(n.id, r.trashed);
-      }
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-    const gone = items.filter((n) => where.has(n.id));
-    sel.clear();
-    closeGone(gone.map((n) => n.id));
-    await reload();
-    if (!gone.length) return;
-    if (phone && id && gone.some((n) => id === n.id || id.startsWith(`${n.id}/`))) navigate("/notes", { replace: true });
-    toast(
-      gone.length === 1
-        ? tr("notes.toast.trashedOne", { name: gone[0].local?.name ?? display(gone[0]) })
-        : tr("notes.toast.trashedMany", { count: gone.length, n: fmtNumber(gone.length) }),
-      {
-        description: gone.length === 1 ? where.get(gone[0].id) : undefined,
-        action: { label: tr("notes.common.undo"), onClick: () => void Promise.all(gone.map((n) => api.restoreFromTrash(n.id, where.get(n.id)!))).then(reload, (e) => (toast.error((e as Error).message), void reload())) },
-      },
-    );
-  };
-  // Deleting for good (Archive keeps things): asked first, with how many pages inside go too. No Undo.
-  const [deleteAsk, setDeleteAsk] = useState<{ items: NoteSummary[]; inside: number; open: boolean } | null>(null);
-  const askDelete = (ids: string[]) => {
-    const items = (list ?? []).filter((n) => ids.includes(n.id));
-    if (!items.length) return;
-    let inside = 0;
-    const count = (pid: string) => (tree.get(pid) ?? []).forEach((k) => (inside++, count(k.id)));
-    items.forEach((n) => count(n.id));
-    setDeleteAsk({ items, inside, open: true });
-  };
-  const deleteNow = async (items: NoteSummary[]) => {
-    await flushAll();
-    const gone: string[] = [];
-    try {
-      for (const n of items) gone.push(...(await api.deleteNote(n.id)).ids);
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-    sel.clear();
-    closeGone(gone);
-    await reload();
-    if (!gone.length) return;
-    if (phone && id && gone.includes(id)) navigate("/notes", { replace: true });
-    const done = items.filter((n) => gone.includes(n.id));
-    const extra = gone.length - done.length;
-    toast(
-      done.length === 1
-        ? extra > 0
-          ? tr("notes.toast.deletedOneWithChildren", { title: display(done[0]), count: extra, n: fmtNumber(extra) })
-          : tr("notes.toast.deletedOne", { title: display(done[0]) })
-        : extra > 0
-          ? tr("notes.toast.deletedManyWithChildren", { count: done.length, n: fmtNumber(done.length), inside: fmtNumber(extra) })
-          : tr("notes.toast.deletedMany", { count: done.length, n: fmtNumber(done.length) }),
-    );
-  };
-  const archiveMany = async (ids: string[]) => {
-    const disk = (list ?? []).filter((n) => ids.includes(n.id) && n.local);
-    if (disk.length && disk.length === ids.length) return void setTrashAsk({ items: disk, open: true });
-    await flushAll();
-    const gone = new Set<string>();
-    // Where each file on this computer went in its folder's trash, for Undo.
-    const trashed = new Map<string, string>();
-    try {
-      for (const id of ids) {
-        const r = await api.setNoteArchived(id, true);
-        r.ids.forEach((x) => gone.add(x));
-        if (r.trashed) trashed.set(id, r.trashed);
-      }
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-    sel.clear();
-    await reload();
-    if (phone && id && gone.has(id)) navigate("/notes", { replace: true });
-    const extra = gone.size - ids.length;
-    toast(
-      trashed.size
-        ? tr("notes.toast.trashedMany", { count: ids.length, n: fmtNumber(ids.length) })
-        : extra > 0
-          ? tr("notes.toast.archivedManyWithChildren", { count: ids.length, n: fmtNumber(ids.length), inside: fmtNumber(extra) })
-          : tr("notes.toast.archivedMany", { count: ids.length, n: fmtNumber(ids.length) }),
-      {
-        action: { label: tr("notes.common.undo"), onClick: async () => void (await Promise.all(ids.map((id) => (trashed.has(id) ? api.restoreFromTrash(id, trashed.get(id)!) : isFsId(id) ? null : api.setNoteArchived(id, false)))).catch((e) => toast.error((e as Error).message)), await reload()) },
-      },
-    );
-  };
-  const toTopMany = async (ids: string[]) => {
-    const by = new Map((list ?? []).map((n) => [n.id, n]));
-    const before: Placement[] = ids.map((id) => {
-      const p = by.get(id)?.parentId ?? null;
-      return { id, parentId: p, index: (tree.get(p) ?? []).findIndex((s) => s.id === id) };
-    });
-    try {
-      await place(ids.map((id) => ({ id, parentId: null })));
-      toast(tr("notes.toast.movedToTopLevel", { count: ids.length, n: fmtNumber(ids.length) }), { action: { label: tr("notes.common.undo"), onClick: () => void place(before) } });
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-  const iconMany = async (ids: string[], show: boolean) => {
-    for (const id of ids) {
-      const n = list?.find((x) => x.id === id);
-      if (n) await setListIcon(n, show);
-    }
-  };
-  const bulkItems = (): MenuEntry[] => {
-    const ids = outermost();
-    const ro = (list ?? []).some((n) => picked.has(n.id) && n.share?.readonly);
-    const all = [...picked];
-    const pages = (list ?? []).filter((n) => picked.has(n.id) && !isFolder(n));
-    const anyShown = (list ?? []).some((n) => picked.has(n.id) && n.look?.showIcon);
-    // Files on this computer: open them, or move them to the trash.
-    if ((list ?? []).some((n) => picked.has(n.id) && n.local))
-      return [
-        { label: tr("notes.menu.openManyInTabs", { count: pages.length, n: fmtNumber(pages.length) }), disabled: !pages.length, onSelect: () => (pages.forEach((p, i) => pick(p.id, i === 0 ? "new" : "background")), sel.clear()) },
-        "sep",
-        { label: tr("notes.menu.moveManyToTrash", { count: ids.length, n: fmtNumber(ids.length) }), danger: true, disabled: (list ?? []).some((n) => picked.has(n.id) && (!n.local || n.local.root)), onSelect: () => void archiveMany(ids) },
-      ];
-    return [
-      { label: tr("notes.menu.openManyInTabs", { count: pages.length, n: fmtNumber(pages.length) }), disabled: !pages.length, onSelect: () => (pages.forEach((p, i) => pick(p.id, i === 0 ? "new" : "background")), sel.clear()) },
-      ...(ro ? [] : [anyShown ? { label: tr("notes.menu.hideIcons"), onSelect: () => void iconMany(all, false) } : { label: tr("notes.menu.showIcons"), onSelect: () => void iconMany(all, true) }]),
-      all.every((x) => list?.find((n) => n.id === x)?.pinned)
-        ? { label: tr("notes.menu.unpinMany", { count: all.length, n: fmtNumber(all.length) }), onSelect: () => void setPinned(all, false).then(sel.clear) }
-        : { label: tr("notes.menu.pinManyToStart", { count: all.length, n: fmtNumber(all.length) }), onSelect: () => void setPinned(all.filter((x) => !list?.find((n) => n.id === x)?.pinned), true).then(sel.clear) },
-      ...(ro
-        ? []
-        : ([
-            "sep",
-            { label: tr("notes.menu.moveToTopLevel"), disabled: ids.every((id) => !list?.find((x) => x.id === id)?.parentId), onSelect: () => void toTopMany(ids).then(sel.clear) },
-            "sep",
-            { label: tr("notes.menu.archiveMany", { count: ids.length, n: fmtNumber(ids.length) }), danger: true, onSelect: () => void archiveMany(ids) },
-            { label: tr("notes.menu.deleteMany", { count: ids.length, n: fmtNumber(ids.length) }), danger: true, onSelect: () => askDelete(ids) },
-          ] as MenuEntry[])),
-    ];
-  };
-
-  // Whether a page's icon shows in the list (off unless asked for). It lives in the page's look.
-  const setListIcon = async (n: NoteSummary, show: boolean) => {
-    const look: NoteLook = { ...(n.look ?? {}) };
-    if (show) look.showIcon = true;
-    else delete look.showIcon;
-    patchRow(n.id, { look });
-    try {
-      await api.updateNote(n.id, { look });
-    } catch (e) {
-      patchRow(n.id, { look: n.look });
-      toast.error((e as Error).message);
-    }
-  };
-
-  // Pinned pages show at the top of the start page (a New tab).
-  const setPinned = async (ids: string[], on: boolean) => {
-    const stamp = new Date().toISOString();
-    for (const pid of ids) patchRow(pid, { pinned: on ? (listRef.current?.find((x) => x.id === pid)?.pinned ?? stamp) : null });
-    try {
-      for (const pid of ids) {
-        const r = await api.pinNote(pid, on);
-        patchRow(r.id, { pinned: r.pinned });
-      }
-      if (ids.some(isFsId)) await reloadMarked().catch(() => {});
-    } catch (e) {
-      toast.error((e as Error).message);
-      await reload();
-    }
-  };
-
-  const closeFolder = async (n: NoteSummary) => {
-    try {
-      await flushAll();
-      await api.closeFolder(n.local!.folder);
-      await reload();
-      toast(tr("notes.toast.closedFolder", { name: display(n) }), { description: tr("notes.toast.closedFolderDesc") });
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-  // The menu of a file or folder on this computer.
-  const diskMenu = (n: NoteSummary): MenuEntry[] => {
-    const local = n.local!;
-    const path = diskPath(n, list ?? []);
-    const dir = local.type === "dir";
-    const make: MenuEntry[] = [
-      { label: tr("notes.menu.newPage"), onSelect: () => void add(n.id) },
-      { label: tr("notes.menu.newCanvas"), onSelect: () => void add(n.id, "canvas") },
-      { label: tr("notes.menu.newKanban"), onSelect: () => void add(n.id, "kanban") },
-      { label: tr("notes.menu.newWebFile"), onSelect: () => void add(n.id, "web") },
-      { label: tr("notes.menu.newMarkdownFile"), onSelect: () => void add(n.id, "file", "Untitled.md", true) },
-      { label: tr("notes.menu.newFileEllipsis"), onSelect: () => setNewFileIn(n.id) },
-      { label: tr("notes.menu.newFolder"), onSelect: () => void addFolder(n.id) },
-    ];
-    const copy: MenuEntry = { label: tr("notes.local.copyPath"), disabled: !path, onSelect: () => copyPath(path) };
-    // A folder Sync carries says so and can stop; one inside a carried folder travels with it; any other can start.
-    const sync: MenuEntry[] = !dir || local.root?.missing || local.synced === "inside" ? [] : [local.synced === "root" ? { label: tr("notes.menu.stopSyncing"), onSelect: () => setSyncAsk({ kind: "off", id: n.id, name: display(n) }) } : { label: tr("notes.menu.syncToDevices"), onSelect: () => setSyncAsk({ kind: "on", id: n.id, name: display(n) }) }];
-    // A folder whose files were put in an order by hand can go back to the order of their names.
-    const byName: MenuEntry[] = dir && local.arranged ? [{ label: tr("notes.menu.sortByName"), onSelect: () => void api.sortFolder(n.id).then(reload, (e) => toast.error((e as Error).message)) }] : [];
-    if (local.root) {
-      const hidden = !!local.root.hidden;
-      return [
-        ...(local.root.missing ? [] : [...make, "sep" as const]),
-        { label: tr("notes.menu.renameInNotebook"), onSelect: () => setRenaming(n.id) },
-        { label: hidden ? tr("notes.menu.hideDotfiles") : tr("notes.menu.showDotfiles"), onSelect: () => void api.editFolder(local.folder, { hidden: !hidden }).then(reload, (e) => toast.error((e as Error).message)) },
-        copy,
-        ...byName,
-        ...sync,
-        "sep",
-        { label: tr("notes.menu.closeFolder"), onSelect: () => void closeFolder(n) },
-      ];
-    }
-    const split: MenuEntry[] = phone
-      ? []
-      : [
-          { label: tr("notes.menu.openRight"), disabled: !sideLayout(n.id, "right"), onSelect: () => void openSide(n.id, "right") },
-          { label: tr("notes.menu.openBelow"), disabled: !sideLayout(n.id, "bottom"), onSelect: () => void openSide(n.id, "bottom") },
-        ];
-    return [
-      ...(dir ? make : [{ label: tr("notes.common.open"), onSelect: () => pick(n.id) }, { label: tr("notes.menu.openInNewTab"), onSelect: () => pick(n.id, "new") }, ...split]),
-      "sep",
-      { label: tr("notes.menu.rename"), onSelect: () => setRenaming(n.id) },
-      ...(dir ? [] : [n.pinned ? { label: tr("notes.menu.unpin"), onSelect: () => void setPinned([n.id], false) } : { label: tr("notes.menu.pinToStart"), onSelect: () => void setPinned([n.id], true) }]),
-      copy,
-      ...byName,
-      ...sync,
-      "sep",
-      { label: tr("notes.menu.moveToTrash"), danger: true, onSelect: () => void archive(n) },
-    ];
-  };
-  // The same menu on ⋯ and on right-click.
-  const menuItems = (n: NoteSummary): MenuEntry[] => {
-    if (picked.size > 1 && picked.has(n.id)) return bulkItems();
-    if (n.local) return diskMenu(n);
-    // Shared with you as view only: open it, see who has it, pin it here; nothing that would change it.
-    const shareItem: MenuEntry[] = share.available ? [{ label: tr("notes.menu.share"), onSelect: () => setSharing(n.id) }] : [];
-    if (n.share?.readonly)
-      return [
-        ...(isFolder(n) ? [] : [{ label: tr("notes.common.open"), onSelect: () => pick(n.id) }, { label: tr("notes.menu.openInNewTab"), onSelect: () => pick(n.id, "new") }]),
-        ...shareItem,
-        "sep",
-        n.pinned ? { label: tr("notes.menu.unpin"), onSelect: () => void setPinned([n.id], false) } : { label: tr("notes.menu.pinToStart"), onSelect: () => void setPinned([n.id], true) },
-      ];
-    const parent = n.parentId ? list?.find((x) => x.id === n.parentId) : undefined;
-    const sibs = tree.get(n.parentId) ?? [];
-    const at = sibs.findIndex((s) => s.id === n.id);
-    const prev = at > 0 ? sibs[at - 1] : undefined;
-    const split: MenuEntry[] = phone
-      ? []
-      : [
-          { label: tr("notes.menu.openRight"), disabled: !sideLayout(n.id, "right"), onSelect: () => void openSide(n.id, "right") },
-          { label: tr("notes.menu.openBelow"), disabled: !sideLayout(n.id, "bottom"), onSelect: () => void openSide(n.id, "bottom") },
-        ];
-    return [
-      ...(isFolder(n) ? [] : [{ label: tr("notes.common.open"), onSelect: () => pick(n.id) }, { label: tr("notes.menu.openInNewTab"), onSelect: () => pick(n.id, "new") }, ...split]),
-      ...(shareItem.length ? [...shareItem, "sep" as const] : []),
-      { label: tr("notes.menu.newPageInside"), onSelect: () => void add(n.id) },
-      { label: tr("notes.menu.newCanvasInside"), onSelect: () => void add(n.id, "canvas") },
-      { label: tr("notes.menu.newFileInside"), onSelect: () => setNewFileIn(n.id) },
-      { label: tr("notes.menu.newWebFileInside"), onSelect: () => void add(n.id, "web") },
-      { label: tr("notes.menu.newKanbanInside"), onSelect: () => void add(n.id, "kanban") },
-      { label: tr("notes.menu.newFolderInside"), onSelect: () => void addFolder(n.id) },
-      { label: tr("notes.menu.addPdfInside"), onSelect: () => pickPdf(n.id) },
-      { label: tr("notes.menu.rename"), onSelect: () => setRenaming(n.id) },
-      n.look?.showIcon ? { label: tr("notes.menu.hideIcon"), onSelect: () => void setListIcon(n, false) } : { label: tr("notes.menu.showIcon"), onSelect: () => void setListIcon(n, true) },
-      n.pinned ? { label: tr("notes.menu.unpin"), onSelect: () => void setPinned([n.id], false) } : { label: tr("notes.menu.pinToStart"), onSelect: () => void setPinned([n.id], true) },
-      n.kind === "canvas" || n.kind === "pdf" || isFile(n) || isWeb(n) || isKanban(n)
-        ? "sep"
-        : isFolder(n)
-        ? { label: tr("notes.menu.turnIntoPage"), onSelect: () => void setKind(n, "page") }
-        : { label: n.empty === false ? tr("notes.menu.turnIntoFolderEmptyOnly") : tr("notes.menu.turnIntoFolder"), disabled: n.empty === false, onSelect: () => void setKind(n, "folder") },
-      "sep",
-      { label: tr("notes.menu.moveUp"), disabled: at <= 0, onSelect: () => void reorder(n, -1) },
-      { label: tr("notes.menu.moveDown"), disabled: at < 0 || at >= sibs.length - 1, onSelect: () => void reorder(n, 1) },
-      { label: tr("notes.menu.putInside", { title: prev ? display(prev) : tr("notes.menu.thePageAbove") }), disabled: !prev, onSelect: () => prev && void move(n, prev.id) },
-      { label: tr("notes.menu.moveOutLevel"), disabled: !n.parentId, onSelect: () => void move(n, parent?.parentId ?? null) },
-      "sep",
-      { label: tr("notes.menu.archive"), danger: true, onSelect: () => void archive(n) },
-      { label: tr("notes.menu.deleteEllipsis"), danger: true, onSelect: () => askDelete([n.id]) },
-    ];
-  };
-  const rowMenu = (n: NoteSummary) => {
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button type="button" aria-label={tr("notes.menu.moreForAria", { title: display(n) })} className="note-row-act">
-            <MoreHorizontal className="size-3.5" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-60" onCloseAutoFocus={(e) => e.preventDefault()}>
-          {menuItems(n).map((m, i) =>
-            m === "sep" ? <DropdownMenuSeparator key={i} /> : (
-              <DropdownMenuItem key={i} disabled={m.disabled} variant={m.danger ? "destructive" : "default"} onSelect={m.onSelect}>{m.label}</DropdownMenuItem>
-            ),
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    );
-  };
-  // A tab's right-click menu.
-  // Tab groups: the one whose card is open (a group just made opens its card, to be named).
-  const [editingGroup, setEditingGroupNow] = useState<string | null>(null);
-  // A card opened from a tab's menu isn't shut by that menu's own closing (focus going back), which can come late on a busy machine.
-  const cardOpened = useRef(0);
-  const setEditingGroup = (id: string | null) => {
-    if (id) cardOpened.current = performance.now();
-    setEditingGroupNow(id);
-  };
-  const groupActs = (pane: string): GroupActions => ({
-    editing: editingGroup,
-    setEditing: setEditingGroup,
-    edit: (gid, patch) => setLayout((l) => editGroup(l, pane, gid, patch)),
-    ungroup: (gid) => setLayout((l) => ungroup(l, pane, gid)),
-    // Its chats and pages close one by one, so the last tab of all still leaves a New tab behind.
-    close: (gid) => (findPane(layoutRef.current.root, pane)?.groups?.find((g) => g.id === gid)?.tabs ?? []).forEach((t) => closeTabIn(pane, t)),
-    drag: (g, e) => startGroupDrag(pane, g, e),
-    clickable: () => performance.now() - dragEnded.current > 250,
-    settled: () => performance.now() - cardOpened.current > 450,
-    target: tabDrag?.into ?? null,
-    moving: tabDrag?.note.startsWith(GROUP_DRAG) ? tabDrag.note.slice(GROUP_DRAG.length) : null,
-  });
-  // A pinned tab's icon picker: which tab's is open ("pane\ntab").
-  const [iconFor, setIconForNow] = useState<string | null>(null);
-  const setIconFor = (v: string | null) => {
-    if (v) cardOpened.current = performance.now();
-    setIconForNow(v);
-  };
-  const iconActs = (pane: string): IconActions => ({
-    editing: iconFor?.startsWith(pane + "\n") ? iconFor.slice(pane.length + 1) : null,
-    setEditing: (t) => setIconFor(t ? `${pane}\n${t}` : null),
-    set: (t, icon) => setLayout((l) => setTabIcon(l, pane, t, icon)),
-    settled: () => performance.now() - cardOpened.current > 450,
-  });
-  const tabMenu = (pane: string, tid: string): MenuEntry[] => {
-    const p = findPane(layout.root, pane);
-    const others = (p?.tabs.length ?? 0) > 1;
-    const pinned = isPinned(p, tid);
-    const mine = groupOf(p, tid);
-    return [
-      { label: pinned ? tr("notes.menu.unpin") : tr("notes.menu.pin"), onSelect: () => setLayout((l) => pinTab(l, pane, tid, !pinned)) },
-      // After the menu has closed, or its closing would shut the picker.
-      ...(pinned ? [{ label: p?.icons?.[tid] ? tr("notes.menu.changeIcon") : tr("notes.menu.setIcon"), onSelect: () => void setTimeout(() => setIconFor(`${pane}\n${tid}`), 180) }] : []),
-      {
-        label: tr("notes.menu.addToNewGroup"),
-        onSelect: () => {
-          const gid = newGroupId();
-          setLayout((l) => groupTabs(l, pane, [tid], gid));
-          // After the menu has closed, or its closing would shut the card.
-          setTimeout(() => setEditingGroup(gid), 180);
-        },
-      },
-      ...(p?.groups ?? []).filter((g) => g.id !== mine?.id).map((g) => ({ label: tr("notes.menu.addToGroup", { group: groupLabel(g) }), dot: g.color, onSelect: () => setLayout((l) => groupTabs(l, pane, [tid], g.id)) })),
-      ...(mine ? [{ label: tr("notes.menu.removeFromGroup"), onSelect: () => setLayout((l) => ungroupTab(l, pane, tid)) }] : []),
-      "sep",
-      { label: tr("notes.menu.splitRight"), disabled: !sideLayout(tid, "right", pane), onSelect: () => void openSide(tid, "right", pane) },
-      { label: tr("notes.menu.splitDown"), disabled: !sideLayout(tid, "bottom", pane), onSelect: () => void openSide(tid, "bottom", pane) },
-      ...(isChatTab(tid) ? [{ label: tr("notes.menu.moveToSidePanel"), onSelect: () => chatToSide(pane, tid) }] : []),
-      // A page or file (chats and web pages live in this window).
-      ...(canOpenWindows() && !isChatTab(tid) && !isWebTab(tid) && !isStartTab(tid) ? [{ label: tr("notes.menu.openInNewWindow"), onSelect: () => openNewWindow(`/notes?id=${encodeURIComponent(tid)}`) }] : []),
-      ...(isWebTab(tid) && webTabs.get(tid)?.url ? [{ label: tr("notes.web.openInBrowser"), onSelect: () => void webBridge()?.outside(webTabs.get(tid)!.url) }] : []),
-      "sep",
-      { label: tr("notes.menu.close"), disabled: !multi && !others, onSelect: () => closeTabIn(pane, tid) },
-      {
-        label: tr("notes.menu.closeOtherTabs"),
-        disabled: !others,
-        // Pinned tabs stay, like in a browser.
-        onSelect: () => {
-          captureAllScrolls();
-          setLayout((l) => {
-            const p = findPane(l.root, pane);
-            const drop = (p?.tabs ?? []).filter((t) => t !== tid && !isPinned(p, t));
-            for (const t of drop) tabScroll.clear(pane, t);
-            return drop.reduce((acc, t) => closeLayoutTab(acc, pane, t), activate(l, pane, tid));
-          });
-        },
-      },
-    ];
-  };
 
   const folderInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -2695,15 +223,31 @@ export function NotesPage({
       toast.error((e as Error).message);
     }
   };
-  const pickPdf = (parentId: string | null) => {
+  const pickPdf = useCallback((parentId: string | null) => {
     pdfParent.current = parentId;
     pdfInput.current?.click();
+  }, []);
+
+  const {
+    add, addFolder, addTutorial, rename, setKind, setPinned, createFromStart, sel, stableMenuItems,
+    place, selected, trashAsk, setTrashAsk, trashNow, deleteAsk, setDeleteAsk, deleteNow, syncAsk, setSyncAsk,
+    tutorialAsk, setTutorialAsk, newDatabaseIn, setNewDatabaseIn, newFileIn, setNewFileIn,
+  } = useNoteActions(workspace, notebook, navigation, {
+    primed, patchCache, evictNote, bumpNote, pickPdf, canShare: share.available, setSharing,
+  });
+  const dnd = useNoteTreeDrag({ list, tree, open, setOpen, place, selected, outside });
+
+  const beforeImport = async () => {
+    const results = await notebookWrites.flushAll();
+    for (const result of results.values()) {
+      if (!result.ok) throw result.status === "failed" ? result.error : new Error(tr("market.error.requestFailed"));
+    }
   };
   const runImport = async (files: FileList | null) => {
     if (!files?.length) return;
     const t = toast.loading(tr("notes.import.loading"));
     try {
-      await flushAll();
+      await beforeImport();
       const drawings = [...files].filter((f) => /\.excalidraw(\.json)?$/i.test(f.name));
       let lastCanvas: string | null = null;
       for (const f of drawings) lastCanvas = (await api.importExcalidraw(await f.text(), f.name, null)).id;
@@ -2740,38 +284,24 @@ export function NotesPage({
       else if (a === "new-canvas") void add(null, "canvas");
       else if (a === "new-file") setNewFileIn(null);
       else if (a === "new-web") void add(null, "web");
+      else if (a === "new-database") void add(null, "database");
       else if (a === "new-kanban") void add(null, "kanban");
       else if (a === "new-folder") void addFolder(null);
       else if (a === "add-pdf") pickPdf(null);
       else if (a === "import-md") fileInput.current?.click();
+      else if (a === "import-notion") setNotionOpen(true);
       else if (a === "import-vault") folderInput.current?.click();
       else if (a === "open-folder") setFolderDialog(true);
-      else if (a === "tutorial") void addTutorial();
+      else if (a === "tutorial") setTutorialAsk(true);
       else if (a === "fold-all") {
         localStorage.setItem(OPEN_KEY, "[]");
         setOpenSet(new Set());
       }
     });
     return () => registerNotesActions(null);
-  }, [add, addFolder, addTutorial]);
-
-  // A page dragged out of the sidebar onto the pages opens there: in a pane's tabs, its middle, or at an edge as a new pane.
-  const outside = phone
-    ? undefined
-    : {
-        hit: (nid: string, x: number, y: number) => {
-          const h = hitTabDrop(layoutRef.current, null, nid, x, y);
-          return h.drop ? h : null;
-        },
-        drop: (nid: string, d: TabDrop) => {
-          captureAllScrolls();
-          void flushAll().then(() => setLayout((l) => dropPage(l, nid, d) ?? l));
-        },
-      };
-  const dnd = useNoteTreeDrag({ list, tree, open, setOpen, place, selected: () => pickedRef.current(), outside });
+  }, [add, addFolder]);
 
   const top = tree.get(null) ?? [];
-  const slot = useNotesSlot();
   const invites = share.available && share.status?.signedIn ? (
     <ShareInvites
       invites={share.status.invites}
@@ -2798,398 +328,24 @@ export function NotesPage({
   const showPage = !phone || !!id;
   const pickers = (
     <>
-      <input ref={folderInput} type="file" className="hidden" {...({ webkitdirectory: "", directory: "" } as any)} multiple onChange={(e) => void runImport(e.target.files).finally(() => (e.target.value = ""))} />
+      <input ref={folderInput} type="file" className="hidden" {...{ webkitdirectory: "", directory: "" }} multiple onChange={(e) => void runImport(e.target.files).finally(() => (e.target.value = ""))} />
       <input ref={fileInput} type="file" className="hidden" accept=".md,.markdown,text/markdown,.excalidraw,.json,.pdf,application/pdf,.py,.tex,.bib,.sty,.cls,.js,.ts,.tsx,.jsx,.c,.h,.cpp,.hpp,.java,.go,.rs,.m,.r,.jl,.sh,.sql,.yaml,.yml,.toml,.txt,.csv,.html,.css" multiple onChange={(e) => void runImport(e.target.files).finally(() => (e.target.value = ""))} />
       <input ref={pdfInput} type="file" className="hidden" accept=".pdf,application/pdf" multiple onChange={(e) => void addPdfs(e.target.files, pdfParent.current).finally(() => (e.target.value = ""))} />
     </>
   );
-  // From another screen, a page picked in the sidebar opens and brings you to the Notebook.
-  const pickFromAway = (pid: string, tab?: TabMode) => {
-    pick(pid, tab);
-    navigate(`/notes?id=${encodeURIComponent(pid)}`);
-  };
-  // The sidebar always shows the pages now; the chats live on the Agents screen and in each chat's own list.
-  useEffect(() => setNotesView("pages"), []);
-  // The sidebar's screens: a plain click opens a new tab (replacing an empty New tab if one is in front);
-  // Ctrl/⌘+Shift-click or its menu opens in a pane to the side, and right-click → Open here navigates in place.
-  // Agents always opens a fresh blank AI chat tab; Notebook opens a new Notebook tab.
-  const openScreenRef = useRef<(route: string, how: ScreenOpen) => void>(() => {});
-  openScreenRef.current = (r, how) => {
-    if (how === "here") return navigate(r);
-    const screen = screenOf(r);
-    const makeTab = () => (screen === "/agents" ? newBlankChat() : screen === "/notes" ? newStartTab() : screenTabs.create(r));
-    if (how === "new") {
-      captureAllScrolls();
-      setLayout((x) => {
-        const front = findPane(x.root, x.focus)?.active ?? null;
-        if (screen === "/notes" && isStartTab(front)) return focusLayout(x, x.focus);
-        const tab = makeTab();
-        const mode = isStartTab(front) ? "replace" : "new";
-        const opened = openIn(x, x.focus, tab, mode);
-        const placed = mode === "new" ? tabToEnd(ungroupTab(opened, x.focus, tab), x.focus, tab) : opened;
-        return focusLayout(placed, x.focus);
-      });
-      return;
-    }
-    captureAllScrolls();
-    const tab = makeTab();
-    const next = openSplit(layoutRef.current, layoutRef.current.focus, tab, "right");
-    if (next) setLayout(() => next);
-    else {
-      toast(tr("notes.toast.maxPanesSplit"));
-      setLayout((x) => focusLayout(openIn(x, x.focus, tab, "new"), x.focus));
-    }
-  };
-  useEffect(() => {
-    if (phone) return;
-    registerScreenOpener((r, how) => openScreenRef.current(r, how));
-    return () => registerScreenOpener(null);
-  }, [phone]);
-  const sidebarTree =
-    inSidebar &&
-    createPortal(
-      <>
-      {(
-      <div role="tree" aria-label={tr("notes.pagesAria")}>
-        {invites}
-        {list === null ? null : top.length === 0 ? (
-          <p className="sb-pages-empty">{tr("notes.sidebar.empty")}</p>
-        ) : (
-          top.map((n) => <TreeRow key={n.id} n={n} depth={0} tree={tree} open={open} setOpen={setOpen} current={active ? current : null} onPick={active ? pick : pickFromAway} onAdd={(p) => void add(p)} onMenu={rowMenu} menuItems={menuItems} inSidebar dnd={dnd} rename={rename} sel={sel} />)
-        )}
-      </div>
-      )}
-      </>,
-      slot!,
-    );
+  const stableAddInside = useCallback((p: string) => void add(p), [add]);
+  const sidebarTree = inSidebar && createPortal(
+    <NotebookDrawer list={startList} rows={flatRows} invites={invites} local={!!diskOk}
+      current={active ? current : null} dnd={dnd} rename={rename} sel={sel} onToggleOpen={setOpen}
+      onPick={stablePickTree} onAdd={stableAddInside} menuItems={stableMenuItems} />,
+    slot!,
+  );
 
-  // + in a pane's top bar: a New tab (the start page) next to that pane's page.
-  // The + opens a New tab of its own, outside the group the front tab is in, always the rightmost one.
-  const newTab = (pane: string) => {
-    const t = newStartTab();
-    pickIn(pane, t, "new");
-    setLayout((l) => tabToEnd(ungroupTab(l, pane, t), pane, t));
-  };
-  tabKeysRef.current = (k) => {
-    const pane = layoutRef.current.focus;
-    if (k === "new") return newTab(pane);
-    const node = findPane(layoutRef.current.root, pane);
-    if (!node) return;
-    if (typeof k === "object") {
-      // Follow the visible strip order (skipping tabs folded into collapsed tab groups); 9 jumps to the last tab.
-      const visible = node.tabs.filter((tid) => !groupOf(node, tid)?.collapsed);
-      const list = visible.length ? visible : node.tabs;
-      const target = k.pick === 9 ? list[list.length - 1] : list[k.pick - 1];
-      if (target) pickIn(pane, target);
-      return;
-    }
-    if (node.active) closeTabIn(pane, node.active);
-  };
-
-  // `etude view`: each command does what the same click, drag or menu item does.
-  viewRun.current = async (c) => {
-    const ps = () => panes(layoutRef.current.root);
-    const paneOf = (t: ViewTarget | undefined): string | undefined => {
-      if (!t || "panel" in t) return undefined;
-      if ("pane" in t) return ps()[t.pane - 1]?.id;
-      if ("chat" in t) return (ps().find((p) => isChatTab(p.active)) ?? ps().find((p) => p.tabs.some(isChatTab)))?.id;
-      return ps().find((p) => p.tabs.includes(t.note))?.id;
-    };
-    const must = (t: ViewTarget | undefined, what = "pane") => {
-      const p = paneOf(t);
-      if (!p) throw new Error(t && "pane" in t ? `there's no pane ${t.pane}` : t && "chat" in t ? "no pane has an Ask chat" : `that ${what} isn't open`);
-      return p;
-    };
-    const tabPane = (tab: string) => must({ note: tab }, "tab");
-    // A group by id or name, in any pane.
-    const groupAt = (ref: string) => {
-      const want = ref.trim().toLowerCase();
-      for (const p of ps()) for (const g of p.groups ?? []) if (g.id === ref || g.name.trim().toLowerCase() === want || groupLabel(g).toLowerCase() === want) return { pane: p.id, g };
-      throw new Error(`no tab group "${ref}"`);
-    };
-    const colour = (v: string | undefined): GroupColor | undefined => {
-      if (v === undefined) return undefined;
-      if (!isGroupColor(v)) throw new Error(`a group colour is one of ${GROUP_COLORS.join(", ")}, or #rrggbb`);
-      return v;
-    };
-    switch (c.action) {
-      case "open": {
-        const beside = c.beside ? must(c.beside) : undefined;
-        // As a tab at a chosen place in the strip: in front of `before`, or at the end (null).
-        const at = c.where === "tab" && c.before !== undefined ? beside ?? layoutRef.current.focus : null;
-        if (at && c.before && !findPane(layoutRef.current.root, at)?.tabs.includes(c.before)) throw new Error("the tab to open it in front of isn't in that pane");
-        const place = (id: string) =>
-          at &&
-          setLayout((l) => (findPane(l.root, at)?.tabs.includes(id) && id !== c.before ? (moveTab(l, at, id, { pane: at, before: c.before ?? null }) ?? l) : l));
-        if (!c.note) {
-          const pane = beside ?? layoutRef.current.focus;
-          if (at) {
-            const t = newStartTab();
-            pickIn(pane, t, "new");
-            setLayout((l) => ungroupTab(l, pane, t));
-            return void place(t);
-          }
-          if (c.where === "tab" || c.where === "replace") return newTab(pane);
-          const t = newStartTab();
-          if (!sideLayout(t, c.where, pane)) throw new Error(count(layoutRef.current.root) >= MAX_PANES ? "up to four panes side by side" : "it can't split there");
-          captureAllScrolls();
-          return void setLayout(() => sideLayout(t, c.where as Side, pane)!);
-        }
-        if (!isChatTab(c.note) && !isStartTab(c.note) && !isWebTab(c.note) && !byIdRef.current.has(c.note))
-          await reloadFor(c.note).catch(() => {});
-        if (c.where === "tab" || c.where === "replace") {
-          const pane = beside ?? layoutRef.current.focus;
-          pickIn(pane, c.note, c.where === "tab" ? "new" : "replace");
-          return void place(c.note);
-        }
-        if (!sideLayout(c.note, c.where, beside)) throw new Error(count(layoutRef.current.root) >= MAX_PANES ? "up to four panes side by side" : "it's already open there on its own");
-        return openSide(c.note, c.where, beside);
-      }
-      case "close": {
-        const pane = must(c.target, "tab");
-        if ("note" in c.target) return closeTabIn(pane, c.target.note);
-        for (const t of [...(findPane(layoutRef.current.root, pane)?.tabs ?? [])]) closeTabIn(pane, t);
-        return;
-      }
-      case "close-others": {
-        const pane = tabPane(c.tab);
-        captureAllScrolls();
-        return void setLayout((l) => {
-          const p = findPane(l.root, pane);
-          const drop = (p?.tabs ?? []).filter((t) => t !== c.tab && !isPinned(p, t));
-          for (const t of drop) tabScroll.clear(pane, t);
-          return drop.reduce((acc, t) => closeLayoutTab(acc, pane, t), activate(l, pane, c.tab));
-        });
-      }
-      case "focus": {
-        const pane = must(c.target, "tab");
-        if ("note" in c.target) captureAllScrolls();
-        return void setLayout((l) => ("note" in c.target ? activate(l, pane, c.target.note) : focusLayout(l, pane)));
-      }
-      case "pin": {
-        const pane = tabPane(c.tab);
-        return void setLayout((l) => pinTab(l, pane, c.tab, c.on));
-      }
-      case "icon": {
-        const pane = tabPane(c.tab);
-        if (!isPinned(findPane(layoutRef.current.root, pane), c.tab)) throw new Error("only a pinned tab has an icon of its own: pin it first");
-        return void setLayout((l) => setTabIcon(l, pane, c.tab, c.icon));
-      }
-      case "move": {
-        const from = tabPane(c.tab);
-        if ("panel" in c.to) {
-          if (!isChatTab(c.tab)) throw new Error("only an Ask chat goes to the side panel");
-          return chatToSide(from, c.tab);
-        }
-        const to = must(c.to);
-        const drop: TabDrop = c.side ? { pane: to, side: c.side } : { pane: to, before: c.before ?? null };
-        captureAllScrolls();
-        await flushAll();
-        const next = moveTab(layoutRef.current, from, c.tab, drop);
-        if (!next) throw new Error(c.side ? (count(layoutRef.current.root) >= MAX_PANES ? "up to four panes side by side" : "it can't split there") : "it can't go there");
-        return void setLayout(() => next);
-      }
-      case "group": {
-        if (!c.tabs.length) throw new Error("give the tabs to group");
-        const pane = tabPane(c.tabs[0]);
-        const p = findPane(layoutRef.current.root, pane);
-        const away = c.tabs.filter((t) => !p?.tabs.includes(t));
-        if (away.length) throw new Error(`a group lives in one pane; move ${away.join(", ")} there first`);
-        if (c.group) {
-          const at = groupAt(c.group);
-          if (at.pane !== pane) throw new Error("that group is in another pane; move the tabs there first");
-          return void setLayout((l) => groupTabs(l, pane, c.tabs, at.g.id));
-        }
-        const gid = newGroupId();
-        return void setLayout((l) => groupTabs(l, pane, c.tabs, gid, { name: c.name, color: colour(c.color) }));
-      }
-      case "group-edit": {
-        const at = groupAt(c.group);
-        const patch = { ...(c.name !== undefined ? { name: c.name } : {}), ...(c.color !== undefined ? { color: colour(c.color)! } : {}), ...(c.collapsed !== undefined ? { collapsed: c.collapsed } : {}) };
-        return void setLayout((l) => editGroup(l, at.pane, at.g.id, patch));
-      }
-      case "ungroup": {
-        if (c.tab) {
-          const pane = tabPane(c.tab);
-          if (!groupOf(findPane(layoutRef.current.root, pane), c.tab)) throw new Error("that tab isn't in a group");
-          return void setLayout((l) => ungroupTab(l, pane, c.tab!));
-        }
-        const at = groupAt(c.group ?? "");
-        return void setLayout((l) => ungroup(l, at.pane, at.g.id));
-      }
-      case "group-close": {
-        const at = groupAt(c.group);
-        for (const t of at.g.tabs) closeTabIn(at.pane, t);
-        return;
-      }
-      case "group-move": {
-        const at = groupAt(c.group);
-        const to = must(c.to);
-        captureAllScrolls();
-        await flushAll();
-        const next = moveGroup(layoutRef.current, at.pane, at.g.id, { pane: to, before: c.before ?? null });
-        if (!next) throw new Error("the group can't go there");
-        return void setLayout(() => next);
-      }
-      case "resize": {
-        const pane = must(c.target);
-        // The split right above the pane, by its path from the root; the pane's side of it gets the share.
-        const walk = (n: LayoutNode, path: string): { path: string; first: boolean } | null => {
-          if (n.k === "pane") return null;
-          if (n.a.k === "pane" && n.a.id === pane) return { path, first: true };
-          if (n.b.k === "pane" && n.b.id === pane) return { path, first: false };
-          return walk(n.a, path + "a") ?? walk(n.b, path + "b");
-        };
-        const at = walk(layoutRef.current.root, "");
-        if (!at) throw new Error("that pane is alone: there's nothing to resize it against");
-        const size = Math.min(0.95, Math.max(0.05, c.size));
-        return void setLayout((l) => ({ ...l, root: setRatio(l.root, at.path, at.first ? size : 1 - size) }));
-      }
-      case "zoom": {
-        const pane = must(c.target);
-        const z = c.zoom;
-        return void setLayout((l) => setPaneZoom(l, pane, typeof z === "number" ? z : nextZoom(paneZoom(findPane(l.root, pane)), z === "in" ? 1 : z === "out" ? -1 : 0)));
-      }
-      default:
-        throw new Error(`the Notebook doesn't know ${c.action}`);
-    }
-  };
-  // Zoom just the focused pane (Ctrl/⌘ + − 0), apart from the rest of the window. The desktop app's View menu asks
-  // through globalThis.etudePaneZoom and zooms the whole window when it answers false (another screen, a phone).
-  const zoomPane = useCallback((pane: string, by: ZoomBy) => setLayout((l) => (findPane(l.root, pane) ? setPaneZoom(l, pane, nextZoom(paneZoom(findPane(l.root, pane)), by)) : l)), []);
-  const zoomFocused = useRef<(by: ZoomBy, from: "key" | "menu") => boolean>(() => false);
-  zoomFocused.current = (by, from) => {
-    if (phone) return false;
-    const p = findPane(layoutRef.current.root, layoutRef.current.focus);
-    if (!p) return false;
-    const kind = p.active ? byIdRef.current.get(p.active)?.kind : undefined;
-    const own = ownZoom(p.id);
-    if (own) return own(by), true;
-    if (kind === "canvas") {
-      // The whiteboard zooms itself on these keys; from the menu, they're pressed for it.
-      if (from === "menu") {
-        const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-        const code = by === 1 ? "Equal" : by === -1 ? "Minus" : "Digit0";
-        const key = by === 1 ? "=" : by === -1 ? "-" : "0";
-        document.dispatchEvent(new KeyboardEvent("keydown", { key, code, ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }));
-      }
-      return true;
-    }
-    zoomPane(p.id, by);
-    return true;
-  };
-  useEffect(() => {
-    let keyAt = 0;
-    let menuAt = 0;
-    const key = (e: KeyboardEvent) => {
-      if (!e.isTrusted) return;
-      const by = zoomKey(e);
-      if (by === null || e.defaultPrevented) return;
-      if (performance.now() - menuAt < 400) return void e.preventDefault(); // the menu just did it
-      // In the Ask side panel the keys are the window's.
-      if ((e.target as HTMLElement | null)?.closest?.("[data-agent-panel]")) return;
-      const p = findPane(layoutRef.current.root, layoutRef.current.focus);
-      const canvas = !!p?.active && byIdRef.current.get(p.active)?.kind === "canvas";
-      keyAt = performance.now();
-      if (canvas) return; // the whiteboard takes them itself
-      if (zoomFocused.current(by, "key")) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener("keydown", key, true);
-    // A pinch on a trackpad (Ctrl + scroll to the page) zooms the pane under the fingers, smoothly: the size changes
-    // on the pane at once and goes into the layout when the fingers rest. A whiteboard pinches itself.
-    let pinch: { pane: string; el: HTMLElement; start: number; scale: number; own: boolean; timer: number; x: number; y: number } | null = null;
-    const settle = () => {
-      if (!pinch) return;
-      const { pane, start, scale, own, x, y } = pinch;
-      pinch = null;
-      if (own) ownZoom(pane)?.({ scale, end: true, x, y });
-      else setLayout((l) => setPaneZoom(l, pane, start * scale));
-    };
-    const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey || e.metaKey || phone) return;
-      const el = (e.target as Element | null)?.closest?.<HTMLElement>("section[data-pane]");
-      if (!el) return;
-      const pane = el.dataset.pane!;
-      const p = findPane(layoutRef.current.root, pane);
-      if (!p || (p.active && byIdRef.current.get(p.active)?.kind === "canvas")) return;
-      e.preventDefault();
-      if (pinch && pinch.pane !== pane) settle();
-      if (!pinch) {
-        if (layoutRef.current.focus !== pane) focusPane(pane);
-        pinch = { pane, el, start: paneZoom(p), scale: 1, own: !!ownZoom(pane), timer: 0, x: e.clientX, y: e.clientY };
-      }
-      const g = pinch;
-      g.x = e.clientX;
-      g.y = e.clientY;
-      g.scale = Math.min(3 / g.start, Math.max(0.5 / g.start, g.scale * wheelFactor(e.deltaY, e.deltaMode)));
-      if (g.own) ownZoom(pane)?.({ scale: g.scale, end: false, x: g.x, y: g.y });
-      else if (!(p.active && isWebTab(p.active))) {
-        // The size changes around the pointer: what's under it stays under it, as in a browser.
-        const a = anchorAt(g.x, g.y);
-        const z = g.start * g.scale;
-        if (Math.abs(z - 1) < 0.005) g.el.removeAttribute("data-zoom");
-        else g.el.setAttribute("data-zoom", "");
-        g.el.style.setProperty("--pane-zoom", String(z));
-        keepAnchor(a);
-      }
-      clearTimeout(g.timer);
-      g.timer = window.setTimeout(settle, 160);
-    };
-    window.addEventListener("wheel", wheel, { passive: false, capture: true });
-    // The menu's Zoom In/Out/Actual Size; a key press this page already took counts as done.
-    const g = globalThis as { etudePaneZoom?: (by: ZoomBy) => boolean };
-    g.etudePaneZoom = (by) => {
-      if (document.activeElement?.closest?.("[data-agent-panel]")) return false;
-      if (performance.now() - keyAt < 400) return !phone;
-      const done = zoomFocused.current(by, "menu");
-      if (done) menuAt = performance.now();
-      return done;
-    };
-    return () => {
-      window.removeEventListener("keydown", key, true);
-      window.removeEventListener("wheel", wheel, { capture: true });
-      if (pinch) clearTimeout(pinch.timer), settle();
-      delete g.etudePaneZoom;
-    };
-  }, [phone]);
-
-  // A page made from the start page opens in its tab; Ctrl/⌘ makes a new tab.
-  const createFromStart = async (pane: string, title: string, nt: boolean) => {
-    try {
-      const n = await api.createNote({ title, parentId: null });
-      await reload();
-      primed.set(n.id, n);
-      pickIn(pane, n.id, nt ? "new" : "replace");
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-
-  const ctx: PaneCtx = {
-    phone,
-    list,
-    startList,
-    byId,
-    byIdRef,
-    tree,
-    listRef,
-    primed,
-    getCachedNote,
-    cacheNote,
-    patchCache,
-    evictNote,
-    bumps,
-    flushers,
-    captureScroll,
-    patchRow,
-    renameNote: (rid, title) => rename.done(rid, title),
-    pick: pickIn,
-    focus: focusPane,
-    zoom: zoomPane,
-    missing: (pane, nid) => {
+  const renameDoneRef = useRef(rename.done);
+  renameDoneRef.current = rename.done;
+  const renameNote = useCallback((rid: string, title: string) => renameDoneRef.current(rid, title), []);
+  const handleMissing = useCallback(
+    (pane: string, nid: string) => {
       tabScroll.clear(pane, nid);
       if (phone) return navigate("/notes", { replace: true });
       setLayout((l) =>
@@ -3198,20 +354,58 @@ export function NotesPage({
           : closeLayoutTab(l, pane, nid),
       );
     },
-    add,
-    addFolder,
-    setKind,
-    setOpen,
-    reload,
-    importVault: () => folderInput.current?.click(),
-    openFolder: diskOk ? () => setFolderDialog(true) : undefined,
-    addTutorial: () => void addTutorial(),
-    importMd: () => fileInput.current?.click(),
-    pickPdf,
-    newFile: () => setNewFileIn(null),
-    setPinned,
-    createFromStart,
-  };
+    [phone, setLayout],
+  );
+  const importVault = useCallback(() => folderInput.current?.click(), []);
+  const importNotion = useCallback(() => setNotionOpen(true), []);
+  const openFolder = useMemo(() => (diskOk ? () => setFolderDialog(true) : undefined), [diskOk]);
+  const importMd = useCallback(() => fileInput.current?.click(), []);
+  const newFileAction = useCallback(() => setNewFileIn(null), [setNewFileIn]);
+
+  const ctxDocuments = useMemo(
+    () => ({
+      writes: notebookWrites,
+      lookup: notebook.lookup,
+      rows: notebook.rows,
+      primed,
+      getCachedNote,
+      cacheNote,
+      patchCache,
+      evictNote,
+      bumps,
+      patchRow,
+      missing: handleMissing,
+    }),
+    [notebook.lookup, notebook.rows, primed, getCachedNote, cacheNote, patchCache, evictNote, bumps, patchRow, handleMissing],
+  );
+  const ctxNavigation = useMemo(
+    () => ({ pick: pickIn, focus: navigation.focusPane, zoom: zoomPane, registerScroll }),
+    [pickIn, navigation.focusPane, zoomPane, registerScroll],
+  );
+  const ctxActions = useMemo(
+    () => ({
+      renameNote,
+      add,
+      addFolder,
+      setKind,
+      setOpen,
+      reload,
+      importVault,
+      importNotion,
+      openFolder,
+      addTutorial: () => setTutorialAsk(true),
+      importMd,
+      pickPdf,
+      newFile: newFileAction,
+      setPinned,
+      createFromStart,
+    }),
+    [renameNote, add, addFolder, setKind, setOpen, reload, importVault, importNotion, openFolder, setTutorialAsk, importMd, pickPdf, newFileAction, setPinned, createFromStart],
+  );
+  const ctx: PaneCtx = useMemo(
+    () => ({ phone, list, startList, byId, tree, documents: ctxDocuments, navigation: ctxNavigation, actions: ctxActions }),
+    [phone, list, startList, byId, tree, ctxDocuments, ctxNavigation, ctxActions],
+  );
 
   const allPanes = useMemo(() => panes(layout.root), [layout.root]);
   const shownPanes = useMemo(
@@ -3223,9 +417,11 @@ export function NotesPage({
   const sharingNote = sharing ? byId.get(sharing) : undefined;
   return (
     <ShareCtx.Provider value={shareCtx}>
+    {active && <DraftRecovery />}
     <div className="notes-shell">
+      {!phone && <NotebookStatusSync layout={layout} />}
       {pickers}
-      {canWebTabs() && !phone && <WebLayer open={webTabIds} />}
+      {canWebTabs() && !phone && <WebLayer open={webTabIds} active={active} />}
       <ShareDialog noteId={sharing} noteTitle={sharingNote ? display(sharingNote) : ""} status={share.status} onClose={() => setSharing(null)} onChanged={shareChanged} />
       <OpenFolderDialog
         open={folderDialog}
@@ -3238,6 +434,18 @@ export function NotesPage({
           toast.success(tr("notes.toast.openedFolder", { name }), { description: synced ? tr("notes.toast.openedFolderSyncedDesc") : tr("notes.toast.openedFolderLocalDesc") });
         }}
       />
+      <AlertDialog open={tutorialAsk} onOpenChange={setTutorialAsk}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{tr("notes.menu.tutorial")}</AlertDialogTitle>
+            <AlertDialogDescription>{tr("wave1.examplesConfirm")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{tr("notes.common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void addTutorial()}>{tr("wave1.addExamples")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={!!deleteAsk?.open} onOpenChange={(o) => !o && setDeleteAsk((d) => d && { ...d, open: false })}>
         <AlertDialogContent data-delete-ask>
           <AlertDialogHeader>
@@ -3319,6 +527,24 @@ export function NotesPage({
           else toast(what === "ended" ? tr("notes.toast.folderLeftSync", { name }) : tr("notes.toast.folderStoppedSync", { name }), { description: tr("notes.toast.filesStillOnComputer") });
         }}
       />
+      {notionOpen && (
+        <NotionImportDialog notes={dbList ?? []} onClose={() => setNotionOpen(false)} beforeImport={beforeImport}
+          onImported={async (root, parent) => {
+            setNotionOpen(false);
+            if (parent) setOpen(parent, true);
+            setOpen(root, true);
+            await reload();
+            navigate(`/notes?id=${encodeURIComponent(root)}`);
+          }} />
+      )}
+      {newDatabaseIn !== undefined && <CreateDatabaseDialog parentId={newDatabaseIn} onClose={() => setNewDatabaseIn(undefined)}
+        onMade={async (n) => {
+          setNewDatabaseIn(undefined);
+          if (n.parentId) setOpen(n.parentId, true);
+          await reload();
+          primed.set(n.id, n);
+          navigate(`/notes?id=${encodeURIComponent(n.id)}`);
+        }} />}
       <NewFileDialog
         open={newFileIn !== undefined}
         onClose={() => setNewFileIn(undefined)}
@@ -3330,7 +556,9 @@ export function NotesPage({
       />
       {sidebarTree}
       {dnd.overlay}
-      {showTree && (
+      {showTree && list && !startList && <RetryNotebook reload={reload} />}
+      {showTree && startList?.length === 0 && <FirstNote bar={invites} actions={startActions(ctx, "phone")} />}
+      {showTree && !!startList?.length && (
         <aside className="notes-tree" aria-label={tr("notes.pagesAria")}>
           <div className="notes-tree-head">
             <span className="flex items-center gap-2 font-[650]">
@@ -3343,9 +571,10 @@ export function NotesPage({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-60">
                   <DropdownMenuItem onSelect={() => folderInput.current?.click()}>{tr("notes.menu.importVault")}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setNotionOpen(true)}>{tr("notes.notion.import")}</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => fileInput.current?.click()}>{tr("notes.menu.importFiles")}</DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => pickPdf(null)}>{tr("notes.menu.addPdf")}</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => void addTutorial()}>{tr("notes.menu.tutorial")}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setTutorialAsk(true)}>{tr("notes.menu.tutorial")}</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
               <button type="button" onClick={() => void add(null, "canvas")} aria-label={tr("notes.menu.newCanvas")} title={tr("notes.menu.newCanvas")} className="note-row-act is-visible">
@@ -3364,7 +593,17 @@ export function NotesPage({
             {list === null ? null : top.length === 0 ? (
               <p className="px-3 py-2 text-[13px] text-muted-foreground">{tr("notes.tree.empty")}</p>
             ) : (
-              top.map((n) => <TreeRow key={n.id} n={n} depth={0} tree={tree} open={open} setOpen={setOpen} current={current} onPick={pick} onAdd={(p) => void add(p)} onMenu={rowMenu} menuItems={menuItems} dnd={dnd} rename={rename} sel={sel} />)
+              <VirtualTreeList
+                rows={flatRows}
+                current={current}
+                dnd={dnd}
+                rename={rename}
+                sel={sel}
+                onToggleOpen={setOpen}
+                onPick={stablePickTree}
+                onAdd={stableAddInside}
+                menuItems={stableMenuItems}
+              />
             )}
             <button type="button" onClick={() => void add(null)} className="note-row note-new">
               <Plus className="size-3.5" /> {tr("notes.menu.newPage")}
@@ -3378,6 +617,9 @@ export function NotesPage({
             <button type="button" onClick={() => void add(null, "web")} className="note-row note-new">
               <Code2 className="size-3.5" /> {tr("notes.menu.newWebFile")}
             </button>
+            <button type="button" onClick={() => void add(null, "database")} className="note-row note-new">
+              <Database className="size-3.5" /> {tr("notes.menu.newDatabase")}
+            </button>
             <button type="button" onClick={() => void add(null, "kanban")} className="note-row note-new">
               <SquareKanban className="size-3.5" /> {tr("notes.menu.newKanban")}
             </button>
@@ -3388,9 +630,12 @@ export function NotesPage({
         <div ref={area} className={cn("notes-split", multi && "is-multi")} data-panes={shownPanes.length}>
           {shownPanes.map((p) => {
             const g = geo?.panes.find((r) => r.id === p.id);
-            // Desktop always shows the tab strip (even for one tab) so tabs and + are immediately clear.
-            const strip = phone ? null : (
+            // Progressive tab bar: single unpinned, ungrouped tab hides Chrome tab pills and renders a clean minimal topbar.
+            const showTabs = !phone && shouldShowPaneTabs(p, multi);
+            const strip = showTabs ? (
               <NoteTabs
+                scope="notes"
+                active={active}
                 pane={p.id}
                 node={p}
                 groupAct={groupActs(p.id)}
@@ -3404,7 +649,21 @@ export function NotesPage({
                 menu={(t) => tabMenu(p.id, t)}
                 dragging={tabDrag?.pane === p.id ? tabDrag.note : null}
               />
-            );
+            ) : null;
+            const isTopLeft = !g || (g.x < 0.001 && g.y < 0.001);
+            const drawerBtn =
+              !phone && isTopLeft && dockedDrawer !== "notes" ? (
+                <button
+                  type="button"
+                  className="note-drawer-btn"
+                  data-drawer-expand="notes"
+                  onClick={() => toggleSidebarDrawer("notes")}
+                  aria-label={tr("shell.sidebar.notes.showPages")}
+                  title={tr("shell.sidebar.notes.showPages")}
+                >
+                  <ChevronsRight className="size-4" />
+                </button>
+              ) : null;
             const plus = phone ? null : (
               <ContextMenu>
                 <ContextMenuTrigger asChild>
@@ -3414,11 +673,11 @@ export function NotesPage({
                 </ContextMenuTrigger>
                 <ContextMenuContent className="w-48" onCloseAutoFocus={(e) => e.preventDefault()}>
                   <ContextMenuItem onSelect={() => newTab(p.id)}>{tr("notes.tabs.newTab")}</ContextMenuItem>
-                  <ContextMenuItem onSelect={() => {
-                    const tab = newBlankChat();
-                    pickIn(p.id, tab, "new");
-                    setLayout((l) => tabToEnd(ungroupTab(l, p.id, tab), p.id, tab));
-                  }}>{tr("agent.newChat")}</ContextMenuItem>
+                  {!!startList?.length && (
+                    <ContextMenuItem onSelect={() => {
+                      if (!openScreen("/agents", "new")) navigate("/agents", { top: true });
+                    }}>{tr("agent.newChat")}</ContextMenuItem>
+                  )}
                   <ContextMenuSeparator />
                   <ContextMenuItem onSelect={() => void add(null)}>{tr("shell.sidebar.notes.newPage")}</ContextMenuItem>
                   <ContextMenuItem onSelect={() => void add(null, "canvas")}>{tr("shell.sidebar.notes.newCanvas")}</ContextMenuItem>
@@ -3431,7 +690,7 @@ export function NotesPage({
                 className={cn("note-pane-box", g && g.x > 0.001 && "has-left", g && g.y > 0.001 && "has-top")}
                 style={g ? { left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%` } : undefined}
               >
-                <NotePane pane={p.id} noteId={p.active} tabs={p.tabs} ctx={ctx} focused={multi && layout.focus === p.id} activePane={layout.focus === p.id} multi={multi} zoom={paneZoom(p)} strip={strip} plus={plus} />
+                <NotePane pane={p.id} noteId={p.active} tabs={p.tabs} ctx={ctx} focused={multi && layout.focus === p.id} activePane={layout.focus === p.id} workbenchActive={active} multi={multi} zoom={paneZoom(p)} drawer={drawerBtn} strip={strip} plus={plus} />
               </div>
             );
           })}

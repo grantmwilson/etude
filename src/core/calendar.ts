@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Db, Row } from "./db.ts";
 import { ensureCalendarSchema } from "./calendar-schema.ts";
 import { EtudeError } from "./errors.ts";
+import { studyDayStart } from "./scheduler.ts";
 import {
   exportCalendarIcs,
   fetchSubscribedIcs,
@@ -11,21 +12,26 @@ import {
   parseIcs,
   parseSubscriptionUrl,
   type DnsLookupFn,
+  type ParsedIcsCalendar,
 } from "./calendar-ics.ts";
 import {
   addDays,
-  dayOfWeek,
-  daysInMonth,
   diffDays,
-  formatDay,
   isValidDay,
   localDayKey,
   localDayStartMs,
   parseDay,
   resolveTimezone,
-  utcToWallClock,
   wallClockToUtc,
 } from "./calendar-time.ts";
+import {
+  exceptionShift, expandRRule, followingRule, normalizeRRule, parseIsoTimestamp, precedingSeries, resolveQueryRange, shiftedOccurrence,
+} from "./calendar-recurrence.ts";
+
+export {
+  expandRRule, parseRRule, resolveQueryRange, serializeRRule,
+  type ByDayRule, type ExpandedRangeBounds, type ExpandedSlot, type ParsedRRule, type RRuleFreq,
+} from "./calendar-recurrence.ts";
 
 export { CALENDAR_SCHEMA, ensureCalendarSchema } from "./calendar-schema.ts";
 export {
@@ -45,7 +51,6 @@ export {
 export type CalendarSource = "local" | "ics";
 export type EventStatus = "confirmed" | "tentative" | "cancelled";
 export type EditScope = "this" | "following" | "all";
-export type RRuleFreq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 
 /** Calm, desaturated calendar color swatches matching Etude's matte themes. */
 export const CALENDAR_COLORS = [
@@ -197,29 +202,9 @@ export interface SyncCalendarOpts {
   maxBytes?: number;
 }
 
-export interface ByDayRule {
-  ord: number | null;
-  dow: number; // 0=SU .. 6=SA
-}
-
-export interface ParsedRRule {
-  freq: RRuleFreq;
-  interval: number;
-  count: number | null;
-  until: string | null; // YYYYMMDD or YYYYMMDDTHHMMSSZ
-  byDay: ByDayRule[] | null;
-  byMonthDay: number[] | null;
-  byMonth: number[] | null;
-  wkst: number; // 0=SU .. 6=SA (default 1=MO)
-}
-
-const DOW_NAMES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const;
-const DOW_MAP: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const VALID_STATUS = new Set<EventStatus>(["confirmed", "tentative", "cancelled"]);
 const VALID_SCOPE = new Set<EditScope>(["this", "following", "all"]);
-const DEFAULT_MAX_OCCURRENCES = 2000;
-const MAX_ITERATIONS = 50_000;
 const MAX_NAME_LEN = 120;
 const MAX_TITLE_LEN = 500;
 const MAX_REMINDERS = 16;
@@ -270,7 +255,7 @@ function normalizeReminders(raw: unknown): number[] {
 function normalizeIsoTimestamp(raw: string, label: string): string {
   const s = String(raw ?? "").trim();
   if (!s) throw new EtudeError(`${label} is required`, 400);
-  const ms = Date.parse(s);
+  const ms = parseIsoTimestamp(s);
   if (!Number.isFinite(ms)) throw new EtudeError(`invalid ${label} timestamp: "${s.slice(0, 48)}"`, 400);
   return new Date(ms).toISOString();
 }
@@ -286,6 +271,14 @@ function normalizeOccurrenceKey(raw: string, allDay: boolean): string {
   return allDay ? normalizeDayKey(raw, "occurrenceKey") : normalizeIsoTimestamp(raw, "occurrenceKey");
 }
 
+/** Preserves the master occurrence-key format (day key vs ISO timestamp) even when an override toggles `allDay`. */
+function normalizeRecurrenceId(raw: string, fallbackAllDay: boolean): string {
+  const s = String(raw ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return normalizeDayKey(s, "recurrenceId");
+  if (/^\d{4}-\d{2}-\d{2}[T\s]/.test(s)) return normalizeIsoTimestamp(s, "recurrenceId");
+  return normalizeOccurrenceKey(s, fallbackAllDay);
+}
+
 function normalizeExdates(raw: unknown, allDay: boolean): string[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new EtudeError("exdates must be an array", 400);
@@ -295,6 +288,11 @@ function normalizeExdates(raw: unknown, allDay: boolean): string[] {
     out.add(normalizeOccurrenceKey(x, allDay));
   }
   return [...out].sort();
+}
+
+function defaultTimedStart(day: string, timezone?: string): string {
+  const wall = { ...parseDay(day), hour: 9, minute: 0, second: 0 };
+  return new Date(wallClockToUtc(wall, normalizeTimezone(timezone, false))).toISOString();
 }
 
 function normalizeTimezone(raw: unknown, allDay: boolean): string {
@@ -314,501 +312,6 @@ function parseJsonArray<T>(raw: unknown): T[] {
   } catch {
     return [];
   }
-}
-
-/** Parses and validates an RFC 5545 RRULE string (with or without leading `RRULE:`). */
-export function parseRRule(raw: string): ParsedRRule {
-  const cleaned = raw.trim().replace(/^RRULE:/i, "");
-  if (!cleaned) throw new EtudeError("rrule cannot be empty", 400);
-  const parts = new Map<string, string>();
-  for (const segment of cleaned.split(";")) {
-    const seg = segment.trim();
-    if (!seg) continue;
-    const eq = seg.indexOf("=");
-    if (eq <= 0) throw new EtudeError(`invalid rrule clause: "${seg}"`, 400);
-    const k = seg.slice(0, eq).trim().toUpperCase();
-    const v = seg.slice(eq + 1).trim().toUpperCase();
-    if (!v) throw new EtudeError(`empty rrule value for ${k}`, 400);
-    parts.set(k, v);
-  }
-  const freq = parts.get("FREQ");
-  if (freq !== "DAILY" && freq !== "WEEKLY" && freq !== "MONTHLY" && freq !== "YEARLY") {
-    throw new EtudeError(`rrule FREQ must be DAILY, WEEKLY, MONTHLY, or YEARLY`, 400);
-  }
-  let interval = 1;
-  if (parts.has("INTERVAL")) {
-    const n = Number(parts.get("INTERVAL"));
-    if (!Number.isInteger(n) || n < 1 || n > 1000) throw new EtudeError("rrule INTERVAL must be an integer 1..1000", 400);
-    interval = n;
-  }
-  let count: number | null = null;
-  if (parts.has("COUNT")) {
-    const n = Number(parts.get("COUNT"));
-    if (!Number.isInteger(n) || n < 1 || n > 100_000) throw new EtudeError("rrule COUNT must be a positive integer", 400);
-    count = n;
-  }
-  let until: string | null = null;
-  if (parts.has("UNTIL")) {
-    const u = parts.get("UNTIL")!;
-    if (/^\d{8}$/.test(u)) {
-      const day = `${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}`;
-      if (!isValidDay(day)) throw new EtudeError(`invalid rrule UNTIL date: "${u}"`, 400);
-      until = u;
-    } else if (/^\d{4}-\d{2}-\d{2}$/.test(u)) {
-      if (!isValidDay(u)) throw new EtudeError(`invalid rrule UNTIL date: "${u}"`, 400);
-      until = u.replace(/-/g, "");
-    } else if (/^\d{8}T\d{6}Z?$/.test(u)) {
-      until = u.endsWith("Z") ? u : `${u}Z`;
-    } else {
-      const ms = Date.parse(u);
-      if (!Number.isFinite(ms)) throw new EtudeError(`invalid rrule UNTIL value: "${u}"`, 400);
-      until = new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, "");
-    }
-  }
-  let byDay: ByDayRule[] | null = null;
-  if (parts.has("BYDAY")) {
-    const list: ByDayRule[] = [];
-    for (const tok of parts.get("BYDAY")!.split(",")) {
-      const m = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(tok.trim());
-      if (!m) throw new EtudeError(`invalid rrule BYDAY token: "${tok}"`, 400);
-      const ord = m[1] !== undefined ? Number(m[1]) : null;
-      if (ord !== null && (ord === 0 || ord < -53 || ord > 53)) throw new EtudeError(`invalid rrule BYDAY ordinal: "${tok}"`, 400);
-      list.push({ ord, dow: DOW_MAP[m[2]] });
-    }
-    if (!list.length) throw new EtudeError("rrule BYDAY cannot be empty", 400);
-    byDay = list;
-  }
-  let byMonthDay: number[] | null = null;
-  if (parts.has("BYMONTHDAY")) {
-    const list: number[] = [];
-    for (const tok of parts.get("BYMONTHDAY")!.split(",")) {
-      const n = Number(tok.trim());
-      if (!Number.isInteger(n) || n === 0 || n < -31 || n > 31) throw new EtudeError(`invalid rrule BYMONTHDAY value: "${tok}"`, 400);
-      list.push(n);
-    }
-    byMonthDay = [...new Set(list)];
-  }
-  let byMonth: number[] | null = null;
-  if (parts.has("BYMONTH")) {
-    const list: number[] = [];
-    for (const tok of parts.get("BYMONTH")!.split(",")) {
-      const n = Number(tok.trim());
-      if (!Number.isInteger(n) || n < 1 || n > 12) throw new EtudeError(`invalid rrule BYMONTH value: "${tok}"`, 400);
-      list.push(n);
-    }
-    byMonth = [...new Set(list)].sort((a, b) => a - b);
-  }
-  let wkst = 1; // MO
-  if (parts.has("WKST")) {
-    const w = parts.get("WKST")!;
-    if (!(w in DOW_MAP)) throw new EtudeError(`invalid rrule WKST: "${w}"`, 400);
-    wkst = DOW_MAP[w];
-  }
-  return { freq, interval, count, until, byDay, byMonthDay, byMonth, wkst };
-}
-
-/** Serializes a parsed RRULE back into canonical RFC 5545 form. */
-export function serializeRRule(r: ParsedRRule): string {
-  const parts = [`FREQ=${r.freq}`];
-  if (r.interval > 1) parts.push(`INTERVAL=${r.interval}`);
-  if (r.byMonth?.length) parts.push(`BYMONTH=${r.byMonth.join(",")}`);
-  if (r.byMonthDay?.length) parts.push(`BYMONTHDAY=${r.byMonthDay.join(",")}`);
-  if (r.byDay?.length) parts.push(`BYDAY=${r.byDay.map((b) => `${b.ord ?? ""}${DOW_NAMES[b.dow]}`).join(",")}`);
-  if (r.count !== null) parts.push(`COUNT=${r.count}`);
-  else if (r.until) parts.push(`UNTIL=${r.until}`);
-  if (r.wkst !== 1) parts.push(`WKST=${DOW_NAMES[r.wkst]}`);
-  return parts.join(";");
-}
-
-function normalizeRRule(raw: unknown): string | null {
-  if (raw === undefined || raw === null) return null;
-  const s = String(raw).trim();
-  if (!s) return null;
-  return serializeRRule(parseRRule(s));
-}
-
-function untilLimit(until: string | null, allDay: boolean): { day: string | null; ms: number | null } {
-  if (!until) return { day: null, ms: null };
-  if (/^\d{8}$/.test(until)) {
-    const day = `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`;
-    return { day, ms: allDay ? null : Date.UTC(Number(until.slice(0, 4)), Number(until.slice(4, 6)) - 1, Number(until.slice(6, 8)), 23, 59, 59, 999) };
-  }
-  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/.exec(until);
-  if (!m) return { day: null, ms: null };
-  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
-  return { day: `${m[1]}-${m[2]}-${m[3]}`, ms };
-}
-
-function monthDayCandidates(year: number, month: number, rule: ParsedRRule, defaultDay: number): number[] {
-  const dim = daysInMonth(year, month);
-  let days: number[] | null = null;
-
-  if (rule.byMonthDay) {
-    const set = new Set<number>();
-    for (const d of rule.byMonthDay) {
-      const actual = d > 0 ? d : dim + 1 + d;
-      if (actual >= 1 && actual <= dim) set.add(actual);
-    }
-    days = [...set].sort((a, b) => a - b);
-  }
-
-  if (rule.byDay) {
-    const byDaySet = new Set<number>();
-    for (const b of rule.byDay) {
-      const matches: number[] = [];
-      for (let d = 1; d <= dim; d++) {
-        if (dayOfWeek(year, month, d) === b.dow) matches.push(d);
-      }
-      if (b.ord === null) {
-        for (const d of matches) byDaySet.add(d);
-      } else if (b.ord > 0) {
-        const hit = matches[b.ord - 1];
-        if (hit !== undefined) byDaySet.add(hit);
-      } else {
-        const hit = matches[matches.length + b.ord];
-        if (hit !== undefined) byDaySet.add(hit);
-      }
-    }
-    days = days ? days.filter((d) => byDaySet.has(d)) : [...byDaySet].sort((a, b) => a - b);
-  }
-
-  if (!days) {
-    days = defaultDay <= dim ? [defaultDay] : [];
-  }
-  return days;
-}
-
-function yearByDayCandidates(year: number, byDay: ByDayRule[]): string[] {
-  const out = new Set<string>();
-  const isLeap = daysInMonth(year, 2) === 29;
-  const totalDays = isLeap ? 366 : 365;
-  const byDow: string[][] = [[], [], [], [], [], [], []];
-  for (let i = 0; i < totalDays; i++) {
-    const dt = new Date(Date.UTC(year, 0, 1 + i));
-    const key = formatDay(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
-    byDow[dt.getUTCDay()].push(key);
-  }
-  for (const b of byDay) {
-    const matches = byDow[b.dow];
-    if (b.ord === null) {
-      for (const k of matches) out.add(k);
-    } else if (b.ord > 0) {
-      const hit = matches[b.ord - 1];
-      if (hit) out.add(hit);
-    } else {
-      const hit = matches[matches.length + b.ord];
-      if (hit) out.add(hit);
-    }
-  }
-  return [...out].sort();
-}
-
-export interface ExpandedRangeBounds {
-  rangeStartMs: number;
-  rangeEndMs: number;
-  startDay: string;
-  endDay: string;
-}
-
-/** Normalizes query `[start, end)` bounds whether given as `YYYY-MM-DD` or ISO-8601 timestamps. */
-export function resolveQueryRange(start: string, end: string): ExpandedRangeBounds {
-  const s = String(start ?? "").trim();
-  const e = String(end ?? "").trim();
-  if (!s || !e) throw new EtudeError("start and end query parameters are required", 400);
-
-  const startIsDay = /^\d{4}-\d{2}-\d{2}$/.test(s);
-  const endIsDay = /^\d{4}-\d{2}-\d{2}$/.test(e);
-  if (startIsDay && !isValidDay(s)) throw new EtudeError(`invalid start date: "${s}"`, 400);
-  if (endIsDay && !isValidDay(e)) throw new EtudeError(`invalid end date: "${e}"`, 400);
-
-  const rangeStartMs = startIsDay ? localDayStartMs(s) : Date.parse(s);
-  if (!Number.isFinite(rangeStartMs)) throw new EtudeError(`invalid start timestamp: "${s}"`, 400);
-
-  let startDay: string;
-  let endDay: string;
-  let rangeEndMs: number;
-
-  if (startIsDay && endIsDay) {
-    if (e < s) throw new EtudeError("end must be on or after start", 400);
-    startDay = s;
-    endDay = e === s ? addDays(e, 1) : e;
-    rangeEndMs = localDayStartMs(endDay);
-  } else if (endIsDay) {
-    startDay = localDayKey(new Date(rangeStartMs));
-    endDay = e;
-    rangeEndMs = localDayStartMs(e);
-    if (rangeEndMs < rangeStartMs) throw new EtudeError("end must be on or after start", 400);
-  } else {
-    rangeEndMs = Date.parse(e);
-    if (!Number.isFinite(rangeEndMs)) throw new EtudeError(`invalid end timestamp: "${e}"`, 400);
-    if (rangeEndMs < rangeStartMs) throw new EtudeError("end must be on or after start", 400);
-    startDay = startIsDay ? s : localDayKey(new Date(rangeStartMs));
-    const endDate = new Date(rangeEndMs);
-    const midnight = endDate.getHours() === 0 && endDate.getMinutes() === 0 && endDate.getSeconds() === 0 && endDate.getMilliseconds() === 0;
-    endDay = midnight && rangeEndMs > rangeStartMs ? localDayKey(endDate) : addDays(localDayKey(endDate), 1);
-  }
-  return { rangeStartMs, rangeEndMs, startDay, endDay };
-}
-
-export interface ExpandedSlot {
-  occurrenceKey: string;
-  startAt: string;
-  endAt: string;
-}
-
-/**
- * Pure RFC 5545 recurrence expander. Preserves wall-clock times across DST transitions when
- * `event.timezone` is an IANA zone (or in host local time when `event.timezone` is empty).
- * Bounded by `maxOccurrences` and `MAX_ITERATIONS` so malformed rules never infinite-loop.
- */
-export function expandRRule(
-  event: Pick<CalendarEvent, "startAt" | "endAt" | "allDay" | "timezone" | "rrule" | "exdates">,
-  rangeStart: string,
-  rangeEnd: string,
-  opts: { maxOccurrences?: number; skipExdates?: boolean; includeBeforeRangeForCount?: boolean } = {},
-): ExpandedSlot[] {
-  const bounds = resolveQueryRange(rangeStart, rangeEnd);
-  const maxOcc = Math.max(1, Math.min(10_000, opts.maxOccurrences ?? DEFAULT_MAX_OCCURRENCES));
-  const exSet = opts.skipExdates ? new Set<string>() : new Set(event.exdates);
-
-  if (!event.rrule) {
-    if (event.allDay) {
-      if (event.endAt > bounds.startDay && event.startAt < bounds.endDay && !exSet.has(event.startAt)) {
-        return [{ occurrenceKey: event.startAt, startAt: event.startAt, endAt: event.endAt }];
-      }
-      return [];
-    }
-    const sMs = Date.parse(event.startAt);
-    const eMs = Date.parse(event.endAt);
-    const overlaps = eMs === sMs ? sMs >= bounds.rangeStartMs && sMs < bounds.rangeEndMs : eMs > bounds.rangeStartMs && sMs < bounds.rangeEndMs;
-    if (overlaps && !exSet.has(event.startAt)) {
-      return [{ occurrenceKey: event.startAt, startAt: event.startAt, endAt: event.endAt }];
-    }
-    return [];
-  }
-
-  let rule: ParsedRRule;
-  try {
-    rule = parseRRule(event.rrule);
-  } catch {
-    return [];
-  }
-
-  const until = untilLimit(rule.until, event.allDay);
-  const out: ExpandedSlot[] = [];
-  let generatedCount = 0;
-  let iterations = 0;
-
-  const durationDays = event.allDay ? Math.max(1, diffDays(event.startAt, event.endAt)) : 0;
-  const masterStartMs = event.allDay ? 0 : Date.parse(event.startAt);
-  const masterEndMs = event.allDay ? 0 : Date.parse(event.endAt);
-  const durationMs = event.allDay ? 0 : Math.max(0, masterEndMs - masterStartMs);
-  const masterStartSubSecMs = event.allDay ? 0 : ((masterStartMs % 1000) + 1000) % 1000;
-  const tz = event.allDay ? "" : event.timezone;
-
-  const startWall = event.allDay
-    ? { ...parseDay(event.startAt), hour: 0, minute: 0, second: 0 }
-    : utcToWallClock(masterStartMs, tz);
-  const masterStartDay = formatDay(startWall.year, startWall.month, startWall.day);
-
-  // Wall-clock date cushion so timezone differences never clip occurrences right on query boundaries.
-  const scanStartDay = event.allDay
-    ? addDays(bounds.startDay, -durationDays)
-    : (() => {
-        const w = utcToWallClock(bounds.rangeStartMs - durationMs - 86_400_000, tz);
-        return formatDay(w.year, w.month, w.day);
-      })();
-  const scanEndDay = event.allDay
-    ? bounds.endDay
-    : (() => {
-        const w = utcToWallClock(bounds.rangeEndMs + 86_400_000, tz);
-        return formatDay(w.year, w.month, w.day);
-      })();
-
-  if (until.day && until.day < masterStartDay) return [];
-  if (masterStartDay > scanEndDay) return [];
-
-  /** Returns `false` when iteration should stop completely (COUNT, UNTIL, range end, or maxOcc reached). */
-  const considerDay = (dayKey: string): boolean => {
-    if (dayKey < masterStartDay) return true;
-    if (event.allDay) {
-      if (until.day && dayKey > until.day) return false;
-      if (dayKey >= bounds.endDay) return false;
-      generatedCount++;
-      const endKey = addDays(dayKey, durationDays);
-      if (endKey > bounds.startDay && dayKey < bounds.endDay && !exSet.has(dayKey)) {
-        out.push({ occurrenceKey: dayKey, startAt: dayKey, endAt: endKey });
-        if (out.length >= maxOcc) return false;
-      }
-      if (rule.count !== null && generatedCount >= rule.count) return false;
-      return true;
-    }
-
-    const p = parseDay(dayKey);
-    const occStartMs =
-      wallClockToUtc(
-        { year: p.year, month: p.month, day: p.day, hour: startWall.hour, minute: startWall.minute, second: startWall.second },
-        tz,
-      ) + masterStartSubSecMs;
-    if (occStartMs < masterStartMs) return true;
-    if (until.ms !== null && occStartMs > until.ms) return false;
-    if (occStartMs >= bounds.rangeEndMs && dayKey > scanEndDay) return false;
-    generatedCount++;
-    const occEndMs = occStartMs + durationMs;
-    const occKey = new Date(occStartMs).toISOString();
-    const overlaps =
-      durationMs === 0
-        ? occStartMs >= bounds.rangeStartMs && occStartMs < bounds.rangeEndMs
-        : occEndMs > bounds.rangeStartMs && occStartMs < bounds.rangeEndMs;
-    if (overlaps && !exSet.has(occKey)) {
-      out.push({ occurrenceKey: occKey, startAt: occKey, endAt: new Date(occEndMs).toISOString() });
-      if (out.length >= maxOcc) return false;
-    }
-    if (rule.count !== null && generatedCount >= rule.count) return false;
-    return true;
-  };
-
-  const canFastForward = rule.count === null && !opts.includeBeforeRangeForCount;
-
-  if (rule.freq === "DAILY") {
-    let step = 0;
-    if (canFastForward && scanStartDay > masterStartDay) {
-      const gap = diffDays(masterStartDay, scanStartDay);
-      step = Math.max(0, Math.floor(gap / rule.interval) - 1);
-    }
-    const byMonthSet = rule.byMonth ? new Set(rule.byMonth) : null;
-    const byDowSet = rule.byDay ? new Set(rule.byDay.map((b) => b.dow)) : null;
-    while (iterations++ < MAX_ITERATIONS) {
-      const dayKey = addDays(masterStartDay, step * rule.interval);
-      step++;
-      if (dayKey > scanEndDay) break;
-      if (until.day && dayKey > until.day) break;
-      const p = parseDay(dayKey);
-      if (byMonthSet && !byMonthSet.has(p.month)) continue;
-      if (byDowSet && !byDowSet.has(dayOfWeek(p.year, p.month, p.day))) continue;
-      if (rule.byMonthDay) {
-        const dim = daysInMonth(p.year, p.month);
-        if (!rule.byMonthDay.some((d) => (d > 0 ? d : dim + 1 + d) === p.day)) continue;
-      }
-      if (!considerDay(dayKey)) break;
-    }
-  } else if (rule.freq === "WEEKLY") {
-    const startDow = dayOfWeek(startWall.year, startWall.month, startWall.day);
-    const offsetFromWkst = (startDow - rule.wkst + 7) % 7;
-    const firstWeekStart = addDays(masterStartDay, -offsetFromWkst);
-    const targetDows = (rule.byDay ? [...new Set(rule.byDay.map((b) => b.dow))] : [startDow]).sort(
-      (a, b) => ((a - rule.wkst + 7) % 7) - ((b - rule.wkst + 7) % 7),
-    );
-    const byMonthSet = rule.byMonth ? new Set(rule.byMonth) : null;
-
-    let weekIdx = 0;
-    if (canFastForward && scanStartDay > firstWeekStart) {
-      const weeksGap = Math.floor(diffDays(firstWeekStart, scanStartDay) / 7);
-      weekIdx = Math.max(0, Math.floor(weeksGap / rule.interval) - 1);
-    }
-    outerWeekly: while (iterations++ < MAX_ITERATIONS) {
-      const weekStart = addDays(firstWeekStart, weekIdx * rule.interval * 7);
-      weekIdx++;
-      if (weekStart > scanEndDay) break;
-      if (until.day && weekStart > until.day) break;
-      for (const dow of targetDows) {
-        const dayKey = addDays(weekStart, (dow - rule.wkst + 7) % 7);
-        if (dayKey > scanEndDay) break outerWeekly;
-        const p = parseDay(dayKey);
-        if (byMonthSet && !byMonthSet.has(p.month)) continue;
-        if (rule.byMonthDay) {
-          const dim = daysInMonth(p.year, p.month);
-          if (!rule.byMonthDay.some((d) => (d > 0 ? d : dim + 1 + d) === p.day)) continue;
-        }
-        if (!considerDay(dayKey)) break outerWeekly;
-      }
-    }
-  } else if (rule.freq === "MONTHLY") {
-    const byMonthSet = rule.byMonth ? new Set(rule.byMonth) : null;
-    const startTotalMonths = startWall.year * 12 + (startWall.month - 1);
-    let mIdx = 0;
-    if (canFastForward && scanStartDay > masterStartDay) {
-      const sp = parseDay(scanStartDay);
-      const scanTotalMonths = sp.year * 12 + (sp.month - 1);
-      mIdx = Math.max(0, Math.floor((scanTotalMonths - startTotalMonths) / rule.interval) - 1);
-    }
-    outerMonthly: while (iterations++ < MAX_ITERATIONS) {
-      const total = startTotalMonths + mIdx * rule.interval;
-      mIdx++;
-      const year = Math.floor(total / 12);
-      const month = (total % 12) + 1;
-      const monthFirst = formatDay(year, month, 1);
-      if (monthFirst > scanEndDay) break;
-      if (until.day && monthFirst > until.day) break;
-      if (byMonthSet && !byMonthSet.has(month)) continue;
-      for (const d of monthDayCandidates(year, month, rule, startWall.day)) {
-        const dayKey = formatDay(year, month, d);
-        if (dayKey > scanEndDay) break outerMonthly;
-        if (!considerDay(dayKey)) break outerMonthly;
-      }
-    }
-  } else {
-    // YEARLY
-    let yIdx = 0;
-    if (canFastForward && scanStartDay > masterStartDay) {
-      const sp = parseDay(scanStartDay);
-      yIdx = Math.max(0, Math.floor((sp.year - startWall.year) / rule.interval) - 1);
-    }
-    outerYearly: while (iterations++ < MAX_ITERATIONS) {
-      const year = startWall.year + yIdx * rule.interval;
-      yIdx++;
-      const yearFirst = formatDay(year, 1, 1);
-      if (yearFirst > scanEndDay) break;
-      if (until.day && yearFirst > until.day) break;
-
-      if (!rule.byMonth && rule.byDay && !rule.byMonthDay) {
-        for (const dayKey of yearByDayCandidates(year, rule.byDay)) {
-          if (dayKey > scanEndDay) break outerYearly;
-          if (!considerDay(dayKey)) break outerYearly;
-        }
-        continue;
-      }
-
-      const months = rule.byMonth ?? [startWall.month];
-      for (const month of months) {
-        const monthFirst = formatDay(year, month, 1);
-        if (monthFirst > scanEndDay) break outerYearly;
-        for (const d of monthDayCandidates(year, month, rule, startWall.day)) {
-          const dayKey = formatDay(year, month, d);
-          if (dayKey > scanEndDay) break outerYearly;
-          if (!considerDay(dayKey)) break outerYearly;
-        }
-      }
-    }
-  }
-
-  return out;
-}
-
-/** Counts how many rule-generated occurrences strictly precede `beforeKey` (for splitting `COUNT` rules). */
-function countOccurrencesBefore(event: CalendarEvent, beforeKey: string): number {
-  if (!event.rrule) return 0;
-  const rule = parseRRule(event.rrule);
-  if (rule.count === null) return 0;
-  const slots = expandRRule(event, event.startAt, beforeKey, {
-    maxOccurrences: Math.min(rule.count, 10_000),
-    skipExdates: true,
-    includeBeforeRangeForCount: true,
-  });
-  return slots.filter((s) => s.occurrenceKey < beforeKey).length;
-}
-
-/** Sets `UNTIL` right before `occurrenceKey` and drops `COUNT` (RFC 5545 forbids both together). */
-function truncateRRuleBefore(rrule: string, occurrenceKey: string, allDay: boolean): string {
-  const rule = parseRRule(rrule);
-  rule.count = null;
-  if (allDay) {
-    rule.until = addDays(occurrenceKey, -1).replace(/-/g, "");
-  } else {
-    const prevMs = Date.parse(occurrenceKey) - 1000;
-    rule.until = new Date(prevMs).toISOString().replace(/[-:]|\.\d{3}/g, "");
-  }
-  return serializeRRule(rule);
 }
 
 function rowToCalendar(r: Row): Calendar {
@@ -866,18 +369,22 @@ function matchesQuery(ev: CalendarEvent, q: string): boolean {
 
 export interface CalendarStoreOpts {
   dayStartHour?: () => number;
+  dueByDay?: (deck: string, type: string, cache: Map<string, boolean>) => boolean;
   now?: () => Date;
 }
 
 /** Local-first store for calendars, recurring events, `.ics` interop, subscriptions, and due-card forecasts. */
 export class CalendarStore {
+  private readonly refreshes = new Map<string, symbol>();
   private readonly db: Db;
   private readonly getDayStartHour: () => number;
+  private readonly dueByDay: CalendarStoreOpts["dueByDay"];
   private readonly getNow: () => Date;
 
   constructor(db: Db, opts: CalendarStoreOpts = {}) {
     this.db = db;
     this.getDayStartHour = opts.dayStartHour ?? (() => 4);
+    this.dueByDay = opts.dueByDay;
     this.getNow = opts.now ?? (() => new Date());
     ensureCalendarSchema(db);
   }
@@ -1074,15 +581,33 @@ export class CalendarStore {
     const bounds = resolveQueryRange(opts.start, opts.end);
     if (opts.calendarIds && opts.calendarIds.length === 0) return [];
 
-    const clauses: string[] = [];
-    const params: string[] = [];
-    if (opts.calendarIds?.length) {
-      clauses.push(`calendar_id IN (${opts.calendarIds.map(() => "?").join(",")})`);
-      params.push(...opts.calendarIds);
-    }
-    // Load recurring masters + overrides (for suppression even if moved outside range) + non-recurring rows overlapping window.
-    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-    const rows = this.db.all(`SELECT * FROM calendar_events ${where}`, ...params).map(rowToEvent);
+    const calClause = opts.calendarIds?.length
+      ? ` AND calendar_id IN (${opts.calendarIds.map(() => "?").join(",")})`
+      : "";
+    const calParams = opts.calendarIds?.length ? opts.calendarIds : [];
+    const statusClause = opts.includeCancelled ? "" : " AND status != 'cancelled'";
+    const rangeStartIso = new Date(bounds.rangeStartMs).toISOString();
+    const rangeEndIso = new Date(bounds.rangeEndMs).toISOString();
+
+    // Load recurring masters + overrides (including cancelled/moved ones for suppression) via partial index,
+    // and push date-window overlap filtering into indexed SQL queries for plain non-recurring events.
+    const recurringRows = this.db.all(
+      `SELECT * FROM calendar_events WHERE (rrule IS NOT NULL OR recurrence_id IS NOT NULL)${calClause}`,
+      ...calParams,
+    );
+    const allDayRows = this.db.all(
+      `SELECT * FROM calendar_events WHERE rrule IS NULL AND recurrence_id IS NULL AND all_day = 1 AND end_at > ? AND start_at < ?${statusClause}${calClause}`,
+      bounds.startDay,
+      bounds.endDay,
+      ...calParams,
+    );
+    const timedRows = this.db.all(
+      `SELECT * FROM calendar_events WHERE rrule IS NULL AND recurrence_id IS NULL AND all_day = 0 AND end_at >= ? AND start_at < ?${statusClause}${calClause}`,
+      rangeStartIso,
+      rangeEndIso,
+      ...calParams,
+    );
+    const rows = [...recurringRows, ...allDayRows, ...timedRows].map(rowToEvent);
 
     const mastersByKey = new Map<string, CalendarEvent>();
     const overrideKeys = new Set<string>();
@@ -1201,7 +726,7 @@ export class CalendarStore {
     const timezone = normalizeTimezone(input.timezone, allDay);
     const rrule = normalizeRRule(input.rrule);
     const exdates = normalizeExdates(input.exdates, allDay);
-    const recurrenceId = input.recurrenceId ? normalizeOccurrenceKey(input.recurrenceId, allDay) : null;
+    const recurrenceId = input.recurrenceId ? normalizeRecurrenceId(input.recurrenceId, allDay) : null;
     if (recurrenceId && rrule) throw new EtudeError("an override event (recurrenceId) cannot carry an rrule", 400);
     const status: EventStatus = input.status ?? "confirmed";
     if (!VALID_STATUS.has(status)) throw new EtudeError(`invalid event status: "${status}"`, 400);
@@ -1271,8 +796,7 @@ export class CalendarStore {
         if (patch.startAt === undefined) nextStartRaw = localDayKey(new Date(target.startAt));
         if (patch.endAt === undefined) nextEndRaw = addDays(nextStartRaw.slice(0, 10), 1);
       } else {
-        if (patch.startAt === undefined) nextStartRaw = new Date(localDayStartMs(target.startAt) + 9 * 3_600_000).toISOString();
-        if (patch.endAt === undefined) nextEndRaw = new Date(Date.parse(nextStartRaw) + 3_600_000).toISOString();
+        if (patch.startAt === undefined) nextStartRaw = defaultTimedStart(target.startAt, patch.timezone);
       }
     } else if (nextEndRaw === undefined) {
       if (patch.startAt !== undefined) {
@@ -1331,6 +855,37 @@ export class CalendarStore {
     return this.getEvent(target.id);
   }
 
+  private moveExceptions(source: CalendarEvent, next: CalendarEvent, patch: CalendarEventPatch, split?: string): CalendarEvent {
+    if (!next.rrule) {
+      this.db.run("DELETE FROM calendar_events WHERE calendar_id = ? AND uid = ? AND recurrence_id >= ?", source.calendarId, source.uid, split ?? "");
+      return next;
+    }
+    if (split) {
+      // Only the boundary override is replaced by the new master.
+      this.db.run("DELETE FROM calendar_events WHERE calendar_id = ? AND uid = ? AND recurrence_id = ?", source.calendarId, source.uid, split);
+    } else if (source.calendarId === next.calendarId && source.startAt === next.startAt && source.timezone === next.timezone) {
+      return next;
+    }
+
+    const overrides = this.db.all(
+      "SELECT * FROM calendar_events WHERE calendar_id = ? AND uid = ? AND recurrence_id > ?",
+      source.calendarId, source.uid, split ?? "",
+    ).map(rowToEvent);
+    const { exdates, shift } = exceptionShift(source, next, overrides, patch, split);
+    for (const override of overrides) {
+      const key = shift(override.recurrenceId!);
+      // Overrides with independent times retain them; metadata-only overrides follow the series.
+      if (override.startAt === override.recurrenceId && key !== override.startAt) {
+        this.writeEventRow(override, { startAt: key, allDay: next.allDay, timezone: next.timezone });
+      }
+      this.db.run(
+        "UPDATE calendar_events SET calendar_id = ?, uid = ?, recurrence_id = ?, updated_at = ? WHERE id = ?",
+        next.calendarId, next.uid, key, this.nowIso(), override.id,
+      );
+    }
+    return exdates.length ? this.writeEventRow(next, { exdates: exdates.map(shift) }) : next;
+  }
+
   /**
    * Updates an event. On a recurring series, `scope` selects:
    * - `"all"`: update the master row (preserving past dates via delta shift when `occurrenceKey` is passed).
@@ -1345,6 +900,19 @@ export class CalendarStore {
     if (target.recurrenceId) {
       const master = this.findMaster(target.calendarId, target.uid);
       if (scope === "this" || !master) {
+        const destCalId = patch.calendarId !== undefined ? this.getCalendar(patch.calendarId).id : target.calendarId;
+        if (destCalId !== target.calendarId) {
+          return this.db.tx(() => {
+            if (master && !master.exdates.includes(target.recurrenceId!)) {
+              const nextEx = [...master.exdates, target.recurrenceId!].sort();
+              this.db.run("UPDATE calendar_events SET exdates = ?, updated_at = ? WHERE id = ?", JSON.stringify(nextEx), this.nowIso(), master.id);
+            }
+            this.writeEventRow(target, patch, { allowRRule: false });
+            const freshUid = `${randomUUID()}@etude.study`;
+            this.db.run("UPDATE calendar_events SET uid = ?, recurrence_id = NULL, rrule = NULL WHERE id = ?", freshUid, target.id);
+            return this.getEvent(target.id);
+          });
+        }
         return this.writeEventRow(target, patch, { allowRRule: false });
       }
       return this.updateEvent(master.id, patch, scope, occurrenceKey ?? target.recurrenceId);
@@ -1370,26 +938,19 @@ export class CalendarStore {
             effectivePatch.startAt = addDays(target.startAt, deltaDays);
             effectivePatch.endAt = addDays(effectivePatch.startAt, newSpan);
           } else {
-            const occMs = Date.parse(occKey);
             const masterStartMs = Date.parse(target.startAt);
             const masterSpanMs = Math.max(0, Date.parse(target.endAt) - masterStartMs);
-            const newOccStartMs = patch.startAt !== undefined ? Date.parse(normalizeIsoTimestamp(patch.startAt, "startAt")) : occMs;
+            const newOccStart = patch.startAt !== undefined ? normalizeIsoTimestamp(patch.startAt, "startAt") : occKey;
+            const newOccStartMs = Date.parse(newOccStart);
             const newOccEndMs = patch.endAt !== undefined ? Date.parse(normalizeIsoTimestamp(patch.endAt, "endAt")) : newOccStartMs + masterSpanMs;
             if (newOccEndMs < newOccStartMs) throw new EtudeError("event endAt must be on or after startAt", 400);
-            const deltaMs = newOccStartMs - occMs;
-            const newMasterStartMs = masterStartMs + deltaMs;
-            effectivePatch.startAt = new Date(newMasterStartMs).toISOString();
-            effectivePatch.endAt = new Date(newMasterStartMs + (newOccEndMs - newOccStartMs)).toISOString();
+            const nextZone = patch.timezone !== undefined ? normalizeTimezone(patch.timezone, false) : target.timezone;
+            effectivePatch.startAt = shiftedOccurrence(target.startAt, occKey, newOccStart, target.timezone, nextZone);
+            effectivePatch.endAt = new Date(Date.parse(effectivePatch.startAt) + (newOccEndMs - newOccStartMs)).toISOString();
           }
         }
-        const prevCalId = target.calendarId;
         const updated = this.writeEventRow(target, effectivePatch);
-        if (!updated.rrule) {
-          this.db.run("DELETE FROM calendar_events WHERE calendar_id = ? AND uid = ? AND recurrence_id IS NOT NULL", prevCalId, target.uid);
-        } else if (updated.calendarId !== prevCalId) {
-          this.db.run("UPDATE calendar_events SET calendar_id = ? WHERE calendar_id = ? AND uid = ? AND recurrence_id IS NOT NULL", updated.calendarId, prevCalId, target.uid);
-        }
-        return updated;
+        return this.moveExceptions(target, updated, patch);
       });
     }
 
@@ -1398,8 +959,15 @@ export class CalendarStore {
 
     if (scope === "this") {
       return this.db.tx(() => {
-        // Remove from exdates if previously excluded so the new override becomes visible.
-        if (target.exdates.includes(occKey)) {
+        const destCalId = patch.calendarId !== undefined ? this.getCalendar(patch.calendarId).id : target.calendarId;
+        const movingCalendar = destCalId !== target.calendarId;
+        if (movingCalendar) {
+          if (!target.exdates.includes(occKey)) {
+            const nextEx = [...target.exdates, occKey].sort();
+            this.db.run("UPDATE calendar_events SET exdates = ?, updated_at = ? WHERE id = ?", JSON.stringify(nextEx), this.nowIso(), target.id);
+          }
+        } else if (target.exdates.includes(occKey)) {
+          // Remove from exdates if previously excluded so the new override becomes visible.
           const nextEx = target.exdates.filter((x) => x !== occKey);
           this.db.run("UPDATE calendar_events SET exdates = ?, updated_at = ? WHERE id = ?", JSON.stringify(nextEx), this.nowIso(), target.id);
         }
@@ -1410,7 +978,12 @@ export class CalendarStore {
           occKey,
         );
         if (existingRow) {
-          return this.writeEventRow(rowToEvent(existingRow), patch, { allowRRule: false });
+          this.writeEventRow(rowToEvent(existingRow), patch, { allowRRule: false });
+          if (movingCalendar) {
+            const freshUid = `${randomUUID()}@etude.study`;
+            this.db.run("UPDATE calendar_events SET uid = ?, recurrence_id = NULL, rrule = NULL WHERE id = ?", freshUid, existingRow.id);
+          }
+          return this.getEvent(existingRow.id);
         }
         const defaultEnd = target.allDay
           ? addDays(occKey, Math.max(1, diffDays(target.startAt, target.endAt)))
@@ -1423,7 +996,7 @@ export class CalendarStore {
             ? occKey
             : nextAllDay
               ? localDayKey(new Date(occKey))
-              : new Date(localDayStartMs(occKey) + 9 * 3_600_000).toISOString();
+              : defaultTimedStart(occKey, patch.timezone);
         }
         if (nextEnd === undefined) {
           nextEnd = nextAllDay === target.allDay
@@ -1434,11 +1007,11 @@ export class CalendarStore {
               : defaultEnd
             : nextAllDay
               ? addDays(nextStart.slice(0, 10), 1)
-              : new Date(Date.parse(nextStart) + 3_600_000).toISOString();
+              : undefined;
         }
         return this.createEvent({
-          calendarId: patch.calendarId ?? target.calendarId,
-          uid: target.uid,
+          calendarId: destCalId,
+          uid: movingCalendar ? undefined : target.uid,
           title: patch.title ?? target.title,
           description: patch.description ?? target.description,
           location: patch.location ?? target.location,
@@ -1449,7 +1022,7 @@ export class CalendarStore {
           timezone: patch.timezone !== undefined ? patch.timezone : nextAllDay ? "" : target.timezone,
           rrule: null,
           exdates: [],
-          recurrenceId: occKey,
+          recurrenceId: movingCalendar ? null : occKey,
           status: patch.status ?? target.status,
           color: patch.color !== undefined ? patch.color : target.color,
           reminders: patch.reminders ?? target.reminders,
@@ -1466,11 +1039,7 @@ export class CalendarStore {
     }
 
     return this.db.tx(() => {
-      const priorCount = countOccurrencesBefore(target, occKey);
-      const parsedMasterRule = parseRRule(target.rrule!);
-      const truncated = truncateRRuleBefore(target.rrule!, occKey, target.allDay);
-      const keptExdates = target.exdates.filter((x) => (target.allDay ? x < occKey : Date.parse(x) < Date.parse(occKey)));
-      const movedExdates = target.exdates.filter((x) => (target.allDay ? x > occKey : Date.parse(x) > Date.parse(occKey)));
+      const { truncated, keptExdates } = precedingSeries(target, occKey);
       const ts = this.nowIso();
 
       this.db.run(
@@ -1480,29 +1049,14 @@ export class CalendarStore {
         ts,
         target.id,
       );
-      this.db.run(
-        "DELETE FROM calendar_events WHERE calendar_id = ? AND uid = ? AND recurrence_id IS NOT NULL AND recurrence_id >= ?",
-        target.calendarId,
-        target.uid,
-        occKey,
-      );
-
-      let nextRRule: string | null;
-      if (patch.rrule !== undefined) {
-        nextRRule = normalizeRRule(patch.rrule);
-      } else if (parsedMasterRule.count !== null) {
-        const remaining = Math.max(1, parsedMasterRule.count - priorCount);
-        nextRRule = remaining === 1 ? null : serializeRRule({ ...parsedMasterRule, count: remaining });
-      } else {
-        nextRRule = target.rrule;
-      }
+      const nextRRule = followingRule(target, occKey, patch);
 
       const nextAllDay = patch.allDay !== undefined ? Boolean(patch.allDay) : target.allDay;
       const defaultStart = nextAllDay === target.allDay
         ? occKey
         : nextAllDay
           ? localDayKey(new Date(occKey))
-          : new Date(localDayStartMs(occKey) + 9 * 3_600_000).toISOString();
+          : defaultTimedStart(occKey, patch.timezone);
       const nextStart = patch.startAt ?? defaultStart;
       const nextEnd =
         patch.endAt ??
@@ -1512,7 +1066,7 @@ export class CalendarStore {
             : new Date(Date.parse(normalizeIsoTimestamp(nextStart, "startAt")) + Math.max(0, Date.parse(target.endAt) - Date.parse(target.startAt))).toISOString()
           : undefined);
 
-      return this.createEvent({
+      const next = this.createEvent({
         calendarId: patch.calendarId ?? target.calendarId,
         title: patch.title ?? target.title,
         description: patch.description ?? target.description,
@@ -1523,13 +1077,14 @@ export class CalendarStore {
         allDay: nextAllDay,
         timezone: patch.timezone !== undefined ? patch.timezone : nextAllDay ? "" : target.timezone,
         rrule: nextRRule,
-        exdates: patch.startAt === undefined && nextAllDay === target.allDay ? movedExdates : [],
+        exdates: patch.exdates,
         status: patch.status ?? target.status,
         color: patch.color !== undefined ? patch.color : target.color,
         reminders: patch.reminders ?? target.reminders,
         linkedNoteId: patch.linkedNoteId !== undefined ? patch.linkedNoteId : target.linkedNoteId,
         linkedDeck: patch.linkedDeck !== undefined ? patch.linkedDeck : target.linkedDeck,
       });
+      return this.moveExceptions(target, next, patch, occKey);
     });
   }
 
@@ -1584,8 +1139,7 @@ export class CalendarStore {
       return this.deleteEvent(target.id, "all");
     }
     return this.db.tx(() => {
-      const truncated = truncateRRuleBefore(target.rrule!, occKey, target.allDay);
-      const keptEx = target.exdates.filter((x) => (target.allDay ? x < occKey : Date.parse(x) < Date.parse(occKey)));
+      const { truncated, keptExdates: keptEx } = precedingSeries(target, occKey);
       this.db.run(
         "UPDATE calendar_events SET rrule = ?, exdates = ?, updated_at = ? WHERE id = ?",
         truncated,
@@ -1623,14 +1177,21 @@ export class CalendarStore {
     } else {
       cal = this.ensureDefaultCalendar();
     }
+    return this.upsertParsedIcs(cal, parsed);
+  }
 
+  private upsertParsedIcs(cal: Calendar, parsed: ParsedIcsCalendar, opts: { pruneMissing?: boolean } = {}): IcsImportResult {
     let created = 0;
     let updated = 0;
     let skipped = 0;
     const ts = this.nowIso();
+    const eventKey = (uid: string, recurrenceId: string | null) =>
+      `${uid.length}:${uid}:${recurrenceId === null ? "M" : `O:${recurrenceId}`}`;
+    const seenKeys = new Set<string>();
 
     this.db.tx(() => {
       for (const ev of parsed.events) {
+        seenKeys.add(eventKey(ev.uid, ev.recurrenceId ?? null));
         let rrule: string | null = null;
         if (ev.rrule) {
           try {
@@ -1712,7 +1273,7 @@ export class CalendarStore {
             randomUUID(),
             cal.id,
             ev.uid,
-            ev.title.slice(0, MAX_TITLE_LEN),
+            title,
             ev.description,
             ev.location,
             ev.url,
@@ -1732,13 +1293,30 @@ export class CalendarStore {
           created++;
         }
       }
+      if (opts.pruneMissing) {
+        const rows = this.db.all<{ id: string; uid: string; recurrence_id: string | null; tracked: number }>(
+          `SELECT e.id, e.uid, e.recurrence_id, f.event_id IS NOT NULL AS tracked
+             FROM calendar_events e LEFT JOIN calendar_feed_events f ON f.event_id=e.id AND f.calendar_id=e.calendar_id
+            WHERE e.calendar_id = ?`,
+          cal.id,
+        );
+        for (const row of rows) {
+          const seen = seenKeys.has(eventKey(row.uid, row.recurrence_id));
+          if (seen && !row.tracked) {
+            this.db.run("INSERT OR REPLACE INTO calendar_feed_events(event_id,calendar_id) VALUES(?,?)", row.id, cal.id);
+          } else if (!seen && row.tracked) {
+            this.db.run("DELETE FROM calendar_events WHERE id = ?", row.id);
+          }
+        }
+      }
     });
 
     return { calendar: this.getCalendar(cal.id), created, updated, skipped };
   }
 
-  exportIcs(opts: { calendarId?: string } = {}): string {
-    const calendars = opts.calendarId ? [this.getCalendar(opts.calendarId)] : this.listCalendars();
+  exportIcs(opts: { calendarId?: string; calendarIds?: string[] } = {}): string {
+    const ids = opts.calendarIds?.length ? opts.calendarIds : opts.calendarId ? [opts.calendarId] : null;
+    const calendars = ids ? ids.map((id) => this.getCalendar(id)) : this.listCalendars();
     const events = this.listRawEvents({
       calendarIds: calendars.map((c) => c.id),
       includeCancelled: true,
@@ -1783,12 +1361,19 @@ export class CalendarStore {
     if (cal.source !== "ics" || !cal.sourceUrl) {
       throw new EtudeError(`calendar "${cal.name}" is not an .ics subscription`, 400);
     }
+    const refresh = Symbol();
+    this.refreshes.set(id, refresh);
     try {
       const text = await fetchSubscribedIcs(cal.sourceUrl, opts);
-      const parsed = parseIcs(text);
-      const result = this.importIcs({ calendarId: cal.id, ics: text });
+      const current = this.getCalendar(id);
+      if (this.refreshes.get(id) !== refresh || current.sourceUrl !== cal.sourceUrl) {
+        throw new EtudeError("calendar refresh superseded", 409);
+      }
+      if (!text.trim()) throw new EtudeError("ics content cannot be empty", 400);
+      const parsed = parseIcs(text, { requireComplete: true });
+      const result = this.upsertParsedIcs(current, parsed, { pruneMissing: true });
       const ts = this.nowIso();
-      const nextName = adoptFeedName && parsed.name ? parsed.name.slice(0, MAX_NAME_LEN) : cal.name;
+      const nextName = adoptFeedName && parsed.name && current.name === cal.name ? parsed.name.slice(0, MAX_NAME_LEN) : current.name;
       this.db.run(
         "UPDATE calendars SET name = ?, last_synced_at = ?, sync_error = NULL, updated_at = ? WHERE id = ?",
         nextName,
@@ -1799,8 +1384,12 @@ export class CalendarStore {
       return { ...result, calendar: this.getCalendar(cal.id) };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.db.run("UPDATE calendars SET sync_error = ?, updated_at = ? WHERE id = ?", msg.slice(0, 500), this.nowIso(), cal.id);
+      if (this.refreshes.get(id) === refresh) {
+        this.db.run("UPDATE calendars SET sync_error = ?, updated_at = ? WHERE id = ? AND source_url = ?", msg.slice(0, 500), this.nowIso(), cal.id, cal.sourceUrl);
+      }
       throw err;
+    } finally {
+      if (this.refreshes.get(id) === refresh) this.refreshes.delete(id);
     }
   }
 
@@ -1818,24 +1407,33 @@ export class CalendarStore {
     if (span > 400) throw new EtudeError("forecast window cannot exceed 400 days", 400);
 
     const hour = Math.max(0, Math.min(23, Math.floor(this.getDayStartHour())));
-    const studyDayOf = (d: Date): string => {
-      const shifted = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() - hour, d.getMinutes(), d.getSeconds());
-      return localDayKey(shifted);
-    };
+    const studyDayOf = (d: Date) => localDayKey(studyDayStart(d, hour));
 
     const now = this.getNow();
     const todayKey = studyDayOf(now);
+    // Overdue cards roll onto todayKey, so a window ending strictly before todayKey can never contain any card.
+    if (end < todayKey) return {};
 
-    const rows = this.db.all<{ due: string }>(
-      `SELECT c.due
+    // Bound SQL scan on cards_due(state, due) with a 1-day margin on each side for DST / timezone shifts.
+    const endP = parseDay(end);
+    const upperIso = new Date(endP.year, endP.month - 1, endP.day + 2, hour, 0, 0).toISOString();
+    const startP = parseDay(start);
+    const lowerIso = start > todayKey ? new Date(startP.year, startP.month - 1, startP.day - 1, hour).toISOString() : null;
+    const rows = this.db.all<{ due: string; deck: string; type: string }>(
+      `SELECT c.due, d.name AS deck, i.type
        FROM cards c
        JOIN items i ON i.id = c.item_id
        JOIN decks d ON d.id = i.deck_id
-       WHERE i.archived = 0 AND d.archived = 0 AND c.suspended = 0 AND c.state != 0`,
+       WHERE i.archived = 0 AND d.archived = 0 AND c.suspended = 0 AND c.state IN (1, 2, 3)
+         AND c.due < ?${lowerIso ? " AND c.due >= ?" : ""}`,
+      upperIso,
+      ...(lowerIso ? [lowerIso] : []),
     );
 
     const counts: Record<string, number> = {};
+    const byDay = new Map<string, boolean>();
     for (const r of rows) {
+      if (this.dueByDay?.(r.deck, r.type, byDay) === false) continue;
       const ms = Date.parse(r.due);
       if (!Number.isFinite(ms)) continue;
       let day = studyDayOf(new Date(ms));

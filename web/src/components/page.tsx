@@ -1,11 +1,12 @@
 // Layout pieces every page uses, so headers, sections, rows, fields and empty states look the same everywhere.
 import { ChevronRight } from "lucide-react";
+import { PageTitle } from "@/components/ui/workspace";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
 
 /** The page column: one width, one padding. `wide` is for dashboards (Stats). */
-export function Page({ wide, className, children }: { wide?: boolean; className?: string; children: React.ReactNode }) {
-  return <div className={cn("mx-auto w-full px-4 pt-6 pb-10 phone:pt-[calc(1.25rem+env(safe-area-inset-top))] sm:px-8 sm:pt-10 sm:pb-12", wide ? "max-w-5xl" : "max-w-4xl", className)}>{children}</div>;
+export function Page({ ref, wide, className, children }: { ref?: React.Ref<HTMLDivElement>; wide?: boolean; className?: string; children: React.ReactNode }) {
+  return <div ref={ref} className={cn("mx-auto w-full px-4 pt-6 pb-10 phone:pt-[calc(1.25rem+env(safe-area-inset-top))] sm:px-8 sm:pt-10 sm:pb-12", wide ? "max-w-5xl" : "max-w-4xl", className)}>{children}</div>;
 }
 
 /** Page titles on a phone are set in Computer Modern, large ("Score", docs/mobile-design.md). */
@@ -45,7 +46,7 @@ export function PageHeader({ title, description, actions, crumbs, titleAside, cl
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div className="min-w-0 flex-1 basis-40">
           <div className="flex min-w-0 items-start gap-1">
-            <h1 className={cn("min-w-0 text-[1.9rem] leading-[1.12] font-[660] tracking-[-0.03em] break-words", PHONE_H1)}>{title}</h1>
+            <PageTitle>{title}</PageTitle>
             {titleAside}
           </div>
           {description && <div className="mt-1 text-sm text-pretty text-muted-foreground">{description}</div>}

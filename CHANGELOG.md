@@ -1,5 +1,124 @@
 # Changelog
 
+## 3.9.6
+
+- **Editor & Database fixes:** Fixed trackpad and wheel scrolling inside the editor `/` slash menu and `[[` page-link menu when opened inside modal dialogs such as database row peek, and fixed horizontal table scrolling in full-page databases so scrolled columns no longer peek out to the left of the pinned primary column.
+- **Ask sidebar & interactive questions (#222):** Unified the compact Ask sidebar composer and contextual shortcuts across all desktop pages, and added inline interactive question cards so Ask can clarify choices directly in chat.
+
+## 3.9.5
+
+- **First-contact onboarding & quick tour:** Promoted **Market** directly into the primary sidebar, refreshed initial onboarding and empty-state screens to match Etude's crisp hairline styling, added an instant inline Oru boot loader for web startup, and introduced a skippable 4-step spotlight quick tour localized across all 18 languages.
+- **Faster manual card creation (no AI needed):** `Tab` in the Single card modal now jumps straight from Question to Answer, Paste list waits until submit or blur before flagging an empty Back field, and Home/Decks now report consistent learn-ahead counts while clearing the first-card banner right after review.
+- **Market, Calendar, Snow theme & note icons:** Market cards and install toasts now clearly distinguish items vs. generated cards, clicking a Calendar due badge opens due-only study (`/study?noNew=1`) or filtered Browse with a pre-rollover study-day notice across views, Snow light-theme contrast is sharper on `Get it` and due badges, and invalid non-emoji note icons fall back cleanly without overflowing tabs or headers.
+
+## 3.9.4
+
+- **Etudex:** Simplified the composer and unified the small Oru icons. The animated Oru stays on the main Etudex screen.
+- **Notebook:** New sidebar shortcuts help you schedule a task, summarize or translate a page, and find key insights. Model and reasoning controls stay visible, with attachments and more options under **+**.
+- **Zoom:** Command+0 or Ctrl+0 now resets just the active pane, even right after a trackpad pinch or a click in the sidebar.
+
+## 3.9.3
+
+- **Notification Inbox, Agents badge & completion bell:** added a device-local Notification Inbox across Engine, HTTP, WebSocket, CLI (`etude notify`), MCP (`notify`), and Desktop Electron IPC, paired with a Notion-style Tonal Sheet Inbox drawer, a finished-threads numeric badge (`1`–`9+`) on the Etudex rail icon, and a top-right per-chat "Notify when done" bell.
+- **Built-in Desktop Etudex Terminal:** added a lazy-loaded `@xterm/xterm` terminal with a zero-native-addon PTY backend (and clean background-job reaping), dockable in the Etudex sidebar from the top-right `>_` button or reachable anywhere as a floating panel via `Ctrl+\`` / Command Palette, with zero terminal UI or locale bytes shipped in serverless `/app` web builds and loopback/`app://etude` security by default (`ETUDE_ALLOW_PROXIED_TERMINAL=1` opt-in for private same-origin proxies).
+- **Calendar, Etudex sidebar, Workspace controls & Lecture Capture:** shipped the Calendar redesign, Etudex chat sidebar and short titles, unified Workspace controls, discreet scrollbars and rAF-coalesced pane zoom, compact Ask steps and external background-task tracking, and Lecture Capture with Notebook audio blocks across all 18 locales.
+- **Desktop Web & PWA `/app` performance:** cut PWA `/app` startup from 160 to 10 initial chunks (deferring the 756 KB frame runtime and keeping Desktop Web at 8 initial chunks), optimized Archive, Global Study, Library Stats, Browse, Home, and bounded historical streak SQL queries (<1 ms on 200k reviews), multiplexed realtime updates over a single `/api/ws` per window, suspended hidden/inactive Database renders, Graph timelapse, and 10 presentation clocks, and cached desktop deck and Notebook table drag geometry.
+- **Core, Sync, SQLite & privacy hardening:** enforced `base`-revision optimistic concurrency and localized 404/409/503 recovery across Document, Markdown, Canvas, Kanban, Web, Database, and Course editors; moved Sync projection drains and reads inside `BEGIN IMMEDIATE` with established kind/tombstone protection and bounded rejected-note status diagnostics; aligned native and WASM SQLite `RETURNING`, signed 64-bit rowid bounds, rollback-aware lazy stores, and nested `dryRunTx` previews; expanded telemetry path/filename redaction; and normalized legacy persisted scheduler metadata at the shared read boundary.
+
+## 3.9.2
+
+- **Cross-platform performance & responsiveness:** batched telemetry queue writes and cached traffic config, cached collection settings and static assets (fixing Windows immutable asset caching and adding `ETag`/`304`), consolidated initial startup chunks with offline service-worker precaching for lazy modals/editors, scoped radial-menu pointer listeners to right-click holds, and rAF-coalesced radial, Calendar, and Sidebar drags.
+- **Lower idle GPU/CPU & smoother interactions:** capped Winter composer snowfall DPR/frame rate with immediate typing-thaw and blur pausing, paused offscreen and resting deck-skin animations while removing SVG `drop-shadow` filters, dropped full-viewport modal backdrop blurs and switched the Studio Rail flyout to a matte surface, suppressed in-app Study iframe focus-refetch storms, debounced view-state updates, unified sync-status caching, moved local-folder agenda scans to background stale-while-revalidate, added SQLite composite indexes and `cache_size`/`temp_store` PRAGMAs, and memoized Ask, Notebook, Study, and i18n hot paths.
+- **Desktop crash recovery & Windows stability (#219, #220):** automatically reloads a crashed local Electron renderer once without interrupting the engine or other windows (prompting before a second retry within a minute), fixed long Markdown saves and Unicode filenames, handled fresh Windows profiles and Unicode shortcuts cleanly during installer checks, capped macOS/Linux login-shell environment startup waits, and switched resize/move window-state writes to debounced atomic async saves.
+- **Localization & visual polish (#220):** localized workspace presets and sidebar settings across all 18 locales, updated Vietnamese plural rules across ICU versions, and restyled the Winter Oru emblem to matte frosted ice-blue.
+
+## 3.9.1
+
+- **Database retry guard & cross-platform CI stability:** preserved failed Database draft error alerts across `beforeunload` instead of silently clearing them before an explicit Retry, normalized Windows module paths in frontend contract tests, handled transient Windows `DevToolsActivePort` locks in packaged desktop restart checks, and verified in-flight draft text on immediate phone Notebook reopen.
+
+## 3.9.0
+
+- **Studio Rail & Notebook UI polish:** added the monochrome six-triangle Oru stencil brand mark at the top of the 52 px Studio Rail, replaced Etudex chat tab avatars with active/idle status dots and a processing spinner, refined the Notebook start search bar pill and action strip, modernized Notebook cover/find/picker controls, and introduced a compact radial right-click context menu.
+- **Core architecture & domain boundaries:** decomposed the main engine (`engine.ts`), Ask agent (`agent.ts`), Notebook workspace (`notes.tsx`), Ask panel (`agent-panel.tsx`, `use-agent-chat.ts`), Sync settings (`settings-sync.tsx`), Study (`study.tsx`), Home, Calendar recurrence, Speech, MCP, and Desktop app into cohesive domain modules with zero static runtime cycles across engine domains, zero upward core dependencies, and typed browser RPC contracts.
+- **Persistence, concurrency & data-loss fixes:** added a shared pre-handoff persistence barrier across Notebook, Database, Portal, Canvas (including picture preparation), Kanban (including unblurred card titles), and Course editors with `base` revision conflict protection and an accessible recovery bar for failed detached drafts; made Ask message edits atomic inside SQLite transactions; isolated nested Pack and Anki dry runs with rollback-only savepoints; and guarded `/btw` draft ownership and reopened working-folder reconciliation.
+- **Privacy, telemetry & traffic classification:** added local-first traffic classification (`production`, `internal`, `test`) via `etude telemetry status`, `etude telemetry internal on|off`, `etude telemetry reset-id`, and `?etude_internal=1|0` across telemetry, Market, Sync, account, and billing requests; enforced durable per-category revocation generations and installation-scoped flush leases; hardened error scrubbing against private filenames, paths, IPs, and hostnames; and added CLI parity for `etude speech` alongside unified settings validation and Linux WASM CI coverage.
+
+## 3.8.25
+
+- **52 px Studio Rail sidebar:** replaced the expandable desktop sidebar panel with a permanent 52 px Studio Rail featuring portrait flashcards iconography and solid accent rail indicators, and removed redundant tab open animations on Notes and Etudex page entry or reload.
+- **Morning Desk Home polish:** restored the card-top Morning Desk Home layout (`Welcome back.` beside the date, fanned deck covers on top, and `Continue session` / `Start studying` CTA) and brought the study rings, inline session duration, and tick progress bar (visible from 0 reviewed today) to the returning warm-up state as well.
+- **Metallic origami Oru by default in Etudex:** gave the default Etudex Oru emblem the shared metallic origami shader, bevelled creases, cursor-tracking facet lighting, and interactive unfold/refold physics in neutral silver-graphite across dark and light themes (with winter frosted styling layered cleanly on top).
+- **SmoothFold focus, Settings contrast (#215) & CI reliability:** removed the opening-frame `inert` block on `SmoothFold` so typing right after `Ctrl/⌘+H` in Notes Find & Replace focuses the replace field cleanly without dropping keystrokes into Find, fixed low contrast on the Settings → Privacy → Activity retention segmented control on dark and mobile themes (#215), and updated the `first-review` and `direct-entry` browser E2E checks for the Studio Rail Home layout.
+- **Website, README & docs (`etude.study`):** added an official current-UI screenshot gallery with Image Sitemap and refreshed README captures, a one-click AI agent install prompt on `/docs/quickstart`, automated IndexNow notifications on deploy, Discord/community and local-first privacy highlights, and clearer messaging that every tool is opt-out so Etude can be as simple or as deep as you want.
+
+## 3.8.24
+
+- **Winter greeting launch guard & offline asset precaching:** scoped the automatic Winter Edition reveal modal to calm landing launches (cancelling auto-open on direct subpage navigation, active clicks/typing, or card editing) and precached the seasonal winter WebP textures in the offline Web Edition service worker.
+
+## 3.8.23
+
+- **Animated Winter & Mythic deck skins:** added 8 seasonal Winter deck skins (*Glacial engraving*, *Diamond Oru*, *Scarlet prism*, *Crimson crest*, *Cryo core*, *Liquid chrome*, *Frostfire*, and *Glacier throne*) and 8 evergreen Mythic collector skins (*Event horizon*, *Neon ronin*, *Solar eclipse*, *Void nexus*, *Overdrive core*, *Jade dragon*, *Prism wave*, and *Astral Oru*) with artwork-aligned living interior animations, 3D foil tilt, reduced-motion support, frameless skin picker previews, and full 18-locale translations across the skin picker, deck header, Home fan, and Decks session hand.
+- **Winter Edition reveal pack:** added a gamified holiday booster-pack reveal modal with an interactive tear seam, celebratory deal cascade, one-click deck equipping, and replay access from Settings → Appearance.
+- **Etudex winter composer & interactive origami Oru:** replaced the Etudex empty-state coin with a background-toned Oru logo and wordmark, added interactive 3D click-to-paper origami unfold/refold physics (with frosted smoked-glass Santa-hat styling during winter), and dressed the Etudex composer with a subtle snow cap, glow-free snowfall, gentle typing thaw and inactivity refreeze, and a ridge-only **hide snow** hover control.
+
+## 3.8.22
+
+- **Flashcards subpages & streamlined sidebar navigation:** moved Browse, Stats, and Card types inside Flashcards/Decks as subpages to keep the top-level sidebar focused, scoped sidebar hover previews strictly to the active Notebook or Etudex room, and fixed collapsed rail tooltips so previews dismiss cleanly when moving across other icons.
+- **Ask side panel polish & per-page state:** simplified the docked Ask side panel header, added a left/right side swap toggle with localized labels across all 18 locales, and isolated the Ask AI sidebar open state per page so opening or closing it in one workspace does not spill into others.
+- **Cross-platform stability & offline protection (#218):** hardened local edit saving against interruptions, stabilized navigation, review, calendar interactions, media transfer, and offline workflows, refreshed Linux launcher integration, and expanded browser, fuzz, and packaged Electron desktop regression checks.
+- **Etudim multi-layer widgets:** updated Etudim and widget documentation to guide hybrid multi-layer interactive stages.
+
+## 3.8.21
+
+- **Ask panel scroll containment:** kept wheel and overscroll inside the docked Ask panel (including its tab bar, composer, chat sidebar, and QueryRail edge) from chaining into the adjacent Note or page, and forwarded QueryRail wheel scrolling to the chat log whenever the rail track itself does not scroll.
+- **Browse split-screen rows & phone navigation (#217):** removed `colSpan` from virtualized Browse table spacers so narrow and split-screen layouts render rows at full width without ghost columns, and kept Notes visible in the phone bottom bar regardless of desktop sidebar settings.
+- **Etudim widget controls & Linux desktop icons:** aligned Etudim interactive widget buttons and controls with the workspace UI library, and refreshed stale or missing AppImage icons on Linux.
+
+## 3.8.20
+
+- **Notebook databases & Notion ZIP import:** added embedded Notebook databases with Table, Board, Gallery, List, Calendar, and Timeline views, relations, rollups, formulas, Agenda integration for dated rows, CSV/JSON/Markdown export and CSV import, CLI (`etude note db`, `etude note import-notion`), and the `notes_database` MCP tool—complete with solid dialogs, popovers, and peek panels, custom select menus, clean focus states, Notion ZIP import, and room-safe suggestion popups.
+- **Flashcards, Decks, Browse & Home workspace polish:** illustrated daily progress and aligned study counts on Decks, moved archived decks inline below the Flashcards library (retiring the standalone Archive page), grouped note previews by folder with viewport-lazy gallery loading and card actions, unified Browse, Notebook, and Settings search controls, simplified Home and Card types, and kept the page stationary when opening Search in WebKit.
+- **Sidebar, Ask & Study games:** scoped docked Notebook and Etudex drawers to their own pages with an expand toggle when collapsed and squared collapsed-rail navigation buttons; removed docked Ask close lag, clipped the inline chat drawer, and added a compact default with a stepped size slider for the floating Ask button; gave Study games the full available stage with host-managed fullscreen; and added stale chunk import recovery after web updates.
+- **Bilingual tutorial library, video walkthroughs & docs (`etude.study`):** published a bilingual tutorial library with nine captioned video walkthroughs, localized widescreen covers, a sample deck, expandable illustrated homepage tutorial panels, updated film poster artwork, and workspace UI component library docs with an interactive dev catalogue.
+
+## 3.8.19
+
+- **Sync destination switching before vault unlock (#214):** allowed switching between Cloud Sync and Folder Sync (or another server or folder) directly or after `etude sync off` whenever a collection has not yet opened a vault or recorded sync history, exposed **Other sync options** during unfinished setup in Settings → Sync, preserved queued local edits across the switch, cleared prior destination credentials without signing out the shared account, and guarded against stale cloud responses overwriting a newly chosen destination.
+- **Core, SQLite, scheduling & import stability:** preserved SQLite commits, WASM transaction state, and sync data through failed writes and concurrent edits; rolled back media on failed imports and kept hidden files intact during partial local folder moves with cross-platform rename fallbacks; aligned deck operations, study limits, and review forecasts with study-day boundaries and review history; and kept private answers out of Deck Home.
+- **Notebook, Calendar, Ask, Study & Desktop reliability:** preserved Notebook edits during conflict reads, completed pending canvas uploads, and released offscreen PDF bitmaps; fixed calendar recurrence exceptions, overrides, and drags across clock changes; kept Ask chat streams, attachments, approvals, dates, and undo tied to their conversation; guarded held keys, shell focus, and card grading handoffs in Study; and hardened desktop engine recovery and installed CLI startup.
+
+## 3.8.18
+
+- **Notebook & Etudex Tonal Sheet drawers:** redesigned the Notebook and Etudex drawers with the Tonal Sheet layout across docked and hover-peek modes, added an Active section for running and open-tab chats with dynamic time-window grouping, simplified the collapse control and chat rows (hover timestamps and deduplicated consecutive agent avatars), adapted the Etudex agent roster and Notebook quick-create tiles to drawer width, and replaced the Library sidebar glyph with a layered flashcards deck icon.
+- **Screen startup, Home/Stats & heavy Ask chat performance:** sped up screen startup and Home/Stats queries with shared per-request deck read snapshots, cached `/api/stats` and per-deck FSRS recall engines, and lightweight `/api/study/due-badge` and `/api/collection/activity` endpoints; added opt-in compact Ask history (`?compact=1`) with on-demand work disclosure, lazy widget mounting, and a placeholder while HTML sandboxes load so tall frames no longer displace replies; and windowed offscreen Library rows and wide Settings sections while coalescing auto-sync boot pulls and preloaded lazy routes.
+- **Study reliability, ACP/MCP & website updates:** guarded stale card handoff callbacks after rapid Undo and rating actions (with a new Bombadil UI fuzz harness), sent the ACP rendering guide once per retained Ask session, slimmed MCP tool discovery with `structuredContent` and guarded batches, added an Oxlint lint gate and repo invariant tests to CI, and updated `etude.study` with streamlined top navigation and Ko-fi support placements.
+
+## 3.8.17
+
+- **Market top bar polish:** aligned the Market heading, search pill (with `/` shortcut hint and full-pill focus), utility actions, tabular count badge, and editorial underline category rail across desktop, tablet, and phone while keeping the hero carousel and shelves intact.
+- **Card types gallery upgrade:** moved Import and New type inline with the editorial heading (keeping New type as the sole primary accent CTA), introduced underline scope tabs and a neutral grouping control, refreshed matte specimen cards with hairline-separated previews and clean metadata footers, and fixed mouse swipe scrolling cancelling native drag-and-drop in Folder view.
+- **Archive upgrade:** integrated Sort and Select into the editorial header bar, replaced flat bars with 24-tick recall meters, added two-line deck titles and clean fallback artwork, and redesigned the Archive detail drawer and phone sheet with a refined forgetting curve and hairline vitals.
+- **Home agenda clock:** passed the reference clock to the agenda builder when assembling the upcoming timeline on Home.
+
+## 3.8.16
+
+- **Ask & Etudex empty state:** restored the decluttered One Question empty chat layout (68 px agent coin with primary accent ring, single centered prompt, and quiet dot-separated starter links below the composer) with updated translations across all 18 locales.
+- **Agent coin wrap-around:** skipped unconfigured profiles when cycling via the empty-state agent coin or banner so clicking past the last configured agent wraps smoothly back to the first ready agent instead of opening the AI setup launchpad.
+- **Settings profile header:** restored the full-bleed banner, overlapping profile picture, inline editable display name, and live sync status at the top of Settings across desktop, split, and phone layouts while keeping Study first.
+
+## 3.8.15
+
+- **Desktop packaging fix:** bundled `skill/` and the Etudim widget CSS/runtime modules (`web/src/lib/widget-ui-css.ts`, `web/src/lib/etude-widgets-runtime.ts`) into packaged desktop installers and added a packaged skill smoke check.
+
+## 3.8.14
+
+- **Direct-entry onboarding & frictionless no-AI flashcard composer:** redesigned the Day-1 experience so new users can build and review real cards immediately without configuring AI, added guided card, cloze, image-occlusion, and paste-list editors with scoped first-review queues, removed automatic tutorial deck imports, and refreshed the early-user invite card.
+- **Home, Stats & Browse redesigns:** upgraded Home with the Morning Desk collector deck fan, MiniMonth calendar, and Notebook preview shelf; rebuilt Stats on an open editorial canvas with tick recall scales and refined charts; and redesigned Browse with a catalogue layout, recall tick meters, and a split inspector.
+- **Deck skins & customizable sidebar:** added optional deck skins featuring 12 muted engraved styles, 20 stylized artworks, and custom image upload across all 18 locales, alongside customizable desktop sidebar ordering, labels, and spacing with separate Notebook and Etudex rooms.
+- **Local ACP agent detection, Etude Tutor & CLI/MCP controls:** added one-click desktop local agent auto-detection and ACP connect in Etudex and Settings, shipped the optional `etude-tutor` skill, `Etudim` tool, MCP prompts/resources, and `home`/warmup CLI controls, and fixed Ask agent coin interactions and warm ACP session deduplication.
+- **Notebook, Calendar & performance optimizations:** added interactive image resizing, free-crop, 1:1 pan, flexible column widths, resizable math/code/callout blocks, refined Calendar popovers, folding origami crane loading screens, and faster server/web performance via optimized SQLite queries, gzip, GPU-composited sidebars, lazy Ask tabs, and route code-splitting.
+- **Hardening & website redesign (`etude.study`):** hardened security guards, CSP, Electron frame isolation, FSRS scheduling, CRDT/OPFS sync, and 18-locale parity, and redesigned `etude.study` across desktop, tablet, and mobile with interactive demos, rotary theme dial, and Market preview.
+
 ## 3.8.13
 
 - **New Home screen (`/start`) & local study summary engine:** added a unified open-canvas Home screen across desktop, web, and mobile powered by a local `/api/home` summary engine, featuring a single-click session hero and progress tick bar, keyboard-hinted utility bar (`N`, `C`, `Ctrl/⌘+J`), non-destructive FSRS backlog spreading with undo, a 15-card warmup study queue, real pinned and recent Notebook previews, dwell-based visit tracking, sidebar preset migration, and English and Brazilian Portuguese translations (with 18-locale key parity).

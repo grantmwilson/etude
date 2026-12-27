@@ -1,16 +1,19 @@
 // Pack import/export, Anki package import, paid content filtering, and card-type asset storage helpers.
 // Uses only VFS-supported node:fs operations and canonicalJson from ./util.ts.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openPackage } from "./anki/package.ts";
 import { readCollection } from "./anki/collection.ts";
 import { convertCollection, type PlannedCard } from "./anki/convert.ts";
 import { decodeAssets, hashBytes, type AssetInfo } from "./assets.ts";
 import type { Db, Row } from "./db.ts";
-import type { StudyScope } from "./engine.ts";
+import type { StudyScope } from "./engine-contracts.ts";
+import type { QueueScope } from "./queue-source.ts";
 import { EtudeError } from "./errors.ts";
 import type { CardTypeDef, Deck, Item, Preset, PresetConfig, SchedulerDef } from "./model.ts";
+import { MAX_MEDIA_BYTES, mediaType } from "./media.ts";
 import { FSRS } from "./schedulers.ts";
+import { validateTypeShape } from "./types.ts";
 import { canonicalJson, deckParts, parse } from "./util.ts";
 
 /** What saving a type's assets did. `files`/`bytes` describe the set that was saved. */
@@ -27,7 +30,8 @@ export interface AssetDelta {
 export interface PackHost {
   db: Db;
   mediaDir: string;
-  storeMedia(name: string, data: Uint8Array, opts?: { dryRun?: boolean }): { url: string };
+  dayStartHour(): number;
+  storeMedia(name: string, data: Uint8Array, opts?: { dryRun?: boolean; attachment?: boolean }): { url: string; path: string; created: boolean };
   saveScheduler(def: SchedulerDef): { result: "created" | "updated" | "unchanged"; scheduler: SchedulerDef };
   savePreset(p: Preset): Preset;
   preset(id: string): Preset;
@@ -41,10 +45,8 @@ export interface PackHost {
   updateDeck(nameOrId: string | number, patch: Partial<Pick<Deck, "presetId" | "config" | "description" | "instructions" | "archived" | "icon">> & { name?: string }): unknown;
   setTagMeta(tag: string, meta: { instructions?: string; description?: string }): void;
   upsertItem(input: Partial<Item> & { id: string; type: string; deck: string; fields: Record<string, unknown> }, opts?: { ord?: number }): "created" | "updated" | "unchanged";
-  scopeWhere(scope: StudyScope): { where: string; params: any[]; cfg: PresetConfig; deck?: string };
+  scopeWhere(scope: StudyScope): QueueScope;
 }
-
-class DryRun extends Error {}
 
 const iso = (d = new Date()) => d.toISOString();
 const json = (v: unknown) => JSON.stringify(v ?? null);
@@ -67,7 +69,7 @@ export function typeAssets(db: Db, id: string): AssetInfo[] {
 
 /** One asset's bytes, or undefined. */
 export function typeAsset(db: Db, id: string, name: string): { bytes: Uint8Array; hash: string; size: number } | undefined {
-  return db.get("SELECT bytes, hash, size FROM type_assets WHERE type_id = ? AND name = ?", id, name) as any;
+  return db.get<{ bytes: Uint8Array; hash: string; size: number }>("SELECT bytes, hash, size FROM type_assets WHERE type_id = ? AND name = ?", id, name);
 }
 
 /** The type's assets in their JSON form, `{ name: base64 }`. */
@@ -142,10 +144,130 @@ function unpackMedia(
   return out;
 }
 
+// Anki templates can also point to fonts that arrived alongside their images.
+function packExtension(name: string) {
+  return mediaType(name)?.extension ?? /\.(?:ttf|otf|woff2?)$/i.exec(name)?.[0].toLowerCase();
+}
+
+// Attach each referenced local file once. Anki filenames are collection-specific,
+// so the exported copy uses content-addressed URLs even for those files.
+function packMedia(mediaDir: string, include: boolean) {
+  const files: Record<string, string> = {};
+  const urls = new Map<string, string>();
+  function resolveUrl(url: string, dir: string, encoded: string) {
+    const cached = urls.get(url);
+    if (cached) return cached;
+    let name: string;
+    try {
+      name = decodeURIComponent(encoded);
+    } catch {
+      return url;
+    }
+    if (/[\/\\:\0]/.test(name) || name.includes("..")) return url;
+    const extension = packExtension(name);
+    if (!extension) return url;
+    const parent = join(mediaDir, dir);
+    const path = join(parent, name);
+    if (!existsSync(parent) || !lstatSync(parent).isDirectory() || !existsSync(path) || !lstatSync(path).isFile()) return url;
+    const data = readFileSync(path);
+    if (!data.byteLength || data.byteLength > MAX_MEDIA_BYTES) throw new EtudeError("invalid media size for " + name);
+    const key = hashBytes(data) + extension;
+    if (dir === "files" && name !== key) throw new EtudeError("media content does not match " + name);
+    files[key] ??= data.toString("base64");
+    const local = "/media/files/" + key;
+    urls.set(url, local);
+    return local;
+  }
+  function attach(text: string): string {
+    if (!include || !text.includes("/media/")) return text;
+    return text.replace(/(^|[\s"'(=])(\/media\/(files|anki)\/([A-Za-z0-9_~%!*'().-]+\.[a-zA-Z0-9]+))(?![\w./-])/g, (match, before, url, dir, name) => {
+      if (dir === "files" && !/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name)) return match;
+      return before + resolveUrl(url, dir, name);
+    });
+  }
+  return { files, attach };
+}
+
+function importPackMedia(store: PackHost["storeMedia"], files: Record<string, string> | undefined, dryRun: boolean) {
+  if (files === undefined) return;
+  for (const [name, encoded] of Object.entries(files)) {
+    const extension = packExtension(name);
+    if (!/^[a-f0-9]{64}\.[a-z0-9]+$/.test(name) || !extension) throw new EtudeError("invalid pack media name");
+    if (!encoded || encoded.length % 4 || encoded.length > Math.ceil(MAX_MEDIA_BYTES / 3) * 4 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(encoded)) {
+      throw new EtudeError("invalid pack media data for " + name);
+    }
+    const data = Buffer.from(encoded, "base64");
+    if (hashBytes(data) + extension !== name) throw new EtudeError("media content does not match " + name);
+    store(name, data, { dryRun, attachment: true });
+  }
+}
+
+type PackMetadata = { name: string; description?: string; instructions?: string };
+interface PackEnvelope {
+  etude: "pack/1";
+  presets?: (Pick<Preset, "id"> & Partial<Preset>)[];
+  decks?: (PackMetadata & { preset?: string | null; config?: Deck["config"] })[];
+  schedulers?: SchedulerDef[];
+  types?: CardTypeDef[];
+  items?: (Pick<Item, "id" | "type" | "deck"> & Partial<Item>)[];
+  tags?: (string | PackMetadata)[];
+  assets?: Record<string, unknown>[];
+  mediaFiles?: Record<string, string>;
+}
+
+function plainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+// Check wire shapes before opening a transaction. Domain validators still own definitions and field values.
+function checkPackEnvelope(pack: unknown): asserts pack is PackEnvelope {
+  if (!plainObject(pack) || pack.etude !== "pack/1") throw new EtudeError('not an Etude pack (expected "etude": "pack/1")');
+  const optionalText = (v: unknown) => v === undefined || typeof v === "string";
+  const strings = (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === "string");
+  if (pack.mediaFiles !== undefined && (!plainObject(pack.mediaFiles) || !strings(Object.values(pack.mediaFiles)))) {
+    throw new EtudeError("mediaFiles must map names to data");
+  }
+  for (const key of ["presets", "decks", "schedulers", "types", "assets", "items", "tags"] as const) {
+    const list = pack[key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) throw new EtudeError(`${key} must be an array`);
+    for (const [i, value] of (list as unknown[]).entries()) {
+      if (key === "tags" && typeof value === "string") continue;
+      if (!plainObject(value)) throw new EtudeError(`${key}[${i}] must be an object`);
+      if (key === "types") {
+        const errors = validateTypeShape(value);
+        if (errors.length) throw new EtudeError(`invalid type at types[${i}]: ${errors.join("; ")}`);
+      }
+      if ((key === "tags" || key === "decks") &&
+          (typeof value.name !== "string" || !optionalText(value.description) || !optionalText(value.instructions))) {
+        throw new EtudeError(`${key}[${i}] must have a name and optional text description and instructions`);
+      }
+      if ((key === "presets" || key === "decks") && value.config !== undefined && !plainObject(value.config)) {
+        throw new EtudeError(`${key}[${i}].config must be an object`);
+      }
+      if (key === "presets" && (typeof value.id !== "string" || !optionalText(value.name))) throw new EtudeError(`invalid presets[${i}]`);
+      if (key === "decks" && value.preset !== null && !optionalText(value.preset)) throw new EtudeError(`invalid decks[${i}].preset`);
+      if (key === "items" && (typeof value.id !== "string" || typeof value.type !== "string" || typeof value.deck !== "string" ||
+          (value.fields !== undefined && !plainObject(value.fields)) || (value.tags !== undefined && !strings(value.tags)) ||
+          !optionalText(value.source) || !optionalText(value.notes) || (value.archived !== undefined && typeof value.archived !== "boolean"))) {
+        throw new EtudeError(`import failed: invalid items[${i}]`);
+      }
+    }
+  }
+}
+
 /** `ids` imports some of the pack's items under another id (pack id → id here); the Market uses it for ids Sync deleted. */
-export function importPack(host: PackHost, pack: any, opts: { dryRun?: boolean; ids?: Record<string, string> } = {}) {
-  if (!pack || pack.etude !== "pack/1") throw new EtudeError('not an Etude pack (expected "etude": "pack/1")');
+export function importPack(host: PackHost, pack: unknown, opts: { dryRun?: boolean; ids?: Record<string, string> } = {}) {
+  checkPackEnvelope(pack);
   const idOf = (id: string) => (opts.ids && typeof id === "string" && Object.hasOwn(opts.ids, id) ? opts.ids[id] : id);
+  const addedMedia: string[] = [];
+  const store: PackHost["storeMedia"] = (name, data, options) => {
+    const file = host.storeMedia(name, data, options);
+    if (file.created && !options?.dryRun) addedMedia.push(file.path);
+    return file;
+  };
   const report = {
     presets: 0,
     decks: 0,
@@ -154,10 +276,12 @@ export function importPack(host: PackHost, pack: any, opts: { dryRun?: boolean; 
     /** Asset files the pack's types carry, and what importing did with them. */
     assets: { files: 0, bytes: 0, created: 0, updated: 0, unchanged: 0, removed: 0 } as AssetDelta,
     items: { created: 0, updated: 0, unchanged: 0 },
+    cardsCreated: 0,
     tags: 0,
     errors: [] as string[],
   };
   const run = () => {
+    importPackMedia(store, pack.mediaFiles, !!opts.dryRun);
     // Schedulers first: presets and decks may name them.
     for (const sc of pack.schedulers ?? []) report.schedulers[host.saveScheduler(sc).result]++;
     for (const p of pack.presets ?? []) {
@@ -171,7 +295,7 @@ export function importPack(host: PackHost, pack: any, opts: { dryRun?: boolean; 
     }
     for (const d of pack.decks ?? []) {
       host.ensureDeck(d.name);
-      const patch: any = {};
+      const patch: Parameters<PackHost["updateDeck"]>[1] = {};
       if (d.preset !== undefined) patch.presetId = d.preset;
       if (d.config !== undefined) patch.config = d.config;
       if (d.description !== undefined) patch.description = d.description;
@@ -180,28 +304,33 @@ export function importPack(host: PackHost, pack: any, opts: { dryRun?: boolean; 
       report.decks++;
     }
     for (const t of pack.tags ?? []) {
-      host.setTagMeta(t.name, t);
+      if (typeof t === "string") host.setTagMeta(t, {});
+      else host.setTagMeta(t.name, t);
       report.tags++;
     }
     const base = (host.db.get("SELECT COALESCE(MAX(ord), 0) AS n FROM items")!.n as number) + 1;
-    (pack.items ?? []).forEach((it: any, i: number) => {
+    (pack.items ?? []).forEach((it, i) => {
       try {
-        const fields = unpackMedia((name, data, o) => host.storeMedia(name, data, o), it.fields ?? {}, !!opts.dryRun);
+        const fields = unpackMedia(store, it.fields ?? {}, !!opts.dryRun);
         const r = host.upsertItem({ id: idOf(it.id), type: it.type, deck: it.deck, fields, tags: it.tags ?? [], source: it.source ?? "", notes: it.notes ?? "", archived: !!it.archived }, { ord: base + i });
         report.items[r]++;
       } catch (e) {
-        report.errors.push(`${it?.id ?? `item #${i}`}: ${(e as Error).message}`);
+        report.errors.push(`${it.id}: ${(e as Error).message}`);
       }
     });
     if (report.errors.length) throw new EtudeError(`import failed:\n${report.errors.join("\n")}`);
   };
   try {
-    host.db.tx(() => {
+    if (opts.dryRun) host.db.dryRunTx(run);
+    else host.db.tx(() => {
+      // Pack writes only append or carry existing card rows. Count the new rowids once, including type changes.
+      const last = host.db.get<{ id: number }>("SELECT COALESCE(MAX(id), 0) AS id FROM cards")!.id;
       run();
-      if (opts.dryRun) throw new DryRun();
+      report.cardsCreated = host.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM cards WHERE id > ?", last)!.n;
     });
   } catch (e) {
-    if (!(e instanceof DryRun)) throw e;
+    for (const path of addedMedia) rmSync(path, { force: true });
+    throw e;
   }
   return report;
 }
@@ -224,7 +353,7 @@ export function importAnki(host: PackHost, source: string | Buffer, opts: { dryR
   const scheduling = opts.scheduling !== false;
   const prefix = opts.deckPrefix?.trim();
   if (prefix && !/^[\w .:&/-]+$/.test(prefix)) throw new EtudeError(`invalid deck prefix "${prefix}"`);
-  const plan = convertCollection(collection, { deckPrefix: prefix || undefined, scheduling, media: pkg.media });
+  const plan = convertCollection(collection, { deckPrefix: prefix || undefined, scheduling, media: pkg.media, dayStartHour: host.dayStartHour() });
 
   const report = {
     format: pkg.format,
@@ -275,8 +404,9 @@ export function importAnki(host: PackHost, source: string | Buffer, opts: { dryR
       host.updateDeck(d.name, patch);
       report.decks++;
     }
+    const base = (host.db.get("SELECT COALESCE(MAX(ord), 0) AS n FROM items")!.n as number) + 1;
     plan.items.forEach((it, i) => {
-      const r = host.upsertItem({ id: it.id, type: it.type, deck: it.deck, fields: it.fields, tags: it.tags, source: it.source }, { ord: i + 1 });
+      const r = host.upsertItem({ id: it.id, type: it.type, deck: it.deck, fields: it.fields, tags: it.tags, source: it.source }, { ord: base + i });
       report.items[r]++;
       for (const card of cardsByItem.get(it.id) ?? []) {
         const row = host.db.get<{ id: number; reviewed: number }>(
@@ -324,22 +454,41 @@ export function importAnki(host: PackHost, source: string | Buffer, opts: { dryR
     });
   };
 
+  // SQLite can't roll files back. Keep replaced files beside the import until the database commits.
+  let staging: string | undefined;
+  const undo: (() => void)[] = [];
   try {
-    host.db.tx(() => {
+    host.db[opts.dryRun ? "dryRunTx" : "tx"](() => {
       run();
-      if (opts.dryRun) throw new DryRun();
+      if (!opts.dryRun && plan.media.length) {
+        const dir = join(host.mediaDir, "anki");
+        mkdirSync(dir, { recursive: true });
+        if (!lstatSync(dir).isDirectory()) throw new EtudeError("the Anki media folder must be a directory");
+        staging = mkdtempSync(join(dir, ".import-"));
+      }
+      for (const m of plan.media) {
+        const data = m.load();
+        report.media.bytes += data.length;
+        if (!staging) continue;
+        const file = join(host.mediaDir, m.target);
+        const temp = join(staging, "next");
+        writeFileSync(temp, data);
+        if (existsSync(file)) {
+          if (!lstatSync(file).isFile()) throw new EtudeError(`can't replace Anki media "${m.name}"`);
+          const backup = join(staging, String(undo.length));
+          renameSync(file, backup);
+          undo.push(() => renameSync(backup, file));
+        } else undo.push(() => rmSync(file, { force: true }));
+        renameSync(temp, file);
+      }
     });
+    undo.length = 0;
   } catch (e) {
-    if (!(e instanceof DryRun)) throw e;
-  }
-  // Files aren't part of the transaction, so a dry run writes none.
-  if (!opts.dryRun) {
-    mkdirSync(join(host.mediaDir, "anki"), { recursive: true });
-    for (const m of plan.media) {
-      const data = m.load();
-      writeFileSync(join(host.mediaDir, m.target), data);
-      report.media.bytes += data.length;
-    }
+    for (const restore of undo.reverse()) restore();
+    undo.length = 0;
+    throw e;
+  } finally {
+    if (staging && !undo.length) rmSync(staging, { recursive: true, force: true });
   }
   return report;
 }
@@ -350,7 +499,8 @@ export function importAnki(host: PackHost, source: string | Buffer, opts: { dryR
  * devices through Sync. Records from before item ids were kept fall back to the decks they installed.
  */
 export function paidContent(db: Db): { items: Set<string>; types: Set<string> } {
-  const installed = db.setting<{ installed?: Record<string, any> }>("market", {}).installed ?? {};
+  type Installed = { kind: string; items?: string[]; ids?: string[]; types?: string[] };
+  const installed = db.setting<{ installed?: Record<string, Installed> }>("market", {}).installed ?? {};
   const items = new Set<string>();
   const types = new Set<string>();
   for (const [id, rec] of Object.entries(installed)) {
@@ -358,8 +508,9 @@ export function paidContent(db: Db): { items: Set<string>; types: Set<string> } 
     if (Array.isArray(rec.items)) for (const x of rec.items) items.add(String(x));
     else
       for (const top of rec.ids ?? []) {
-        const escaped = String(top).replace(/[\\%_]/g, "\\$&");
-        for (const r of db.all("SELECT i.id FROM items i JOIN decks d ON d.id = i.deck_id WHERE d.name = ? OR d.name LIKE ? ESCAPE '\\'", top, `${escaped}::%`)) items.add(r.id as string);
+        const name = String(top);
+        const prefix = `${name}::`;
+        for (const r of db.all("SELECT i.id FROM items i JOIN decks d ON d.id = i.deck_id WHERE d.name = ? OR substr(d.name, 1, length(?)) = ?", name, prefix, prefix)) items.add(r.id as string);
       }
     for (const t of rec.types ?? []) types.add(String(t));
   }
@@ -368,11 +519,13 @@ export function paidContent(db: Db): { items: Set<string>; types: Set<string> } 
   return { items, types };
 }
 
-export function exportPack(host: PackHost, scope: StudyScope & { name?: string } = {}) {
+export function exportPack(host: PackHost, scope: StudyScope & { name?: string; includeMedia?: boolean } = {}) {
   const { where, params } = host.scopeWhere(scope);
   const paid = paidContent(host.db);
+  // A type can currently generate zero faces. Only a card search requires a matching card.
+  const cardJoin = scope.query?.trim() ? "JOIN" : "LEFT JOIN";
   const all = host.db.all(
-    `SELECT DISTINCT i.*, d.name AS deck FROM cards c JOIN items i ON i.id = c.item_id JOIN decks d ON d.id = i.deck_id WHERE ${where.replace("c.suspended = 0", "1")} ORDER BY i.ord`,
+    `SELECT DISTINCT i.*, d.name AS deck FROM items i JOIN decks d ON d.id = i.deck_id ${cardJoin} cards c ON i.id = c.item_id WHERE ${where.replace("c.suspended = 0", "1")} ORDER BY i.ord`,
     ...params,
   );
   const items = all.filter((i) => !paid.items.has(i.id));
@@ -393,6 +546,7 @@ export function exportPack(host: PackHost, scope: StudyScope & { name?: string }
     ),
   );
   const schedulers = host.db.all("SELECT id, def FROM schedulers WHERE builtin = 0").filter((r) => schedulerIds.has(r.id)).map((r) => parse(r.def, {}));
+  const { files, attach } = packMedia(host.mediaDir, scope.includeMedia !== false);
   const tagSet = new Set(items.flatMap((i) => parse<string[]>(i.tags, [])));
   const tags = host.db.all("SELECT * FROM tag_meta").filter((t) => tagSet.has(t.tag) && (t.instructions || t.description));
   return {
@@ -400,12 +554,22 @@ export function exportPack(host: PackHost, scope: StudyScope & { name?: string }
     name: scope.name ?? scope.deck ?? "Etude export",
     exported: iso(),
     presets: [...presetIds].map((id) => host.preset(id)),
-    decks: decks.map((d) => ({ name: d.name, ...(d.presetId ? { preset: d.presetId } : {}), ...(Object.keys(d.config).length ? { config: d.config } : {}), description: d.description, instructions: d.instructions })),
+    decks: decks.map((d) => ({ name: d.name, ...(d.presetId ? { preset: d.presetId } : {}), ...(Object.keys(d.config).length ? { config: d.config } : {}), description: attach(d.description), instructions: d.instructions })),
     tags: tags.map((t) => ({ name: t.tag, instructions: t.instructions, description: t.description })),
     ...(schedulers.length ? { schedulers } : {}),
-    types: custom,
+    types: custom.map((type) => ({
+      ...type,
+      ...(type.prepare && { prepare: attach(type.prepare) }),
+      template: {
+        ...type.template,
+        html: attach(type.template.html),
+        ...(type.template.css && { css: attach(type.template.css) }),
+        ...(type.template.js && { js: attach(type.template.js) }),
+      },
+    })),
     // Items of decks bought on the Market are left out; the count says so.
     ...(withheld ? { meta: { withheld: { paidItems: withheld } } } : {}),
-    items: items.map((i) => ({ id: i.id, type: i.type, deck: i.deck, tags: parse(i.tags, []), fields: parse(i.fields, {}), source: i.source, notes: i.notes, ...(i.archived ? { archived: true } : {}) })),
+    items: items.map((i) => ({ id: i.id, type: i.type, deck: i.deck, tags: parse(i.tags, []), fields: parse(attach(i.fields), {}), source: attach(i.source), notes: attach(i.notes), ...(i.archived ? { archived: true } : {}) })),
+    ...(Object.keys(files).length ? { mediaFiles: files } : {}),
   };
 }

@@ -1,4 +1,16 @@
 // Client for the in-app assistant: conversations, attachments, and the streamed turn.
+import type { LocalAgentDiscovery } from "../../../src/core/acp-agents.ts";
+import type {
+  QuestionField,
+  QuestionOption,
+  QuestionPrompt,
+  QuestionResponse,
+  QuestionValue,
+} from "../../../src/core/agent-questions.ts";
+import { useCallback, useEffect, useState } from "react";
+
+export type { QuestionField, QuestionOption, QuestionPrompt, QuestionResponse, QuestionValue };
+import { onWindowWake } from "@/lib/focus-wake";
 import { apiToken, etudeFetch, isLocal } from "./transport";
 import { safeJsonParse } from "./http";
 import { translateApiError } from "./i18n";
@@ -56,7 +68,10 @@ export interface ToolItem {
   lookup?: boolean;
   /** An external agent asking permission: its own choices. */
   options?: { id: string; name: string; kind: string }[];
+  /** An interactive question waiting for the user's answer. */
+  question?: QuestionPrompt;
   chose?: string;
+  skipped?: boolean;
   /** Files the step changed. */
   diffs?: FileDiff[];
 }
@@ -65,7 +80,7 @@ export type Item =
   | { type: "text"; text: string }
   | ToolItem
   | { type: "ui"; action: string; path?: string }
-  | { type: "thought"; text: string; ms: number }
+  | { type: "thought"; text: string; ms: number; deferred?: boolean }
   | { type: "steer"; text: string; attachments?: Attachment[] }
   | { type: "plan"; entries: PlanEntry[] };
 
@@ -118,6 +133,7 @@ export function btwQuestion(text: string): string | null {
 export interface AssistantContent {
   text: string;
   items: Item[];
+  deferredWork?: boolean;
   model: string;
   ms: number;
   error?: string;
@@ -219,8 +235,13 @@ function agentHttpError(res: Response, data: AgentErrorData | null): Error {
   return Object.assign(new Error(translateApiError(message, code)), code ? { code } : {}, data?.provider ? { provider: data.provider } : {});
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await etudeFetch(path, { method, headers: headers(body !== undefined || method !== "GET"), body: body !== undefined ? JSON.stringify(body) : method !== "GET" ? "{}" : undefined });
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await etudeFetch(path, {
+    method,
+    headers: headers(body !== undefined || method !== "GET"),
+    body: body !== undefined ? JSON.stringify(body) : method !== "GET" ? "{}" : undefined,
+    ...(signal ? { signal } : {}),
+  });
   const text = await res.text();
   const data = safeJsonParse<T & AgentErrorData>(text);
   if (!res.ok) throw agentHttpError(res, data);
@@ -229,20 +250,80 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 const enc = encodeURIComponent;
 type ConvListResponse = { conversations: Conversation[]; running: string[]; background?: string[] };
-let listInflight: Promise<ConvListResponse> | null = null;
+type ConversationRequest = Promise<ConvListResponse> & { readonly startedAtGen: number };
+let listInflight: ConversationRequest | null = null;
+let chatGeneration = 0;
+export const nextChatGeneration = () => ++chatGeneration;
+
+export interface AgentTarget {
+  conversation?: string | null;
+  profile?: string | null;
+  model?: string | null;
+  harness?: string | null;
+}
+
+export interface AgentReadiness {
+  status: "loading" | "off" | "unconfigured" | "ready" | "unavailable" | "error";
+  reason?: string;
+}
+
+const readinessEvents = ["etude:ai-settings-changed", "etude:ai-keys-changed", "etude:ai-consent", "etude:agent-profiles"];
+
+/** A null target defers the check (e.g. until a restored conversation loads); {} checks the default assistant. */
+export function useAgentReadiness(target: AgentTarget | null = {}) {
+  const params = new URLSearchParams();
+  for (const key of ["conversation", "profile", "model", "harness"] as const) {
+    const value = target?.[key];
+    if (value) params.set(key, value);
+  }
+  const query = target === null ? null : params.toString();
+  const [revision, setRevision] = useState(0);
+  const retry = useCallback(() => setRevision((n) => n + 1), []);
+  const [result, setResult] = useState<{ query: string; revision: number; value: AgentReadiness }>();
+  useEffect(() => {
+    if (query === null) return;
+    let current: AbortController | undefined;
+    const check = () => {
+      current?.abort();
+      const ctl = (current = new AbortController());
+      const save = (value: AgentReadiness) => {
+        if (!ctl.signal.aborted) setResult({ query, revision, value });
+      };
+      void call<AgentReadiness>("GET", `/api/agent/readiness${query ? `?${query}` : ""}`, undefined, ctl.signal)
+        .then((r) => save(["off", "unconfigured", "ready", "unavailable", "error"].includes(r?.status) ? r : { status: "error" }))
+        .catch(() => save({ status: "error" }));
+    };
+    check();
+    // Revalidate silently on external window focus, but revoke the previous result immediately for policy changes.
+    const offWake = onWindowWake(check, { cooldownMs: 1500 });
+    for (const event of readinessEvents) window.addEventListener(event, retry);
+    return () => {
+      current?.abort();
+      offWake();
+      for (const event of readinessEvents) window.removeEventListener(event, retry);
+    };
+  }, [query, revision, retry]);
+  // Never lend the last profile's permission to a different target for even one render.
+  const value: AgentReadiness = result && result.query === query && result.revision === revision ? result.value : { status: "loading" };
+  return { ...value, retry };
+}
 
 export const agentApi = {
+  hermes: (signal?: AbortSignal) => call<LocalAgentDiscovery>("GET", "/api/agent/hermes", undefined, signal),
   models: (force = false) => call<{ configured: boolean; default: string | null; groups: ModelGroup[] }>("GET", `/api/agent/models${force ? "?force=1" : ""}`),
   localProgress: (model?: string | null) => call<LocalProgress>("GET", `/api/agent/local-progress${model ? `?model=${enc(model)}` : ""}`),
   list: () => {
     if (listInflight) return listInflight;
-    const p = call<ConvListResponse>("GET", "/api/agent/conversations").finally(() => {
+    const startedAtGen = nextChatGeneration();
+    const p = Object.assign(call<ConvListResponse>("GET", "/api/agent/conversations").finally(() => {
       if (listInflight === p) listInflight = null;
-    });
+    }), { startedAtGen });
     listInflight = p;
     return p;
   },
-  get: (id: string) => call<Conversation & { messages: Message[]; running: string | null; tasks?: BackgroundTask[] }>("GET", `/api/agent/conversations/${enc(id)}`),
+  get: (id: string, compact = false) => call<Conversation & { messages: Message[]; running: string | null; tasks?: BackgroundTask[] }>("GET", `/api/agent/conversations/${enc(id)}${compact ? "?compact=1" : ""}`),
+  work: (conv: string, message: number, created: string, signal: AbortSignal) =>
+    call<{ items: (ToolItem | Extract<Item, { type: "thought" }> | null)[] }>("GET", `/api/agent/conversations/${enc(conv)}/messages/${message}/work?created=${enc(created)}`, undefined, signal),
   create: (model: string | null, profile?: string | null, cwd?: string | null) =>
     call<Conversation>("POST", "/api/agent/conversations", { model, ...(profile ? { profile } : {}), ...(cwd ? { cwd } : {}) }),
   /** `agentSession`: the chat's session in the agent's own history (Hermes), deleted with it or why not. */
@@ -253,10 +334,14 @@ export const agentApi = {
   pin: (id: string, pinned: boolean) => call<Conversation>("PATCH", `/api/agent/conversations/${enc(id)}`, { pinned }),
   search: (q: string) => call<{ results: { id: string; snippet: string; role: "title" | "user" | "assistant" }[] }>("GET", `/api/agent/conversations/search?q=${enc(q)}`),
   rename: (id: string, title: string) => call<Conversation>("PATCH", `/api/agent/conversations/${enc(id)}`, { title }),
-  controls: (conv: string | null, profile: string, warm = false, harness?: string) => call<ChatControls>("GET", `/api/agent/controls?${conv ? `conv=${enc(conv)}` : `profile=${enc(profile)}`}${warm ? "&warm=1" : ""}${harness ? `&harness=${enc(harness)}` : ""}`),
-  refreshControls: (conv: string | null, profile: string) => call<ChatControls>("POST", `/api/agent/controls/refresh?${conv ? `conv=${enc(conv)}` : `profile=${enc(profile)}`}`),
+  controls: (conv: string | null, profile: string, warm = false, harness?: string, signal?: AbortSignal) =>
+    call<ChatControls>("GET", `/api/agent/controls?${conv ? `conv=${enc(conv)}` : `profile=${enc(profile)}`}${warm ? "&warm=1" : ""}${harness ? `&harness=${enc(harness)}` : ""}`, undefined, signal),
+  refreshControls: (conv: string | null, profile: string, harness?: string) =>
+    call<ChatControls>("POST", `/api/agent/controls/refresh?${conv ? `conv=${enc(conv)}` : `profile=${enc(profile)}`}${!conv && harness ? `&harness=${enc(harness)}` : ""}`),
   setControl: (conv: string, id: string, value: string, confirmed = false) => call<ChatControls>("PUT", `/api/agent/conversations/${enc(conv)}/controls/${enc(id)}`, { value, ...(confirmed ? { confirmed } : {}) }),
   confirm: (turn: string, callId: string, allow: boolean, optionId?: string) => call("POST", `/api/agent/turns/${enc(turn)}/confirm`, { callId, allow, ...(optionId ? { optionId } : {}) }),
+  answerQuestion: (turn: string, callId: string, response: QuestionResponse) =>
+    call("POST", `/api/agent/turns/${enc(turn)}/answer`, { callId, ...response }),
   look: (turn: string, callId: string, r: { text?: string; image?: string; width?: number; height?: number; error?: string }) => call("POST", `/api/agent/turns/${enc(turn)}/look`, { callId, ...r }),
   stop: (turn: string) => call("POST", `/api/agent/turns/${enc(turn)}/stop`, {}),
   /** /btw: a side chat beside `conv`, asked `text` right away; follow its turn like any running one. */

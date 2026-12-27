@@ -79,6 +79,8 @@ export interface AgentProfile {
   banner: string | null;
   /** Free text in the user's words. Empty: Minimi's usual personality, or a plain friendly assistant. */
   personality: string;
+  /** Optional: appends Etude's bundled `etude-tutor` tutoring skill to this profile's prompt/context. Omitted when false. */
+  tutor?: boolean;
   brain: AgentBrain;
 }
 
@@ -266,6 +268,10 @@ export function checkProfile(raw: unknown, at = "profile"): Omit<AgentProfile, "
     if (t.length > PROFILE_PERSONALITY_MAX) fail(`${at}.personality is too long (at most ${PROFILE_PERSONALITY_MAX} characters)`);
     out.personality = t;
   }
+  if (p.tutor !== undefined) {
+    if (typeof p.tutor !== "boolean") fail(`${at}.tutor must be true or false`);
+    if (p.tutor) out.tutor = true;
+  }
   return out;
 }
 
@@ -283,10 +289,11 @@ export function checkProfiles(raw: unknown): (Omit<AgentProfile, "personality"> 
     seen.add(c.id);
     return c;
   });
-  if (list.length > PROFILES_MAX) fail(`at most ${PROFILES_MAX} agents`);
   const mi = list.findIndex((p) => p.id === MINIMI_PROFILE_ID);
   const minimi = mi >= 0 ? list.splice(mi, 1)[0] : { ...MINIMI_PROFILE, personality: undefined };
-  return [minimi, ...list];
+  const profiles = [minimi, ...list];
+  if (profiles.length > PROFILES_MAX) fail(`at most ${PROFILES_MAX} agents`);
+  return profiles;
 }
 
 /** One line about the brain, for lists. */

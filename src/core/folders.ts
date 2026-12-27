@@ -2,7 +2,7 @@
 // collection, and a file changed here is the file on disk. Desktop and `etude serve` only (a browser has no disk).
 // Entries look like notes to the app, with ids that say where they are: "fs:<folder id>/<path inside it>".
 // A file keeps the format it has. Markdown and text are edited as text; an .html file is a web file, shown live;
-// a .etude file is one of Etude's own kinds kept as a file (PAGE_EXT below): a page, a canvas or a kanban board.
+// a .etude file is one of Etude's own kinds kept as a file (PAGE_EXT below): a page, a canvas, a kanban board or a database.
 import fs from "node:fs";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
@@ -12,6 +12,9 @@ import type { Db } from "./db.ts";
 import { EtudeError } from "./errors.ts";
 import { checkDoc, checkScene, docText, emptyScene, normalizeLook, type CanvasScene, type DocNode, type Note, type NoteLook, type NoteSummary } from "./notes.ts";
 import { boardText, checkBoard, emptyBoard, type KanbanBoard } from "./kanban.ts";
+import { checkDatabase, databaseText, emptyDatabase, rowTitle, type DatabaseDoc, type DatabaseStarter } from "./database.ts";
+import { movedDatabaseReferences, prepareDatabase, type MirrorDatabase } from "./database-relations.ts";
+import { databaseTasks } from "./agenda.ts";
 import { isTextFile } from "./text-files.ts";
 
 export const FS_PREFIX = "fs:";
@@ -52,8 +55,8 @@ const PAGE = /\.etude$/i;
 const PAGE_FORMAT = 1;
 /** Extensions a title leaves out, and a new name keeps. */
 const TITLED = /\.(md|markdown|etude)$/i;
-export type NativeKind = "page" | "canvas" | "kanban";
-const NATIVE: NativeKind[] = ["page", "canvas", "kanban"];
+export type NativeKind = "page" | "canvas" | "kanban" | "database";
+const NATIVE: NativeKind[] = ["page", "canvas", "kanban", "database"];
 export interface PageFile {
   /** The title the user gave the page (its name on disk is apart; null when none was given). */
   title?: string | null;
@@ -73,10 +76,11 @@ export interface NativeFile {
   scene?: CanvasScene;
   /** A kanban board's. */
   board?: KanbanBoard;
+  database?: DatabaseDoc;
 }
 /** What goes in the file: readable, the kind said first, the same bytes for the same note. */
 export function nativeToText(f: NativeFile): string {
-  const body = f.kind === "canvas" ? { scene: f.scene ?? emptyScene() } : f.kind === "kanban" ? { board: f.board ?? emptyBoard() } : { doc: f.doc ?? { type: "doc", content: [] } };
+  const body = f.kind === "database" ? { database: f.database ?? emptyDatabase() } : f.kind === "canvas" ? { scene: f.scene ?? emptyScene() } : f.kind === "kanban" ? { board: f.board ?? emptyBoard() } : { doc: f.doc ?? { type: "doc", content: [] } };
   return `${JSON.stringify({ etude: PAGE_FORMAT, kind: f.kind, ...(f.title ? { title: f.title } : {}), ...(f.icon ? { icon: f.icon } : {}), ...(Object.keys(f.look).length ? { look: f.look } : {}), ...body }, null, 1)}\n`;
 }
 /** Reads a .etude file. Throws when it isn't one this Etude can read. */
@@ -93,6 +97,7 @@ export function nativeFromText(text: string): NativeFile {
   if (!NATIVE.includes(kind)) throw new EtudeError(`this Etude can't open a "${String(v.kind).slice(0, 20)}" kept as a file yet`);
   const head = { kind, title: cleanTitle(v.title), icon: typeof v.icon === "string" && v.icon ? v.icon : null, look: normalizeLook(v.look ?? {}) };
   if (kind === "canvas") return { ...head, scene: checkScene(v.scene ?? emptyScene()) };
+  if (kind === "database") return { ...head, database: checkDatabase(v.database, checkDoc) };
   if (kind === "kanban") return { ...head, board: checkBoard(v.board ?? emptyBoard(), checkDoc) };
   return { ...head, doc: checkDoc(v.doc ?? { type: "doc", content: [] }) };
 }
@@ -109,17 +114,32 @@ export function cleanTitle(v: unknown): string | null {
   const t = v.replace(/[\r\n]+/g, " ").trim().slice(0, 500);
   return t || null;
 }
+type PeekHead = { kind: NativeKind; pageTitle?: string };
+const PEEK_HEAD_CACHE_MAX = 2000;
+const peekHeadCache = new Map<string, { mtimeMs: number; size: number; ino: number; ctimeMs: number; value: PeekHead }>();
+
 /** Which kind a .etude file says it is, from its first bytes (the kind is written first), without reading it whole. */
-function peekHead(path: string): { kind: NativeKind; pageTitle?: string } {
+function peekHead(path: string, st?: fs.Stats | null): PeekHead {
+  const stat = st ?? statOrNull(path);
+  const ino = stat?.ino ?? 0;
+  const ctimeMs = stat?.ctimeMs ?? 0;
+  if (stat) {
+    const hit = peekHeadCache.get(path);
+    if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size && hit.ino === ino && hit.ctimeMs === ctimeMs) {
+      peekHeadCache.delete(path);
+      peekHeadCache.set(path, hit);
+      return hit.value;
+    }
+  }
   let fd: number | null = null;
   try {
     fd = fs.openSync(path, "r");
     const buf = Buffer.alloc(512);
     const n = fs.readSync(fd, buf, 0, 512, 0);
     const raw = buf.toString("utf8", 0, n);
-    const kind = (/"kind"\s*:\s*"(page|canvas|kanban)"/.exec(raw)?.[1] as NativeKind | undefined) ?? "page";
+    const kind = (/"kind"\s*:\s*"(page|canvas|kanban|database)"/.exec(raw)?.[1] as NativeKind | undefined) ?? "page";
     // Only inspect header keys before the body ("doc" / "scene" / "board") so nested block/card titles never match.
-    const bodyAt = raw.search(/"(?:doc|scene|board)"\s*:/);
+    const bodyAt = raw.search(/"(?:doc|scene|board|database)"\s*:/);
     const head = bodyAt >= 0 ? raw.slice(0, bodyAt) : raw;
     const tm = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(head);
     let pageTitle: string | undefined;
@@ -129,7 +149,13 @@ function peekHead(path: string): { kind: NativeKind; pageTitle?: string } {
         if (typeof parsed === "string" && parsed.trim()) pageTitle = parsed.trim();
       } catch {}
     }
-    return pageTitle ? { kind, pageTitle } : { kind };
+    const value: PeekHead = pageTitle ? { kind, pageTitle } : { kind };
+    if (stat) {
+      if (peekHeadCache.has(path)) peekHeadCache.delete(path);
+      else if (peekHeadCache.size >= PEEK_HEAD_CACHE_MAX) peekHeadCache.delete(peekHeadCache.keys().next().value!);
+      peekHeadCache.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, ino, ctimeMs, value });
+    }
+    return value;
   } catch {
     return { kind: "page" };
   } finally {
@@ -203,6 +229,7 @@ const SKIP_NAMES = new Set(["Thumbs.db", "desktop.ini", ".DS_Store"]);
 /** Never walked when looking for a file by name or by its words. */
 export const HEAVY = ["node_modules", "__pycache__"];
 const EMPTY_DOC = { type: "doc", content: [] };
+const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const iso = (ms: number) => new Date(Math.round(ms)).toISOString();
 const parentRel = (rel: string) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -225,16 +252,16 @@ const isCrlf = (text: string) => text.includes("\r\n") && !/(^|[^\r])\n/.test(te
 
 /** A title as a name every disk (and Obsidian) takes: no slashes, colons or control characters, no leading dot. */
 export function diskName(title: string, fallback = "Untitled"): string {
-  let n = String(title ?? "")
+  const n = String(title ?? "")
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s*:\s+/g, " - ")
     .replace(/[\\/:*?"<>|]/g, "-")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/^\.+/, "_")
-    .replace(/[. ]+$/, "");
-  while (new TextEncoder().encode(n).length > 180) n = n.slice(0, -1).trimEnd();
-  return n || fallback;
+    .replace(/^\.+/, "_");
+  // encodeInto stops at a whole code point, even when an emoji straddles the byte limit.
+  const { read } = new TextEncoder().encodeInto(n, new Uint8Array(180));
+  return n.slice(0, read).replace(/[. ]+$/, "") || fallback;
 }
 
 /** A file or folder name the disk takes. */
@@ -246,18 +273,38 @@ function cleanName(raw: unknown, what = "name"): string {
   return name;
 }
 
+interface FoldersCtx {
+  all: LocalFolder[];
+  byId: Map<string, LocalFolder>;
+  realRoots: Map<string, string>;
+  arranged?: Set<string>;
+  dirStats?: Map<string, fs.Stats | null>;
+  resolved?: Map<string, string>;
+}
+
 export class Folders {
+  mirrorDatabase?: MirrorDatabase;
+  databaseMoved?: (from: string, to: string) => void;
   private readonly db: Db;
   private readonly mediaDir: string;
   private ready = false;
-  /** Set by the collection: how Sync stands for a path (src/core/sync/folder-files.ts), and a say before a folder closes. */
+  private cachedOrderStamp: { dbStamp: string; stamp: string } | null = null;
+  /** Set by the collection: how Sync stands for a path (src/core/sync/folder-files.ts), and guards before close or move. */
   syncState: ((id: string) => "root" | "inside" | null) | null = null;
   beforeClose: ((folderId: string) => void) | null = null;
+  beforeMove: ((from: string, toDir: string) => void) | null = null;
   /** Told when a file or folder was renamed or moved from here (`to` null: to the trash), so a synced folder's place follows it. */
   afterMove: ((from: string, to: string | null) => void) | null = null;
   private names = new Map<string, { at: number; files: string[]; partial: boolean; building?: Promise<void>; drop?: ReturnType<typeof setTimeout> }>();
 
-  private dropNames(folderId: string) {
+  private agendaFiles = new Map<string, { at: number; files: Map<string, { mtime: number; items: ReturnType<typeof databaseTasks> }> }>();
+  private pendingAgendaRefresh = new Set<string>();
+  private agendaGen = new Map<string, number>();
+
+  /** Also called after folder take writes native files directly. */
+  dropNames(folderId: string) {
+    this.agendaFiles.delete(folderId);
+    this.agendaGen.set(folderId, (this.agendaGen.get(folderId) ?? 0) + 1);
     const c = this.names.get(folderId);
     if (c?.drop) clearTimeout(c.drop);
     this.names.delete(folderId);
@@ -278,7 +325,7 @@ export class Folders {
     this.db.sql.exec(`CREATE TABLE IF NOT EXISTS local_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, host TEXT NOT NULL DEFAULT '', trash TEXT NOT NULL DEFAULT '.trash', hidden INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS local_marks (id TEXT PRIMARY KEY, pinned TEXT, opened TEXT);
       CREATE TABLE IF NOT EXISTS local_order (dir TEXT PRIMARY KEY, names TEXT NOT NULL);`);
-    this.ready = true;
+    this.db.afterCommit(() => { this.ready = true; }, this);
   }
 
   // ---------------------------------------------------------------- the folders
@@ -362,28 +409,39 @@ export class Folders {
 
   // ---------------------------------------------------------------- where things are
 
+  private makeCtx(): FoldersCtx {
+    const all = this.list();
+    return { all, byId: new Map(all.map((f) => [f.id, f])), realRoots: new Map() };
+  }
+
+  private arrangedSet(ctx?: Pick<FoldersCtx, "arranged">): Set<string> {
+    if (ctx?.arranged) return ctx.arranged;
+    const set = new Set(this.db.all("SELECT dir FROM local_order").map((r) => String(r.dir)));
+    if (ctx) ctx.arranged = set;
+    return set;
+  }
+
   /**
    * A note id as a place on disk. Refuses anything that would leave the folder, and anything under a name that
    * starts with a dot unless the folder shows those (so .git or .env can't be read or written through an id made
    * up by hand). `inner` is for the app's own moves into and out of the trash.
    */
-  private at(id: string, inner = false): { folder: LocalFolder; rel: string; full: string } {
+  private at(
+    id: string,
+    inner = false,
+    ctx?: FoldersCtx,
+  ): { folder: LocalFolder; rel: string; full: string } {
     if (!isFsId(id)) throw new EtudeError(`"${id}" isn't a file in a folder`, 404);
     const { folder: fid, rel: raw } = parseFsId(id);
-    const folder = this.folder(fid);
+    const folder = ctx ? ctx.byId.get(fid) : this.folder(fid);
+    if (!folder) throw new EtudeError(`no folder "${fid}" is open in the Notebook`, 404);
     if (folder.elsewhere) throw new EtudeError(`"${folder.name}" was opened on another computer`, 404);
     const parts = raw.split("/").filter((p) => p !== "" && p !== ".");
     if (parts.some((p) => p === ".." || p.includes("\0") || (sep === "\\" && p.includes("\\")))) throw new EtudeError("that path leaves the folder", 400);
     if (!inner && !folder.hidden && parts.some((p) => p.startsWith("."))) throw new EtudeError(`"${folder.name}" doesn't show names that start with a dot`, 404);
     const root = resolve(folder.path);
     const full = resolve(root, ...parts);
-    const realRoot = (() => {
-      try {
-        return fs.realpathSync(root);
-      } catch {
-        return root;
-      }
-    })();
+    const realRoot = this.realRootOf(folder, ctx);
     const insideDir = (p: string, r: string) => p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
     if (!insideDir(full, root)) throw new EtudeError("that path leaves the folder", 400);
     // Symlink containment: resolve the deepest existing ancestor (and full itself if present) to ensure symlinks cannot escape root.
@@ -452,7 +510,7 @@ export class Folders {
     const dir = !rel || !!st?.isDirectory();
     const type: LocalType = dir ? "dir" : localType(name);
     const at = st ? st.mtimeMs : 0;
-    const head = !dir && type === "etude" && st ? peekHead(rel ? join(resolve(folder.path), ...rel.split("/")) : folder.path) : null;
+    const head = !dir && type === "etude" && st ? peekHead(rel ? join(resolve(folder.path), ...rel.split("/")) : folder.path, st) : null;
     return {
       id: fsId(folder.id, rel),
       kind: dir ? "folder" : type === "pdf" ? "pdf" : type === "web" ? "web" : type === "etude" ? (head?.kind ?? "page") : "file",
@@ -480,7 +538,7 @@ export class Folders {
     };
   }
 
-  private withMarks<T extends LocalSummary>(rows: T[]): T[] {
+  private withMarks<T extends LocalSummary>(rows: T[], ctx?: { arranged?: Set<string> }): T[] {
     const m = this.marks(rows.map((r) => r.id));
     for (const r of rows) {
       const k = m.get(r.id);
@@ -489,7 +547,7 @@ export class Folders {
       if (synced) r.local.synced = synced;
     }
     if (rows.some((r) => r.local.type === "dir")) {
-      const arranged = new Set(this.db.all("SELECT dir FROM local_order").map((r) => String(r.dir)));
+      const arranged = this.arrangedSet(ctx);
       for (const r of rows) if (r.local.type === "dir" && arranged.has(r.id)) r.local.arranged = true;
     }
     return rows;
@@ -502,30 +560,118 @@ export class Folders {
   }
 
   /** The open folders as the tree's top rows. */
-  roots(): LocalSummary[] {
+  roots(ctx?: FoldersCtx): LocalSummary[] {
+    const all = ctx?.all ?? this.list();
     return this.withMarks(
-      this.list().map((f, i) => {
+      all.map((f, i) => {
         const st = f.missing ? null : statOrNull(f.path);
-        return this.row(f, "", st, 1_000_000 + i, st ? this.count(f, f.path) : 0);
+        return this.row(f, "", st, 1_000_000 + i, st ? this.count(f, f.path, this.realRootOf(f, ctx)) : 0);
       }),
+      ctx,
     );
   }
 
-  private count(folder: LocalFolder, full: string): number {
+  private realRootOf(folder: LocalFolder, ctx?: { realRoots: Map<string, string> }): string {
+    const cached = ctx?.realRoots.get(folder.id);
+    if (cached !== undefined) return cached;
+    const root = resolve(folder.path);
+    let real: string;
     try {
-      return fs.readdirSync(full).filter((n) => this.shown(folder, String(n))).length;
+      real = fs.realpathSync(root);
+    } catch {
+      real = root;
+    }
+    ctx?.realRoots.set(folder.id, real);
+    return real;
+  }
+
+  private withinRoot(entryPath: string, realRoot: string): boolean {
+    try {
+      const real = fs.realpathSync(entryPath);
+      return real === realRoot || real.startsWith(realRoot.endsWith(sep) ? realRoot : realRoot + sep);
+    } catch {
+      return false;
+    }
+  }
+
+  private count(folder: LocalFolder, full: string, realRoot?: string): number {
+    try {
+      const resolvedRoot = realRoot ?? this.realRootOf(folder);
+      let n = 0;
+      for (const d of fs.readdirSync(full, { withFileTypes: true })) {
+        const name = String(d.name);
+        if (!this.shown(folder, name)) continue;
+        if (d.isSymbolicLink() && !this.withinRoot(join(full, name), resolvedRoot)) continue;
+        n++;
+      }
+      return n;
     } catch {
       return 0;
     }
   }
 
   /** What's right inside a folder: folders first, then files, by name. */
-  children(dirId: string): LocalSummary[] {
-    const { folder, rel, full } = this.at(dirId);
-    const kept = this.listed(folder, rel, full).slice(0, MAX_ENTRIES);
-    // Counting what's inside each folder costs a read apiece: skipped in a folder of very many folders (-1 = not counted).
-    const counted = kept.filter((x) => x.dir).length <= 300;
-    return this.withMarks(kept.map((x, i) => this.row(folder, rel ? `${rel}/${x.name}` : x.name, x.st, i, x.dir ? (counted ? this.count(folder, join(full, x.name)) : -1) : 0)));
+  children(
+    dirId: string,
+    opts?: { countChildren?: boolean; forMove?: boolean; ctx?: FoldersCtx },
+  ): LocalSummary[] {
+    const ctx = opts?.ctx;
+    const { folder, rel, full } = this.at(dirId, false, ctx);
+    ctx?.resolved?.set(dirId, full);
+    const listed = this.listed(folder, rel, full, ctx);
+    const kept = opts?.forMove ? listed : listed.slice(0, MAX_ENTRIES);
+    if (opts?.forMove) {
+      // A move trashes the entire directory, including anything absent from the sidebar.
+      const included = new Set(listed.map((x) => x.name));
+      if (fs.readdirSync(full).some((name) => !SKIP_NAMES.has(name) && !included.has(name))) {
+        throw new EtudeError(`"${rel}" contains hidden or unlisted files: move its visible files separately`);
+      }
+    }
+    const realRoot = this.realRootOf(folder, ctx);
+    // Counting what's inside each folder costs a read apiece: skipped in batch tree fetches or very large folders (-1 = not counted).
+    const counted = opts?.countChildren !== false && kept.filter((x) => x.dir).length <= 300;
+    return this.withMarks(
+      kept.map((x, i) => this.row(folder, rel ? `${rel}/${x.name}` : x.name, x.st, i, x.dir ? (counted ? this.count(folder, join(full, x.name), realRoot) : -1) : 0)),
+      ctx,
+    );
+  }
+
+  /**
+   * Batch listing for the Notebook tree: resolves registered roots and realpaths once across all requested directories,
+   * roots, and stamps, and skips eager child-directory readdirs for unexpanded subdirectories.
+   */
+  entries(dirs: string[]): { roots: LocalSummary[]; dirs: Record<string, LocalSummary[] | null>; stamps: { roots: string; dirs: Record<string, string> } } {
+    const capped = dirs.slice(0, 500);
+    const ctx = this.makeCtx();
+    ctx.dirStats = new Map();
+    ctx.resolved = new Map();
+    const out: Record<string, LocalSummary[] | null> = {};
+    for (const d of capped) {
+      try {
+        out[d] = this.children(d, { countChildren: false, ctx });
+      } catch {
+        out[d] = null;
+      }
+    }
+    const roots = this.withMarks(
+      ctx.all.map((f, i) => {
+        const id = fsId(f.id);
+        const already = out[id];
+        const st = f.missing ? null : statOrNull(f.path);
+        ctx.dirStats!.set(id, st);
+        const children = already ? already.length : st ? this.count(f, f.path, this.realRootOf(f, ctx)) : 0;
+        return this.row(f, "", st, 1_000_000 + i, children);
+      }),
+      ctx,
+    );
+    // Fill exact child counts for any subdirectory that was already expanded in this same batch.
+    for (const list of Object.values(out)) {
+      if (!list) continue;
+      for (const r of list) {
+        if (r.local.type === "dir" && Array.isArray(out[r.id])) r.children = out[r.id]!.length;
+      }
+    }
+    return { roots, dirs: out, stamps: this.stamps(capped, ctx) };
   }
 
   /**
@@ -533,20 +679,33 @@ export class Folders {
    * order by hand (`arrange`). Then the names in that order come first, and anything it doesn't know (a file made
    * since) follows, by name.
    */
-  private listed(folder: LocalFolder, rel: string, full: string): { name: string; st: fs.Stats; dir: boolean }[] {
-    let names: string[];
+  private listed(
+    folder: LocalFolder,
+    rel: string,
+    full: string,
+    ctx?: Pick<FoldersCtx, "realRoots" | "dirStats">,
+  ): { name: string; st: fs.Stats; dir: boolean }[] {
+    let entries: fs.Dirent[];
     try {
-      names = fs.readdirSync(full).map(String);
+      entries = fs.readdirSync(full, { withFileTypes: true });
     } catch (e) {
       throw new EtudeError(`can't read ${rel || folder.name}: ${reason(e)}`, 404);
     }
+    const realRoot = this.realRootOf(folder, ctx);
     const found: { name: string; st: fs.Stats; dir: boolean }[] = [];
-    for (const name of names) {
+    for (const d of entries) {
+      const name = String(d.name);
       if (!this.shown(folder, name)) continue;
-      const st = statOrNull(join(full, name));
-      if (st) found.push({ name, st, dir: st.isDirectory() });
+      const entryPath = join(full, name);
+      if (d.isSymbolicLink() && !this.withinRoot(entryPath, realRoot)) continue;
+      const st = statOrNull(entryPath);
+      if (st) {
+        const dir = st.isDirectory();
+        if (dir && ctx?.dirStats) ctx.dirStats.set(fsId(folder.id, rel ? `${rel}/${name}` : name), st);
+        found.push({ name, st, dir });
+      }
     }
-    found.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) || (a.name < b.name ? -1 : 1));
+    found.sort((a, b) => Number(b.dir) - Number(a.dir) || NAME_COLLATOR.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const order = this.orderOf(fsId(folder.id, rel));
     if (!order) return found;
     const place = new Map(order.map((n, i) => [n, i]));
@@ -588,9 +747,13 @@ export class Folders {
   orderStamp(): string {
     if (!HERE) return "";
     this.schema();
+    const dbStamp = this.db.changeStamp();
+    if (this.cachedOrderStamp && this.cachedOrderStamp.dbStamp === dbStamp) return this.cachedOrderStamp.stamp;
     let h = 5381;
     for (const r of this.db.all("SELECT dir, names FROM local_order ORDER BY dir")) for (const ch of `${r.dir}\n${r.names}\n`) h = ((h << 5) + h + ch.charCodeAt(0)) | 0;
-    return String(h >>> 0);
+    const stamp = String(h >>> 0);
+    this.cachedOrderStamp = { dbStamp, stamp };
+    return stamp;
   }
   /** Back to the order of the names. */
   sortByName(dirId: string): LocalSummary {
@@ -646,7 +809,7 @@ export class Folders {
   get(id: string): LocalNote {
     const { full } = this.at(id);
     const row = this.summary(id);
-    const base = { ...row, doc: EMPTY_DOC, text: "", scene: null, file: null, board: null };
+    const base = { ...row, doc: EMPTY_DOC, text: "", scene: null, file: null, board: null, database: null };
     if (row.kind === "folder") return { ...base, content: null, src: null };
     const src = `/api/folders/raw?id=${encodeURIComponent(id)}`;
     const local = { ...row.local };
@@ -660,6 +823,7 @@ export class Folders {
         if (f.title) local.pageTitle = f.title;
         const head = { ...base, kind: f.kind, local, icon: f.icon, look: f.look, content: null, src };
         if (f.kind === "canvas") return { ...head, scene: f.scene!, empty: !f.scene!.elements.length };
+        if (f.kind === "database") return { ...head, database: f.database!, text: databaseText(f.database!, docText), empty: !f.database!.rows.length };
         if (f.kind === "kanban") return { ...head, board: f.board!, text: boardText(f.board!, docText), empty: !Object.keys(f.board!.cards).length };
         return { ...head, doc: f.doc!, text: docText(f.doc!), empty: !(f.doc!.content ?? []).length };
       } catch (e) {
@@ -688,17 +852,27 @@ export class Folders {
     if (!st) throw new EtudeError("that file is gone", 404);
     return { updated: iso(st.mtimeMs) };
   }
-  stamps(dirs: string[]): { roots: string; dirs: Record<string, string> } {
+  stamps(
+    dirs: string[],
+    ctx?: FoldersCtx,
+  ): { roots: string; dirs: Record<string, string> } {
+    const c = ctx ?? this.makeCtx();
     const out: Record<string, string> = {};
     for (const d of dirs.slice(0, 2000)) {
+      if (c.dirStats?.has(d)) {
+        const st = c.dirStats.get(d);
+        out[d] = st ? String(st.mtimeMs) : "gone";
+        continue;
+      }
       try {
-        const st = statOrNull(this.at(d).full);
+        const full = c.resolved?.get(d) ?? this.at(d, false, c).full;
+        const st = statOrNull(full);
         out[d] = st ? String(st.mtimeMs) : "gone";
       } catch {
         out[d] = "gone";
       }
     }
-    return { roots: this.list().map((f) => `${f.id}|${f.name}|${f.path}|${f.hidden}|${f.missing}`).join("\n"), dirs: out };
+    return { roots: c.all.map((f) => `${f.id}|${f.name}|${f.path}|${f.hidden}|${f.missing}`).join("\n"), dirs: out };
   }
 
   // ---------------------------------------------------------------- changing what's on disk
@@ -707,38 +881,39 @@ export class Folders {
    * Saves a file's text. With `base` (the `updated` the editor read), a file that changed on disk since is
    * refused with 409, so nothing written there by another program is lost. Line ends and a BOM stay as they were.
    */
-  write(id: string, content: unknown, opts: { base?: unknown } = {}): LocalNote {
+  write(id: string, content: unknown, opts: { base?: unknown; dryRun?: boolean } = {}): LocalNote {
     const { folder, rel, full } = this.at(id);
     if (typeof content !== "string") throw new EtudeError("a file's text is a string");
     const st = statOrNull(full);
     if (!st) throw new EtudeError(`no file at ${rel} in "${folder.name}"`, 404);
     if (st.isDirectory()) throw new EtudeError(`${rel || folder.name} is a folder`);
-    // A page's file is written as a page (writePage), unless it's one that couldn't be read and is being mended as text.
-    if (PAGE.test(full)) {
-      let readable = true;
-      try {
-        nativeFromText(decodeText(fs.readFileSync(full)) ?? "\u0000");
-      } catch {
-        readable = false;
-      }
-      if (readable) {
-        try {
-          nativeFromText(String(content));
-        } catch (e) {
-          throw new EtudeError(`${basename(full)} is an Etude page: that text isn't one (${(e as Error).message})`);
-        }
-      }
-    }
-    if (st.size > MAX_TEXT_BYTES) throw new EtudeError(`${basename(full)} is too big to edit here (5 MB at most)`, 413);
-    if (new TextEncoder().encode(content).length > MAX_TEXT_BYTES) throw new EtudeError("that's more text than a file here takes (5 MB)", 413);
-    const bytes = fs.readFileSync(full);
+    const bytes = editableBytes(full, st);
     const current = decodeText(bytes);
     if (current === null) throw new EtudeError(`${basename(full)} isn't text Etude can edit`);
     let next = content.replace(/\r\n/g, "\n");
     if (isCrlf(current)) next = next.replace(/\n/g, "\r\n");
     if (next === current) return this.get(id);
+    const text = checkedText((hasBom(bytes) ? "\uFEFF" : "") + next);
+    // A page's file is written as a page (writePage), unless it's one that couldn't be read and is being mended as text.
+    if (PAGE.test(full)) {
+      let readable = true;
+      try {
+        nativeFromText(current);
+      } catch {
+        readable = false;
+      }
+      if (readable) {
+        try {
+          nativeFromText(next);
+        } catch (e) {
+          throw new EtudeError(`${basename(full)} is an Etude page: that text isn't one (${(e as Error).message})`);
+        }
+      }
+    }
     if (opts.base !== undefined && opts.base !== null && String(opts.base) !== iso(st.mtimeMs)) throw new EtudeError("the file changed on disk since it was opened", 409);
-    writeWhole(full, (hasBom(bytes) ? "\uFEFF" : "") + next, st);
+    if (opts.dryRun) return this.get(id);
+    writeWhole(full, text, st);
+    peekHeadCache.delete(full);
     return this.get(id);
   }
 
@@ -746,7 +921,7 @@ export class Folders {
    * A new page (a .etude file), file or folder inside a folder. A name already taken gets a number when `unique` is
    * set (or no name was given), else it's refused.
    */
-  create(parentId: string, input: { title?: unknown; kind?: unknown; content?: unknown; doc?: unknown; scene?: unknown; board?: unknown; template?: unknown; icon?: unknown; look?: unknown; unique?: boolean }): LocalNote {
+  create(parentId: string, input: { title?: unknown; kind?: unknown; content?: unknown; doc?: unknown; scene?: unknown; board?: unknown; database?: unknown; template?: unknown; icon?: unknown; look?: unknown; unique?: boolean }): LocalNote {
     let { folder, rel, full } = this.at(parentId);
     // Asked for inside a page that is a file (a canvas drawn from the page, a page linked from it): it goes beside it.
     if (rel && statOrNull(full)?.isFile()) {
@@ -755,10 +930,12 @@ export class Folders {
     }
     if (!isDir(full)) throw new EtudeError(`${rel || folder.name} isn't a folder`, 404);
     const kind = String(input.kind ?? "page");
-    if (!["page", "canvas", "kanban", "web", "file", "folder"].includes(kind)) throw new EtudeError(`a ${kind} can't be made in a folder on this computer: make a page, a canvas, a kanban board, a web file, a file or a folder`);
+    if (!["page", "canvas", "kanban", "database", "web", "file", "folder"].includes(kind)) throw new EtudeError(`a ${kind} can't be made in a folder on this computer: make a page, a canvas, a kanban board, a database, a web file, a file or a folder`);
     const native = NATIVE.includes(kind as NativeKind);
+    if (kind !== "database" && input.database !== undefined) throw new EtudeError("only a database has rows");
+    if (kind === "database" && (input.doc !== undefined || input.board !== undefined || input.scene !== undefined)) throw new EtudeError("a database holds its pages in rows");
     const given = String(input.title ?? "").trim();
-    const fallback = { folder: "New folder", page: "Untitled", canvas: "Untitled canvas", kanban: "Untitled board", web: "Untitled.html", file: "untitled.txt" }[kind]!;
+    const fallback = { folder: "New folder", page: "Untitled", canvas: "Untitled canvas", kanban: "Untitled board", database: "Untitled database", web: "Untitled.html", file: "untitled.txt" }[kind]!;
     let name = given || fallback;
     let pageTitle: string | null = null;
     if (native) {
@@ -781,15 +958,27 @@ export class Folders {
       if (input.content !== undefined && input.content !== null) throw new EtudeError(`a ${kind === "kanban" ? "kanban board" : kind} isn't text: make a file for text (name.md, name.txt)`);
       const head = { ...(pageTitle ? { title: pageTitle } : {}), icon: typeof input.icon === "string" && input.icon ? input.icon : null, look: normalizeLook(input.look ?? {}) };
       const file: NativeFile =
-        kind === "canvas"
+        kind === "database"
+          ? { kind, ...head, database: checkDatabase(input.database === undefined ? emptyDatabase(input.template as DatabaseStarter | undefined) : input.database, checkDoc) }
+          : kind === "canvas"
           ? { kind, ...head, scene: input.scene === undefined || input.scene === null ? emptyScene() : checkScene(input.scene) }
           : kind === "kanban"
             ? { kind, ...head, board: input.board === undefined || input.board === null ? emptyBoard(input.template as never) : checkBoard(input.board, checkDoc) }
             : { kind: "page", ...head, doc: checkDoc(input.doc ?? { type: "doc", content: [] }) };
-      fs.writeFileSync(target, nativeToText(file), { flag: "wx" });
+      if (file.database) prepareDatabase(file.database, null);
+      const text = checkedText(nativeToText(file));
+      fs.writeFileSync(target, text, { flag: "wx" });
+      if (file.database && this.mirrorDatabase) {
+        try {
+          this.mirrorDatabase(fsId(folder.id, rel ? `${rel}/${name}` : name), null, file.database);
+        } catch (error) {
+          if (fs.readFileSync(target, "utf8") === text) fs.unlinkSync(target);
+          throw error;
+        }
+      }
     } else {
       if (input.content !== undefined && input.content !== null && typeof input.content !== "string") throw new EtudeError("a file's text is a string");
-      fs.writeFileSync(target, (input.content as string | undefined) ?? "", { flag: "wx" });
+      fs.writeFileSync(target, checkedText((input.content as string | undefined) ?? ""), { flag: "wx" });
     }
     this.dropNames(folder.id);
     return this.get(fsId(folder.id, rel ? `${rel}/${name}` : name));
@@ -800,14 +989,16 @@ export class Folders {
    * icon or look, whichever is given. The title is the page's own; renaming the file is `rename`. With `base` (the `updated` the editor read), a body written over a file that changed
    * on disk since is refused with 409, and the editor puts the two together.
    */
-  writePage(id: string, patch: { doc?: unknown; scene?: unknown; board?: unknown; title?: unknown; icon?: unknown; look?: unknown }, opts: { base?: unknown } = {}): LocalNote {
+  writePage(id: string, patch: { doc?: unknown; scene?: unknown; board?: unknown; database?: unknown; title?: unknown; icon?: unknown; look?: unknown }, opts: { base?: unknown; relocating?: boolean; mirrored?: boolean; dryRun?: boolean } = {}): LocalNote {
     const { folder, rel, full } = this.at(id);
     const st = statOrNull(full);
     if (!st || st.isDirectory()) throw new EtudeError(`no page at ${rel} in "${folder.name}"`, 404);
     if (!PAGE.test(full)) throw new EtudeError(`${basename(full)} isn't an Etude page: its text is what's saved`);
-    const before = decodeText(fs.readFileSync(full));
+    const before = decodeText(editableBytes(full, st));
     if (before === null) throw new EtudeError(`${basename(full)} isn't text`);
     const was = nativeFromText(before);
+    if (patch.database !== undefined && was.kind !== "database") throw new EtudeError("only a database has rows");
+    if (patch.doc !== undefined && was.kind === "database") throw new EtudeError("a database holds its pages in rows");
     if (patch.doc !== undefined && was.kind !== "page") throw new EtudeError(was.kind === "kanban" ? "a kanban board has a board (columns and cards), not a doc" : "a canvas has a scene, not a doc");
     if (patch.scene !== undefined && was.kind !== "canvas") throw new EtudeError("only a canvas has a scene");
     if (patch.board !== undefined && was.kind !== "kanban") throw new EtudeError("only a kanban board has a board");
@@ -816,28 +1007,58 @@ export class Folders {
       title: patch.title === undefined ? was.title : cleanTitle(patch.title),
       icon: patch.icon === undefined ? was.icon : typeof patch.icon === "string" && patch.icon ? patch.icon : null,
       look: patch.look === undefined ? was.look : normalizeLook(patch.look ?? {}),
-      ...(was.kind === "canvas" ? { scene: patch.scene === undefined ? was.scene : checkScene(patch.scene) } : was.kind === "kanban" ? { board: patch.board === undefined ? was.board : checkBoard(patch.board, checkDoc) } : { doc: patch.doc === undefined ? was.doc : checkDoc(patch.doc) }),
+      ...(was.kind === "database" ? { database: patch.database === undefined ? was.database : checkDatabase(patch.database, checkDoc) } : was.kind === "canvas" ? { scene: patch.scene === undefined ? was.scene : checkScene(patch.scene) } : was.kind === "kanban" ? { board: patch.board === undefined ? was.board : checkBoard(patch.board, checkDoc) } : { doc: patch.doc === undefined ? was.doc : checkDoc(patch.doc) }),
     };
-    const text = nativeToText(next);
-    if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES) throw new EtudeError("that's too big for one file (5 MB at most)", 413);
+    if (patch.database !== undefined) prepareDatabase(next.database!, was.database!, opts.relocating);
+    const text = checkedText(nativeToText(next));
     if (text === before) return this.get(id);
     // Only a body is put together with what's on disk; a title, an icon or a look is one value, and the last one wins.
-    const body = patch.doc !== undefined || patch.scene !== undefined || patch.board !== undefined;
+    const body = patch.doc !== undefined || patch.scene !== undefined || patch.board !== undefined || patch.database !== undefined;
     if (body && opts.base !== undefined && opts.base !== null && String(opts.base) !== iso(st.mtimeMs)) throw Object.assign(new EtudeError("this page was changed somewhere else since it was opened", 409), { code: "changed" });
+    if (opts.dryRun) return this.get(id);
     writeWhole(full, text, st);
+    peekHeadCache.delete(full);
+    if (was.kind === "database") {
+      // A cell edit and a mirror update can finish inside the same millisecond. Both must invalidate stale bases.
+      const saved = fs.statSync(full);
+      if (Math.round(saved.mtimeMs) <= Math.round(st.mtimeMs)) {
+        try {
+          fs.utimesSync(full, saved.atime, new Date(Math.round(st.mtimeMs) + 1));
+        } catch (error) {
+          // Remote mounts may support writing the file but disallow setting its modification time.
+          if (!["EACCES", "EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EINVAL"].includes(reason(error))) throw error;
+        }
+      }
+      const cached = this.agendaFiles.get(folder.id)?.files.get(id);
+      if (cached) cached.mtime = -1;
+    }
+    if (patch.database !== undefined && !opts.mirrored && !opts.relocating && this.mirrorDatabase) {
+      try {
+        this.mirrorDatabase(id, was.database!, next.database!);
+      } catch (error) {
+        if (fs.readFileSync(full, "utf8") === text) writeWhole(full, before, st);
+        throw error;
+      }
+    }
     return this.get(id);
   }
 
-  /** A new name in the same folder. A Markdown file keeps its extension when the new name leaves it out. */
-  rename(id: string, title: unknown): LocalNote {
+  /** A new name in the same folder. Markdown and .etude files keep their own extension family when omitted. */
+  rename(id: string, title: unknown, opts: { dryRun?: boolean } = {}): LocalNote {
     const { folder, rel, full } = this.at(id);
-    if (!rel) return this.get(fsId(this.edit(folder.id, { name: String(title ?? "") }).id));
+    if (!rel) {
+      const rename = () => this.get(fsId(this.edit(folder.id, { name: String(title ?? "") }).id));
+      return opts.dryRun ? this.db.dryRunTx(rename) : rename();
+    }
     const old = basename(full);
     let name = cleanName(title);
-    const ext = TITLED.exec(old)?.[0];
-    if (ext && !TITLED.test(name)) name += ext;
+    const st = statOrNull(full);
+    if (st && !st.isDirectory()) {
+      if (PAGE.test(old) && !PAGE.test(name)) name += PAGE.exec(old)![0];
+      else if (MARKDOWN.test(old) && !MARKDOWN.test(name)) name += MARKDOWN.exec(old)![0];
+    }
     if (name === old) return this.get(id);
-    return this.relocate(id, fsId(folder.id, parentRel(rel)), name);
+    return this.relocate(id, fsId(folder.id, parentRel(rel)), name, opts);
   }
 
   /**
@@ -850,7 +1071,7 @@ export class Folders {
   }
 
   /** To another folder and another name in one move. */
-  relocate(id: string, toDirId: string, name: string): LocalNote {
+  relocate(id: string, toDirId: string, name: string, opts: { dryRun?: boolean } = {}): LocalNote {
     const from = this.at(id);
     const to = this.at(toDirId);
     if (!fs.existsSync(from.full)) throw new EtudeError("that file is gone", 404);
@@ -864,14 +1085,21 @@ export class Folders {
     const there = statOrNull(target);
     // On a disk that ignores case, a new capital in the name is the same file: let it through.
     if (there && !(there.ino && there.ino === statOrNull(from.full)?.ino && target.toLowerCase() === from.full.toLowerCase())) throw new EtudeError(`"${safeName}" is already there`, 409);
+    this.beforeMove?.(id, toDirId);
+    if (opts.dryRun) return this.get(id);
     try {
       fs.renameSync(from.full, target);
     } catch (e) {
       throw new EtudeError(`couldn't move it: ${reason(e)}`);
     }
+    peekHeadCache.delete(from.full);
+    peekHeadCache.delete(target);
     this.remark(id, next);
     this.dropNames(from.folder.id);
     this.dropNames(to.folder.id);
+    const result = this.get(next);
+    if (result.kind !== "database" && result.kind !== "folder") return result;
+    this.databaseMoved?.(id, next);
     return this.get(next);
   }
 
@@ -881,7 +1109,7 @@ export class Folders {
     if (to !== null) {
       this.db.tx(() => {
         // A folder's own order goes where the folder goes.
-        for (const r of this.db.all("SELECT dir, names FROM local_order WHERE dir = ? OR dir LIKE ? ESCAPE '\\'", from, likePrefix(from + "/"))) {
+        for (const r of this.db.all("SELECT dir, names FROM local_order WHERE dir = ? OR instr(dir, ?) = 1", from, from + "/")) {
           this.db.run("DELETE FROM local_order WHERE dir = ?", r.dir);
           this.db.run("INSERT OR REPLACE INTO local_order (dir, names) VALUES (?, ?)", to + String(r.dir).slice(from.length), r.names);
         }
@@ -896,7 +1124,7 @@ export class Folders {
       });
     }
     this.db.tx(() => {
-      const rows = this.db.all("SELECT id, pinned, opened FROM local_marks WHERE id = ? OR id LIKE ? ESCAPE '\\'", from, likePrefix(from + "/"));
+      const rows = this.db.all("SELECT id, pinned, opened FROM local_marks WHERE id = ? OR instr(id, ?) = 1", from, from + "/");
       for (const r of rows) {
         this.db.run("DELETE FROM local_marks WHERE id = ?", r.id);
         if (to !== null) this.db.run("INSERT OR REPLACE INTO local_marks (id, pinned, opened) VALUES (?, ?, ?)", to + String(r.id).slice(from.length), r.pinned ?? null, r.opened ?? null);
@@ -909,8 +1137,7 @@ export class Folders {
     const { folder, rel, full } = this.at(id);
     if (!rel) throw new EtudeError("that's the open folder itself: close it instead (it stays on disk)");
     if (!fs.existsSync(full)) throw new EtudeError("that file is gone", 404);
-    const root = resolve(folder.path);
-    const bin = resolve(root, ...folder.trash.split("/"));
+    const bin = this.at(fsId(folder.id, folder.trash), true).full;
     if (full === bin) throw new EtudeError("that's the trash itself");
     if (full.startsWith(bin + sep)) throw new EtudeError("it's already in the trash");
     if (bin.startsWith(full + sep)) throw new EtudeError("the trash is inside that folder");
@@ -921,6 +1148,7 @@ export class Folders {
     } catch (e) {
       throw new EtudeError(`couldn't move it to the trash: ${reason(e)}`);
     }
+    peekHeadCache.delete(full);
     this.remark(id, null);
     this.dropNames(folder.id);
     return { ids: [id], archived: true, trashed: `${folder.trash}/${name}` };
@@ -937,6 +1165,7 @@ export class Folders {
     if (fs.existsSync(full)) throw new EtudeError(`something else is at ${rel} now`, 409);
     fs.mkdirSync(dirname(full), { recursive: true });
     fs.renameSync(from.full, full);
+    peekHeadCache.delete(full);
     this.dropNames(folder.id);
     return this.summary(id);
   }
@@ -983,6 +1212,11 @@ export class Folders {
             const n = this.get(id);
             if (n.kind === "page") {
               out.push({ id, kind: "page", blocks: ((n.doc.content ?? []) as never[]).slice(0, 6), head: null });
+              continue;
+            }
+            if (n.kind === "database" && n.database) {
+              const d = n.database;
+              out.push({ id, kind: n.kind, blocks: [], head: d.rows.filter((r) => !r.archived).slice(0, 8).map((r) => rowTitle(d, r).slice(0, 160)).join("\n") });
               continue;
             }
             if (n.kind === "canvas" || n.kind === "kanban") {
@@ -1154,7 +1388,7 @@ export class Folders {
       // ripgrep takes a few hundred patterns at once; a file that has several is still listed once.
       let listed = true;
       for (let i = 0; i < want.length && listed; i += 200) {
-        const args = ["-l", "-F", "--no-ignore", "--no-messages", ...(folder.hidden ? ["--hidden", "-g", "!.git"] : []), ...HEAVY.flatMap((h) => ["-g", `!${h}`]), "-g", `!/${trashTop}`, "-g", `*${PAGE_EXT}`, ...want.slice(i, i + 200).flatMap((n) => ["-e", n]), "."];
+        const args = ["-l", "-F", "--no-ignore", "--no-messages", ...(folder.hidden ? ["--hidden", "-g", "!.git"] : []), ...HEAVY.flatMap((h) => ["-g", `!${h}`]), "-g", `!/${trashTop}`, "--iglob", `*${PAGE_EXT}`, ...want.slice(i, i + 200).flatMap((n) => ["-e", n]), "."];
         const r = await stream("rg", args, { cwd: folder.path, ms: 30_000, split: "\n" }, (line) => {
           const rel = line.trim().split(sep).join("/").replace(/^\.\//, "");
           if (rel) found.push(rel);
@@ -1166,7 +1400,9 @@ export class Folders {
         for (const rel of (await walk(folder)).files) {
           if (!PAGE.test(rel)) continue;
           try {
-            const text = fs.readFileSync(resolve(folder.path, ...rel.split("/")), "utf8");
+            const path = resolve(folder.path, ...rel.split("/"));
+            if (fs.statSync(path).size > MAX_TEXT_BYTES) continue;
+            const text = fs.readFileSync(path, "utf8");
             if (want.some((n) => text.includes(n))) found.push(rel);
           } catch {}
         }
@@ -1174,6 +1410,115 @@ export class Folders {
       for (const rel of new Set(found)) out.push(fsId(folder.id, rel));
     }
     return out;
+  }
+
+  private refreshAgendaFiles(folder: LocalFolder) {
+    if (this.pendingAgendaRefresh.has(folder.id)) return;
+    const gen = this.agendaGen.get(folder.id) ?? 0;
+    this.pendingAgendaRefresh.add(folder.id);
+    mentioningAsync(folder, ['"database"'], true)
+      .then((found) => {
+        if ((this.agendaGen.get(folder.id) ?? 0) !== gen) return;
+        const prev = this.agendaFiles.get(folder.id);
+        if (!prev) return;
+        if (!found) {
+          prev.at = Date.now();
+          return;
+        }
+        const files = new Map<string, { mtime: number; items: ReturnType<typeof databaseTasks> }>();
+        for (const rel of found) {
+          const id = fsId(folder.id, rel);
+          files.set(id, prev.files.get(id) ?? { mtime: -1, items: [] });
+        }
+        this.agendaFiles.set(folder.id, { at: Date.now(), files });
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.pendingAgendaRefresh.delete(folder.id);
+      });
+  }
+
+  /** Agenda is synchronous. Cache the native file list as for search, and refresh warm entries asynchronously. */
+  databaseTasks(): ReturnType<typeof databaseTasks> {
+    if (!HERE || !this.db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_folders'")) return [];
+    const ctx = this.makeCtx();
+    const out: ReturnType<typeof databaseTasks> = [];
+    for (const folder of ctx.all) {
+      if (folder.elsewhere || folder.missing) continue;
+      let cache = this.agendaFiles.get(folder.id);
+      if (!cache) {
+        const found = mentioning(folder, ['"database"'], true);
+        const files = new Map<string, { mtime: number; items: ReturnType<typeof databaseTasks> }>();
+        for (const rel of found ?? []) {
+          const id = fsId(folder.id, rel);
+          files.set(id, { mtime: -1, items: [] });
+        }
+        cache = { at: Date.now(), files };
+        this.agendaFiles.set(folder.id, cache);
+      } else if (Date.now() - cache.at >= 30_000) {
+        this.refreshAgendaFiles(folder);
+      }
+      for (const [id, entry] of cache.files) {
+        try {
+          const st = statOrNull(this.at(id, false, ctx).full);
+          if (!st || !st.isFile() || st.size > MAX_TEXT_BYTES) continue;
+          if (entry.mtime !== st.mtimeMs) {
+            const n = this.get(id);
+            entry.items = n.database ? databaseTasks({ id, title: n.local.pageTitle || n.title }, n.database) : [];
+            entry.mtime = st.mtimeMs;
+          }
+          for (const item of entry.items) out.push({ ...item });
+        } catch (error) {
+          // A file may have moved or become unavailable since the directory was listed.
+          if (!(error instanceof EtudeError)) throw error;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Follow a path stored by an embed or a relation in another local file. */
+  followDatabaseMove(from: string, to: string) {
+    for (const folder of this.list()) {
+      if (folder.elsewhere || folder.missing) continue;
+      for (const rel of mentioning(folder, [JSON.stringify(from).slice(1, -1)], true) ?? []) {
+        const id = fsId(folder.id, rel);
+        try {
+          const n = this.get(id);
+          const patch = movedDatabaseReferences(n, from, to);
+          if (patch) this.writePage(id, patch, { base: n.updated, relocating: true });
+        } catch (error) {
+          // A path may already have changed again or be unavailable. Never overwrite it.
+          if (!(error instanceof EtudeError)) throw error;
+        }
+      }
+    }
+  }
+
+  /** List databases for relation and embed pickers without parsing every native document in the vault. */
+  async databases(): Promise<LocalSummary[]> {
+    if (!HERE) return [];
+    const ctx = this.makeCtx();
+    const rows: LocalSummary[] = [];
+    let count = 0;
+    for (const folder of ctx.all) {
+      if (folder.missing || folder.elsewhere) continue;
+      for (const rel of await this.files(folder)) {
+        if (!PAGE.test(rel)) continue;
+        if (++count % 200 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+        try {
+          const { full } = this.at(fsId(folder.id, rel), false, ctx);
+          const st = statOrNull(full);
+          if (!st?.isFile()) continue;
+          const row = this.row(folder, rel, st, rows.length);
+          if (row.kind === "database") rows.push(row);
+        } catch (error) {
+          // A cached path can disappear or point outside the folder between enumeration and inspection.
+          if (!(error instanceof EtudeError)) throw error;
+        }
+      }
+    }
+    return this.withMarks(rows, ctx);
   }
 
   /** Files by name, then Markdown and text files by the words in them. */
@@ -1258,32 +1603,51 @@ export function freeName(dir: string, name: string): string {
   throw new EtudeError(`too many files called "${name}"`, 409);
 }
 
+function editableBytes(path: string, st: fs.Stats) {
+  if (st.size > MAX_TEXT_BYTES) throw new EtudeError(`${basename(path)} is too big to edit here (5 MB at most)`, 413);
+  return fs.readFileSync(path);
+}
+
+function checkedText(text: string) {
+  if (Buffer.byteLength(text) > MAX_TEXT_BYTES) throw new EtudeError("that's too big for one file (5 MB at most)", 413);
+  return text;
+}
+
 /**
  * Replaces a file's contents in one step: written beside it and renamed over it, so a crash never leaves half a
  * file. A link keeps pointing where it did, and a file with hard links (or another owner) is written in place.
  */
 function writeWhole(path: string, text: string, st: fs.Stats) {
+  peekHeadCache.delete(path);
   const real = fs.realpathSync(path);
   const mine = typeof process.getuid !== "function" || st.uid === process.getuid();
-  if ((st.nlink ?? 1) > 1 || !mine) return fs.writeFileSync(real, text);
-  const tmp = join(dirname(real), `.${basename(real)}.${randomUUID().slice(0, 8)}.etude-tmp`);
+  // When the inode must stay put, only shorten the file after the entire write succeeds.
+  const inPlace = () => {
+    const fd = fs.openSync(real, "r+");
+    try {
+      fs.writeFileSync(fd, text);
+      fs.ftruncateSync(fd, Buffer.byteLength(text));
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+  if ((st.nlink ?? 1) > 1 || !mine) return inPlace();
+  // A valid file name can already fill the filesystem's entire component limit.
+  const tmp = join(dirname(real), `.${randomUUID()}.etude-tmp`);
+  let written = false;
   try {
-    fs.writeFileSync(tmp, text, { mode: st.mode & 0o777, flag: "wx" });
-  } catch {
-    // The folder doesn't take new files (read-only but for this one): write it where it is.
-    return fs.writeFileSync(real, text);
-  }
-  try {
+    fs.writeFileSync(tmp, text, { mode: st.mode & 0o777, flag: "wx", flush: true });
+    written = true;
     fs.renameSync(tmp, real);
   } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (!written && code === "EEXIST") throw e;
     try {
       fs.rmSync(tmp, { force: true });
     } catch {}
-    const code = (e as NodeJS.ErrnoException)?.code;
-    // Network mounts (e.g. macOS WebDAV) can refuse rename-over-existing; fall back to writing in place.
-    if (code === "EINVAL" || code === "EXDEV" || code === "EPERM" || code === "EACCES" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "EBUSY") {
-      return fs.writeFileSync(real, text);
-    }
+    // Some mounts (macOS WebDAV/FUSE, Windows indexers/SMB) refuse rename-over-existing.
+    // A failed temp write must never touch the original, so only fall back after `written` succeeded.
+    if (written && (code === "EINVAL" || code === "EXDEV" || code === "EPERM" || code === "EACCES" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "EBUSY")) return inPlace();
     throw e;
   }
 }
@@ -1292,7 +1656,7 @@ function writeWhole(path: string, text: string, st: fs.Stats) {
  * Runs a program and hands its output over piece by piece (split on `split`), so a long list never sits in memory
  * whole. `each` returns false to stop early. Resolves null when the program isn't there.
  */
-function stream(cmd: string, args: string[], opts: { cwd: string; ms: number; split: string }, each: (piece: string) => boolean | void): Promise<{ cut: boolean } | null> {
+function stream(cmd: string, args: string[], opts: { cwd: string; ms: number; split: string }, each: (piece: string) => boolean | void): Promise<{ cut: boolean; code: number | null } | null> {
   return new Promise((done) => {
     // ETUDE_RG=off: as on a computer without ripgrep.
     if (process.env.ETUDE_RG === "off") return done(null);
@@ -1310,6 +1674,7 @@ function stream(cmd: string, args: string[], opts: { cwd: string; ms: number; sp
       child.kill();
     };
     const timer = setTimeout(stop, opts.ms);
+    timer.unref?.();
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (d: string) => {
       if (cut) return;
@@ -1317,15 +1682,15 @@ function stream(cmd: string, args: string[], opts: { cwd: string; ms: number; sp
       rest = parts.pop() ?? "";
       for (const p of parts) if (p && each(p) === false) return stop();
     });
-    const end = (ok: boolean) => {
+    const end = (ok: boolean, code: number | null = null) => {
       if (over) return;
       over = true;
       clearTimeout(timer);
       if (ok && !cut && rest) each(rest);
-      done(ok ? { cut } : null);
+      done(ok ? { cut, code } : null);
     };
     child.on("error", () => end(false));
-    child.on("close", () => end(true));
+    child.on("close", (code) => end(true, code));
   });
 }
 
@@ -1338,14 +1703,15 @@ const MAX_MENTION_BYTES = 32 * 1024 * 1024;
  * The files of a folder (pages, Markdown, web files) with one of `needles` in them, the trash included, or null when
  * they couldn't all be read (ripgrep and the walk both gave up). Synchronous: `media prune` asks while it decides.
  */
-function mentioning(folder: LocalFolder, needles: string[]): string[] | null {
+function mentioning(folder: LocalFolder, needles: string[], nativeOnly = false): string[] | null {
+  const timeout = nativeOnly ? 2000 : 60_000;
   const root = resolve(folder.path);
   const trash = folder.trash.split("/")[0];
   const paths = ["."];
   // ripgrep skips dot-names unless asked, so a hidden trash is named on its own.
-  if (!folder.hidden && trash.startsWith(".") && isDir(join(root, trash))) paths.push(trash);
+  if (!nativeOnly && !folder.hidden && trash.startsWith(".") && isDir(join(root, trash))) paths.push(trash);
   const r = spawnSync("rg", ["-l", "-F", "--no-ignore", "--no-messages", ...(folder.hidden ? ["--hidden", "-g", "!.git"] : []), ...HEAVY.flatMap((h) => ["-g", `!${h}`]),
-    "-g", "*.{etude,md,markdown,html,htm}", "-g", "*.{ETUDE,MD,MARKDOWN,HTML,HTM}", ...needles.flatMap((n) => ["-e", n]), "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 60_000 });
+    ...(nativeOnly ? ["--iglob", "*.etude", "-g", `!/${trash}`] : ["--iglob", "*.{etude,md,markdown,html,htm}"]), ...needles.flatMap((n) => ["-e", n]), "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout });
   // 0: found some; 1: found none; 2: some files couldn't be read (they can't be read here either).
   if (!r.error && r.signal === null && (r.status === 0 || r.status === 1 || (r.status === 2 && r.stdout))) {
     const out = new Set<string>();
@@ -1361,7 +1727,7 @@ function mentioning(folder: LocalFolder, needles: string[]): string[] | null {
   const todo = [""];
   const started = Date.now();
   while (todo.length) {
-    if (Date.now() - started > 60_000) return null;
+    if (Date.now() - started > timeout) return null;
     const rel = todo.pop()!;
     let ents: fs.Dirent[];
     try {
@@ -1371,14 +1737,77 @@ function mentioning(folder: LocalFolder, needles: string[]): string[] | null {
     }
     for (const d of ents) {
       const name = String(d.name);
-      if (name === ".git" || HEAVY.includes(name) || (!folder.hidden && name.startsWith(".") && !(!rel && name === trash))) continue;
+      if ((nativeOnly && !rel && name === trash) || name === ".git" || HEAVY.includes(name) || (!folder.hidden && name.startsWith(".") && !(!rel && name === trash))) continue;
       const p = rel ? `${rel}/${name}` : name;
       if (d.isDirectory()) todo.push(p);
-      else if (d.isFile() && MENTIONING.test(name)) {
+      else if (d.isFile() && (nativeOnly ? PAGE : MENTIONING).test(name)) {
         try {
           const full = join(root, ...p.split("/"));
           if (fs.statSync(full).size <= MAX_MENTION_BYTES) {
             const text = fs.readFileSync(full, "utf8");
+            if (needles.some((n) => text.includes(n))) out.push(p);
+          }
+        } catch {}
+      }
+    }
+  }
+  return out;
+}
+
+/** Async counterpart to `mentioning()`, used for stale-while-revalidate refreshes without blocking the event loop. */
+async function mentioningAsync(folder: LocalFolder, needles: string[], nativeOnly = false): Promise<string[] | null> {
+  if (!HERE) return null;
+  const timeout = nativeOnly ? 2000 : 60_000;
+  const root = resolve(folder.path);
+  const trash = folder.trash.split("/")[0];
+  const paths = ["."];
+  if (!nativeOnly && !folder.hidden && trash.startsWith(".") && isDir(join(root, trash))) paths.push(trash);
+  const args = [
+    "-l",
+    "-F",
+    "--no-ignore",
+    "--no-messages",
+    ...(folder.hidden ? ["--hidden", "-g", "!.git"] : []),
+    ...HEAVY.flatMap((h) => ["-g", `!${h}`]),
+    ...(nativeOnly ? ["--iglob", "*.etude", "-g", `!/${trash}`] : ["--iglob", "*.{etude,md,markdown,html,htm}"]),
+    ...needles.flatMap((n) => ["-e", n]),
+    "--",
+    ...paths,
+  ];
+  const found = new Set<string>();
+  const r = await stream("rg", args, { cwd: root, ms: timeout, split: "\n" }, (line) => {
+    const rel = line.trim().split(sep).join("/").replace(/^\.\//, "");
+    if (rel) found.add(rel);
+  });
+  if (r) {
+    if (r.cut) return null;
+    if (r.code === 0 || r.code === 1 || (r.code === 2 && found.size > 0)) return [...found];
+    return null;
+  }
+  const fsp = fs.promises;
+  if (!fsp) return null;
+  const out: string[] = [];
+  const todo = [""];
+  const started = Date.now();
+  while (todo.length) {
+    if (Date.now() - started > timeout) return null;
+    const rel = todo.pop()!;
+    let ents: fs.Dirent[];
+    try {
+      ents = await fsp.readdir(rel ? join(root, ...rel.split("/")) : root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const d of ents) {
+      const name = String(d.name);
+      if ((nativeOnly && !rel && name === trash) || name === ".git" || HEAVY.includes(name) || (!folder.hidden && name.startsWith(".") && !(!rel && name === trash))) continue;
+      const p = rel ? `${rel}/${name}` : name;
+      if (d.isDirectory()) todo.push(p);
+      else if (d.isFile() && (nativeOnly ? PAGE : MENTIONING).test(name)) {
+        try {
+          const full = join(root, ...p.split("/"));
+          if ((await fsp.stat(full)).size <= MAX_MENTION_BYTES) {
+            const text = await fsp.readFile(full, "utf8");
             if (needles.some((n) => text.includes(n))) out.push(p);
           }
         } catch {}

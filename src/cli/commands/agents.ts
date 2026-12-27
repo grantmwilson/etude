@@ -1,4 +1,4 @@
-import { agentFor } from "../../core/agent.ts";
+import { AgentError, agentFor } from "../../core/agent.ts";
 import { profileCommandRefusal } from "../../core/agent-guard.ts";
 import { BRAIN_EFFORTS, CLIP_FILE_NAMES, CLIP_NAMES, clipProblem, type AgentBrain, type BrainPick, type AgentClips, type AgentProfile, type ClipRef } from "../../core/agent-profiles.ts";
 import type { Etude } from "../../core/engine.ts";
@@ -100,7 +100,14 @@ function brain(flags: Record<string, any>, cur?: AgentBrain): { brain?: AgentBra
   return { pick: { kind: "model", model, ...(effort ? { effort } : {}) } };
 }
 
-const SHAPE = "{ id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }";
+function tutorFlag(flags: Record<string, any>): boolean | undefined {
+  if (flags.tutor && flags["no-tutor"]) throw new CliError("give --tutor or --no-tutor, not both", "usage");
+  if (flags.tutor) return true;
+  if (flags["no-tutor"]) return false;
+  return undefined;
+}
+
+const SHAPE = "{ id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, tutor?, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }";
 const redactSetup = (p: any, redact: boolean) =>
   redact && p?.setup?.env ? { ...p, setup: { ...p.setup, env: Object.fromEntries(Object.keys(p.setup.env).map((k) => [k, "[redacted]"])) } } : p;
 const shown = (e: Etude, id: string, redact = false) => {
@@ -116,6 +123,8 @@ const editFlags = [
   { name: "banner", type: "string" as const, description: "What a new chat with it shows before the first message, in place of the greeting and ideas: a local image (copied into the collection's media, so Sync carries it), or `none` for the usual start.", placeholder: "FILE" },
   { name: "personality", type: "string" as const, description: "Who it is, in your words. For an external agent these go to it as your notes with each message.", placeholder: "TEXT" },
   { name: "personality-file", type: "string" as const, description: "Read the personality from a file (- for stdin).", placeholder: "FILE" },
+  { name: "tutor", type: "boolean" as const, description: "Enable Etude's built-in `etude-tutor` tutoring skill and visual-first Etudim guidance on this profile (off by default)." },
+  { name: "no-tutor", type: "boolean" as const, description: "Disable Etude's built-in `etude-tutor` skill on this profile." },
   { name: "model", type: "string" as const, description: "Brain: a chat model Etude runs with its own tools (chatgpt:<model>, openrouter:<model>, custom:<model>, or just the model with --provider), or `default` for the default assistant model.", placeholder: "REF" },
   { name: "provider", type: "string" as const, description: "Brain: which provider --model is from: chatgpt, openrouter or custom.", placeholder: "PROVIDER" },
   { name: "effort", type: "string" as const, description: "How long a model brain thinks before acting: default, minimal, low, medium or high.", placeholder: "EFFORT" },
@@ -141,12 +150,14 @@ command({
   name: "agents list",
   summary: "Your agent profiles, Minimi first, with the default one marked.",
   description: "An external agent's profile is `available: false` on a device where that agent isn't set up (the agents list itself never syncs).",
-  examples: ["etude agents", "etude agents list"],
-  output: `{ default, profiles: [${SHAPE}] }`,
+  flags: [{ name: "local", type: "boolean", description: "Include local CLI and ACP adapter availability, without starting them." }],
+  examples: ["etude agents", "etude agents list --local"],
+  output: `{ default, profiles: [${SHAPE}], local?: [{ id, ready, baseInstalled, needs? }] }`,
   run(ctx) {
     const redact = !!(ctx.agent || ctx.mcp);
     const all = agentFor(ctx.e).profiles();
-    return { default: all.default, profiles: all.profiles.map((p) => redactSetup({ ...p, default: p.id === all.default }, redact)) };
+    const local = ctx.flags.local && !redact ? agentFor(ctx.e).hermes().detected : undefined;
+    return { default: all.default, local, profiles: all.profiles.map((p) => redactSetup({ ...p, default: p.id === all.default }, redact)) };
   },
 });
 
@@ -174,15 +185,17 @@ command({
     userOnly(ctx, "agents add");
     const e = ctx.e;
     const b = brain(ctx.flags);
-    const p = e.addAgentProfile(
-      { id: ctx.flags.id, name: ctx.args.name, avatar: picture(e, ctx.flags.avatar, ctx.dry) ?? null, body: picture(e, ctx.flags.body, ctx.dry, true) ?? null, clips: clips(e, ctx.flags.clips, ctx.dry) ?? null, banner: banner(e, ctx.flags.banner, ctx.dry) ?? null, personality: personality(ctx.flags) ?? "", brain: b.brain },
-      { makeDefault: !!ctx.flags.default, clipsChecked: ctx.dry },
-    );
-    if (b.pick) e.setAgentBrain(p.id, b.pick);
+    const tutor = tutorFlag(ctx.flags);
     const hs = harnesses(ctx.flags.harness);
-    if (hs) e.setAgentHarnesses(p.id, hs);
-    if (ctx.flags.cwd !== undefined) e.setAgentCwd(p.id, ["", "none", "null"].includes(String(ctx.flags.cwd).trim()) ? null : String(ctx.flags.cwd));
-    return shown(e, p.id);
+    const input = { id: ctx.flags.id, name: ctx.args.name, avatar: picture(e, ctx.flags.avatar, ctx.dry) ?? null, body: picture(e, ctx.flags.body, ctx.dry, true) ?? null, clips: clips(e, ctx.flags.clips, ctx.dry) ?? null, banner: banner(e, ctx.flags.banner, ctx.dry) ?? null, personality: personality(ctx.flags) ?? "", ...(tutor ? { tutor: true } : {}), brain: b.brain };
+    const saved = e.db.tx(() => {
+      const p = e.addAgentProfile(input, { makeDefault: !!ctx.flags.default, clipsChecked: ctx.dry });
+      if (b.pick) e.setAgentBrain(p.id, b.pick);
+      if (hs) e.setAgentHarnesses(p.id, hs);
+      if (ctx.flags.cwd !== undefined) e.setAgentCwd(p.id, ["", "none", "null"].includes(String(ctx.flags.cwd).trim()) ? null : String(ctx.flags.cwd));
+      return p.id;
+    });
+    return shown(e, saved);
   },
 });
 
@@ -191,24 +204,38 @@ command({
   summary: "Change an agent profile: its name, pictures, clips, banner, personality or brain. Minimi too.",
   description: "A new --body that isn't a picture (none, minimi) takes the clips away too; clips need a body picture.",
   args: [{ name: "id", description: "Profile id.", required: true }],
-  flags: [{ name: "name", type: "string", description: "A new name.", placeholder: "NAME" }, ...editFlags],
+  flags: [{ name: "name", type: "string", description: "A new name.", placeholder: "NAME" }, ...editFlags,
+    { name: "connect", type: "string", placeholder: "PRESET", description: "Enable the assistant and connect a detected local agent (antigravity, claude, codex, gemini, hermes). Use alone." }],
   writes: true,
   dryRun: true,
-  examples: ["etude agents edit minimi --personality \"Speaks only in haiku.\"", "etude agents edit tutor --avatar ~/tutor-v2.png", "etude agents edit tutor --clips ~/tutor-clips", "etude agents edit tutor --clips none", "etude agents edit tutor --banner ~/tutor-banner.png", "etude agents edit coach --model default", "etude agents edit tutor --provider openrouter --model deepseek/deepseek-v4.1-flash-1017", "etude agents edit tutor --hermes tutor", "etude agents edit minimi --effort medium", "etude agents edit tutor --harness Hermes=tutor --harness Antigravity=tutor-agy"],
+  examples: ["etude agents edit tutor --connect gemini", "etude agents edit minimi --personality \"Speaks only in haiku.\"", "etude agents edit tutor --avatar ~/tutor-v2.png", "etude agents edit tutor --clips ~/tutor-clips", "etude agents edit tutor --clips none", "etude agents edit tutor --banner ~/tutor-banner.png", "etude agents edit coach --model default", "etude agents edit tutor --provider openrouter --model deepseek/deepseek-v4.1-flash-1017", "etude agents edit tutor --hermes tutor", "etude agents edit minimi --effort medium", "etude agents edit tutor --harness Hermes=tutor --harness Antigravity=tutor-agy"],
   output: SHAPE,
   run(ctx) {
     userOnly(ctx, "agents edit");
     const e = ctx.e;
+    if (ctx.flags.connect !== undefined) {
+      if (["name", ...editFlags.map((f) => f.name)].some((key) => key === "harness" ? ctx.flags.harness?.length : ctx.flags[key] !== undefined)) throw new CliError("use --connect on its own", "usage");
+      try {
+        agentFor(e).connectLocalAgent(ctx.args.id, ctx.flags.connect);
+      } catch (err) {
+        if (err instanceof AgentError) throw new CliError(err.message, err.status === 404 ? "not_found" : err.status === 409 ? "conflict" : "validation");
+        throw err;
+      }
+      return shown(e, ctx.args.id);
+    }
     const b = brain(ctx.flags, e.agentProfile(ctx.args.id).brain);
-    const patch: Partial<Omit<AgentProfile, "id">> = { name: ctx.flags.name, avatar: picture(e, ctx.flags.avatar, ctx.dry), body: picture(e, ctx.flags.body, ctx.dry, true), clips: clips(e, ctx.flags.clips, ctx.dry), banner: banner(e, ctx.flags.banner, ctx.dry), personality: personality(ctx.flags), brain: b.brain };
+    const patch: Partial<Omit<AgentProfile, "id">> = { name: ctx.flags.name, avatar: picture(e, ctx.flags.avatar, ctx.dry), body: picture(e, ctx.flags.body, ctx.dry, true), clips: clips(e, ctx.flags.clips, ctx.dry), banner: banner(e, ctx.flags.banner, ctx.dry), personality: personality(ctx.flags), tutor: tutorFlag(ctx.flags), brain: b.brain };
     const hs = harnesses(ctx.flags.harness);
     const hasCwd = ctx.flags.cwd !== undefined;
-    if (Object.values(patch).every((v) => v === undefined) && !b.pick && !hs && !hasCwd) throw new CliError("nothing to change: give --name, --avatar, --body, --clips, --banner, --personality, --hermes, --provider/--model/--effort, --external, --cwd or --harness", "usage");
-    const id = Object.values(patch).some((v) => v !== undefined) ? e.editAgentProfile(ctx.args.id, patch, { clipsChecked: ctx.dry }).id : e.agentProfile(ctx.args.id).id;
-    if (b.pick) e.setAgentBrain(id, b.pick);
-    if (hs) e.setAgentHarnesses(id, hs);
-    if (hasCwd) e.setAgentCwd(id, ["", "none", "null"].includes(String(ctx.flags.cwd).trim()) ? null : String(ctx.flags.cwd));
-    return shown(e, id);
+    if (Object.values(patch).every((v) => v === undefined) && !b.pick && !hs && !hasCwd) throw new CliError("nothing to change: give --connect, --name, --avatar, --body, --clips, --banner, --personality, --tutor/--no-tutor, --hermes, --provider/--model/--effort, --external, --cwd or --harness", "usage");
+    const saved = e.db.tx(() => {
+      const id = Object.values(patch).some((v) => v !== undefined) ? e.editAgentProfile(ctx.args.id, patch, { clipsChecked: ctx.dry }).id : e.agentProfile(ctx.args.id).id;
+      if (b.pick) e.setAgentBrain(id, b.pick);
+      if (hs) e.setAgentHarnesses(id, hs);
+      if (hasCwd) e.setAgentCwd(id, ["", "none", "null"].includes(String(ctx.flags.cwd).trim()) ? null : String(ctx.flags.cwd));
+      return id;
+    });
+    return shown(e, saved);
   },
 });
 

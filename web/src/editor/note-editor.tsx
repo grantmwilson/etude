@@ -2,7 +2,7 @@
 // [] to-do, > quote, ``` code, --- divider, **bold**, *italic*, `code`), the "/" menu, a bubble bar for a
 // selection and code blocks coloured by language. The document is ProseMirror JSON, which is what's stored.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EditorContent, NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type NodeViewProps } from "@tiptap/react";
+import { EditorContent, NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, useEditorState, type Editor, type NodeViewProps } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
 import StarterKit from "@tiptap/starter-kit";
 import CodeBlock from "@tiptap/extension-code-block";
@@ -12,7 +12,8 @@ import { TodoPop } from "./note-todo";
 import { ListTurn } from "./note-list-turn";
 import { DividerDashes } from "./note-divider";
 import Placeholder from "@tiptap/extension-placeholder";
-import Image from "@tiptap/extension-image";
+import { ImageBar, NoteImage } from "./note-image";
+import { BLOCK_BOX_WITH_HEIGHT_ATTRS, useFlexibleBlockResize } from "./note-block-resize";
 import { NoteLink, type NoteLinkOptions } from "./note-link";
 import { MathBlock, MathInline } from "./note-math";
 import { Callout } from "./note-callout";
@@ -20,6 +21,7 @@ import { CardMark, NoteCards } from "./note-cards";
 import { NoteCard } from "./note-card";
 import { CanvasEmbed } from "./note-canvas";
 import { Portal } from "./note-portal";
+import { DatabaseEmbed } from "./note-database";
 import { KanbanEmbed } from "./note-kanban";
 import { NoteEmbeds } from "./note-embed";
 import { FindBar, NoteFind, findShortcut } from "./note-find";
@@ -28,8 +30,8 @@ import { Details, DetailsContent } from "@tiptap/extension-details";
 import { NoteDetailsSummary, ToggleTurn } from "./note-toggle";
 import FileHandler from "@tiptap/extension-file-handler";
 import { api } from "@/lib/api";
-import { acquireBlobUrl, ownPath } from "@/lib/local-url";
 import { isLocal } from "@/lib/transport";
+import { downloadLocalFile } from "@/lib/local-url";
 import { toast } from "sonner";
 import { t as tr, useI18n } from "@/lib/i18n";
 
@@ -37,27 +39,30 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "imag
 
 /** Stores pasted or dropped pictures in the collection's media and puts them in the page. */
 async function insertImages(editor: Editor, files: File[], pos?: number) {
+  const nodes = [];
   for (const f of files) {
-    if (editor.isDestroyed) return;
+    if (editor.isDestroyed || !editor.isEditable) return;
     try {
       const m = await api.uploadMedia(f);
-      if (editor.isDestroyed) return;
-      const node = { type: "image", attrs: { src: m.url, alt: f.name.replace(/\.[^.]+$/, "") } };
-      if (pos === undefined) editor.chain().focus().insertContent(node).run();
-      else editor.chain().focus().insertContentAt(pos, node).run();
+      nodes.push({ type: "image", attrs: { src: m.url, alt: f.name.replace(/\.[^.]+$/, "") } });
     } catch (e) {
       toast.error(tr("notes.editor.common.addFileError", { name: f.name, error: (e as Error).message }));
     }
   }
+  if (!nodes.length || editor.isDestroyed || !editor.isEditable) return;
+  if (pos === undefined) editor.chain().focus().insertContent(nodes).run();
+  else editor.chain().focus().insertContentAt(Math.min(pos, editor.state.doc.content.size), nodes).run();
 }
 import { Bold, Check, Code, Eye, Italic, Link2, Loader2, Pencil, Play, Square, Strikethrough, Underline, X } from "lucide-react";
 import { TextSelection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import katex from "katex";
 import { runCode, runLanguage } from "./note-run";
 import { NoteCodeHighlight } from "./note-code-highlight";
 import { canonicalLanguage, isPseudocode, renderPseudocodeHtml, renderPseudocodeLineHtml, tokenizePseudocodeLine, type PseudoMathRender } from "./pseudocode";
 import { NoteStyle } from "./note-style";
 import { BlockHandle } from "./note-handle";
+import "./note-context-menu";
 import { BlockSelection } from "./note-blocksel";
 import { AlignButton, BlockMenu, StyleButton } from "./note-format";
 import { TableControls } from "./note-table-ui";
@@ -96,9 +101,21 @@ function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeViewProps
   const code = node.textContent;
   const lines = useMemo(() => code.split("\n"), [code]);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const codeSurfaceRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const nodeRef = useRef(node);
   nodeRef.current = node;
+  const resize = useFlexibleBlockResize({
+    editor,
+    getPos,
+    attrs: node.attrs,
+    updateAttributes,
+    editable: editor.isEditable,
+    minWidth: 180,
+    allowHeight: true,
+    minHeight: 80,
+    heightTargetRef: codeSurfaceRef,
+  });
 
   const inspectSelection = () => {
     if (!pseudo || !editor.isEditable || typeof getPos !== "function") return { inside: false, line: 0 };
@@ -205,104 +222,136 @@ function CodeBlockView({ node, updateAttributes, editor, getPos }: NodeViewProps
     editor.commands.blur();
   };
 
+  const codeSurfaceStyle =
+    resize.displayHeight != null ? { height: `${resize.displayHeight}px` } : undefined;
+
   return (
-    <NodeViewWrapper ref={wrapRef} as="div" className={cn("note-code", runs && "is-runnable", pseudo && "is-pseudo", pseudo && !pseudoEditing && "is-preview")}>
-      <div className="note-code-lang" contentEditable={false}>
-        {edit ? (
-          <input
-            autoFocus
-            defaultValue={lang}
-            placeholder={t("notes.editor.code.languagePlaceholder")}
-            aria-label={t("notes.editor.code.languageAria")}
-            onBlur={(e) => {
-              updateAttributes({ language: canonicalLanguage(e.currentTarget.value) });
-              setEdit(false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === "Escape") {
-                e.preventDefault();
-                e.currentTarget.blur();
-              }
-            }}
-          />
-        ) : (
-          <button type="button" onClick={() => editor.isEditable && setEdit(true)}>{lang ? languageName(lang) : t("notes.editor.code.plainText")}</button>
-        )}
-      </div>
-      {runs && (
-        <div className="note-code-run" contentEditable={false}>
-          {run.state.running ? (
-            <button type="button" className="note-run-btn is-stop" onClick={run.stop} title={t("notes.editor.code.stop")}>
-              <Square className="size-2.5 fill-current" /> {t("notes.editor.code.stop")}
-            </button>
-          ) : (
-            <button type="button" className="note-run-btn" onClick={() => run.start(runs, code)} disabled={!code.trim()} title={t("notes.editor.code.runTitle", { shortcut: `${MOD}+Enter` })}>
-              <Play className="size-3 fill-current" /> {t("notes.editor.code.run")}
-            </button>
-          )}
-        </div>
-      )}
-      {pseudo && editor.isEditable && (
-        <div className="note-code-run note-pseudo-actions" contentEditable={false}>
-          {pseudoEditing ? (
-            <button type="button" className="note-run-btn" onMouseDown={(e) => e.preventDefault()} onClick={exitPseudo} title={t("notes.editor.code.renderPseudocodeTitle", { shortcut: `Esc / ${MOD}+Enter` })}>
-              <Eye className="size-3" /> {t("notes.editor.code.preview")}
-            </button>
-          ) : (
-            <button type="button" className="note-run-btn note-pseudo-edit-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => openAtLine(0)} title={t("notes.editor.code.editPseudocodeTitle")}>
-              <Pencil className="size-3" /> {t("notes.editor.common.edit")}
-            </button>
-          )}
-        </div>
-      )}
-      {pseudo && !pseudoEditing && (
+    <NodeViewWrapper
+      ref={(el: HTMLDivElement | null) => {
+        wrapRef.current = el;
+        resize.wrapRef.current = el;
+      }}
+      as="div"
+      className={cn("note-block-wrap note-code-wrap", resize.resizing && "is-resizing")}
+      data-align={resize.align}
+    >
+      <div
+        ref={resize.frameRef}
+        className={cn("note-block-frame", resize.resizing && "is-resizing")}
+        style={resize.frameStyle}
+      >
         <div
-          ref={viewRef}
-          className={cn("note-pseudo-view", !code && "is-empty")}
-          contentEditable={false}
-          onClick={(e) => {
-            const sel = window.getSelection();
-            if (sel && !sel.isCollapsed && viewRef.current?.contains(sel.anchorNode)) return;
-            const row = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-line]");
-            openAtLine(row ? Number(row.dataset.line) : lines.length - 1);
-          }}
+          ref={codeSurfaceRef}
+          style={codeSurfaceStyle}
+          className={cn(
+            "note-code",
+            runs && "is-runnable",
+            pseudo && "is-pseudo",
+            pseudo && !pseudoEditing && "is-preview",
+            resize.displayHeight != null && "has-height",
+          )}
         >
-          {code ? (
-            <div className="note-pseudo-rows" dangerouslySetInnerHTML={{ __html: rendered?.html ?? "" }} />
-          ) : (
-            <div className="note-pseudo-rows">
-              <div className="note-pseudo-row" data-line="0">
-                <span className="note-pseudo-ln" aria-hidden="true">1</span>
-                <span className="note-pseudo-code note-pseudo-placeholder">{t("notes.editor.code.pseudocodePlaceholder")}</span>
-              </div>
+          <div className="note-code-lang" contentEditable={false}>
+            {edit ? (
+              <input
+                autoFocus
+                defaultValue={lang}
+                placeholder={t("notes.editor.code.languagePlaceholder")}
+                aria-label={t("notes.editor.code.languageAria")}
+                onBlur={(e) => {
+                  updateAttributes({ language: canonicalLanguage(e.currentTarget.value) });
+                  setEdit(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+            ) : (
+              <button type="button" onClick={() => editor.isEditable && setEdit(true)}>{lang ? languageName(lang) : t("notes.editor.code.plainText")}</button>
+            )}
+          </div>
+          {runs && (
+            <div className="note-code-run" contentEditable={false}>
+              {run.state.running ? (
+                <button type="button" className="note-run-btn is-stop" onClick={run.stop} title={t("notes.editor.code.stop")}>
+                  <Square className="size-2.5 fill-current" /> {t("notes.editor.code.stop")}
+                </button>
+              ) : (
+                <button type="button" className="note-run-btn" onClick={() => run.start(runs, code)} disabled={!code.trim()} title={t("notes.editor.code.runTitle", { shortcut: `${MOD}+Enter` })}>
+                  <Play className="size-3 fill-current" /> {t("notes.editor.code.run")}
+                </button>
+              )}
             </div>
           )}
+          {pseudo && editor.isEditable && (
+            <div className="note-code-run note-pseudo-actions" contentEditable={false}>
+              {pseudoEditing ? (
+                <button type="button" className="note-run-btn" onMouseDown={(e) => e.preventDefault()} onClick={exitPseudo} title={t("notes.editor.code.renderPseudocodeTitle", { shortcut: `Esc / ${MOD}+Enter` })}>
+                  <Eye className="size-3" /> {t("notes.editor.code.preview")}
+                </button>
+              ) : (
+                <button type="button" className="note-run-btn note-pseudo-edit-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => openAtLine(0)} title={t("notes.editor.code.editPseudocodeTitle")}>
+                  <Pencil className="size-3" /> {t("notes.editor.common.edit")}
+                </button>
+              )}
+            </div>
+          )}
+          {pseudo && !pseudoEditing && (
+            <div
+              ref={viewRef}
+              className={cn("note-pseudo-view", !code && "is-empty")}
+              contentEditable={false}
+              onClick={(e) => {
+                const sel = window.getSelection();
+                if (sel && !sel.isCollapsed && viewRef.current?.contains(sel.anchorNode)) return;
+                const row = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-line]");
+                openAtLine(row ? Number(row.dataset.line) : lines.length - 1);
+              }}
+            >
+              {code ? (
+                <div className="note-pseudo-rows" dangerouslySetInnerHTML={{ __html: rendered?.html ?? "" }} />
+              ) : (
+                <div className="note-pseudo-rows">
+                  <div className="note-pseudo-row" data-line="0">
+                    <span className="note-pseudo-ln" aria-hidden="true">1</span>
+                    <span className="note-pseudo-code note-pseudo-placeholder">{t("notes.editor.code.pseudocodePlaceholder")}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {pseudo ? (
+            <div className="note-pseudo-edit-wrap">
+              <div className="note-pseudo-gutter" contentEditable={false} aria-hidden="true">
+                {lines.map((_, i) => (
+                  <div key={i} className={i === activeLine && pseudoEditing ? "is-active" : undefined}>{i + 1}</div>
+                ))}
+              </div>
+              <pre>
+                <NodeViewContent<"code"> as="code" />
+              </pre>
+            </div>
+          ) : (
+            <pre>
+              <NodeViewContent<"code"> as="code" />
+            </pre>
+          )}
+          {liveLine && (
+            <div className="note-pseudo-live" contentEditable={false} aria-live="polite">
+              <span className="note-pseudo-ln" aria-hidden="true">{liveLine.index + 1}</span>
+              <span className="note-pseudo-code" dangerouslySetInnerHTML={{ __html: liveLine.html }} />
+              {liveLine.error && <span className="note-pseudo-live-err">{liveLine.error}</span>}
+            </div>
+          )}
+          {resize.bottomHandle}
         </div>
-      )}
-      {pseudo ? (
-        <div className="note-pseudo-edit-wrap">
-          <div className="note-pseudo-gutter" contentEditable={false} aria-hidden="true">
-            {lines.map((_, i) => (
-              <div key={i} className={i === activeLine && pseudoEditing ? "is-active" : undefined}>{i + 1}</div>
-            ))}
-          </div>
-          <pre>
-            <NodeViewContent<"code"> as="code" />
-          </pre>
-        </div>
-      ) : (
-        <pre>
-          <NodeViewContent<"code"> as="code" />
-        </pre>
-      )}
-      {liveLine && (
-        <div className="note-pseudo-live" contentEditable={false} aria-live="polite">
-          <span className="note-pseudo-ln" aria-hidden="true">{liveLine.index + 1}</span>
-          <span className="note-pseudo-code" dangerouslySetInnerHTML={{ __html: liveLine.html }} />
-          {liveLine.error && <span className="note-pseudo-live-err">{liveLine.error}</span>}
-        </div>
-      )}
-      {runs && <RunOutput state={run.state} onClear={run.clear} />}
+        {runs && <RunOutput state={run.state} onClear={run.clear} />}
+        {resize.sideHandles}
+        {resize.badge}
+      </div>
     </NodeViewWrapper>
   );
 }
@@ -387,79 +436,13 @@ function RunOutput({ state, onClear }: { state: RunState; onClear(): void }) {
   );
 }
 
-/** Remembers natural dimensions of loaded images so remounting a note reserves the exact box before decode. */
-const imageSizeCache = new Map<string, { w: number; h: number }>();
-function rememberImageSize(src: string, w: number, h: number) {
-  if (w <= 0 || h <= 0) return;
-  imageSizeCache.delete(src);
-  imageSizeCache.set(src, { w, h });
-  while (imageSizeCache.size > 256) {
-    const oldest = imageSizeCache.keys().next().value;
-    if (oldest === undefined) break;
-    imageSizeCache.delete(oldest);
-  }
-}
-
-/** A picture as a plain <img> (so selection and styles stay as they were), its src through the core when there's no server. */
-function imageView({ node }: { node: { type: unknown; attrs: Record<string, any> } }) {
-  const img = document.createElement("img");
-  let shown: string | null = null;
-  let held: { release: () => void } | null = null;
-  const clearReserve = () => {
-    img.style.aspectRatio = "";
-    img.style.width = "";
-  };
-  const onLoad = () => {
-    if (shown && img.naturalWidth > 0 && img.naturalHeight > 0) rememberImageSize(shown, img.naturalWidth, img.naturalHeight);
-    clearReserve();
-  };
-  img.addEventListener("load", onLoad);
-  img.addEventListener("error", clearReserve);
-  const release = () => {
-    held?.release();
-    held = null;
-  };
-  const set = (attrs: Record<string, any>) => {
-    for (const k of ["alt", "title", "width", "height"]) attrs[k] == null ? img.removeAttribute(k) : img.setAttribute(k, String(attrs[k]));
-    const src = (attrs.src as string | null) ?? null;
-    if (src === shown) return;
-    shown = src;
-    release();
-    const cached = src && attrs.width == null && attrs.height == null ? imageSizeCache.get(src) : undefined;
-    if (cached) {
-      img.style.aspectRatio = `${cached.w} / ${cached.h}`;
-      img.style.width = `min(100%, ${cached.w}px)`;
-    } else {
-      clearReserve();
-    }
-    const own = isLocal() ? ownPath(src) : null;
-    if (!own) {
-      if (src) img.setAttribute("src", src);
-      else img.removeAttribute("src");
-      if (img.complete && img.naturalWidth > 0) onLoad();
-      return;
-    }
-    img.removeAttribute("src");
-    const handle = acquireBlobUrl(own);
-    held = handle;
-    handle.promise.then((u) => shown === src && img.setAttribute("src", u), () => {
-      if (shown === src) clearReserve();
-    });
-  };
-  set(node.attrs);
-  return {
-    dom: img,
-    update: (n: { type: unknown; attrs: Record<string, any> }) => n.type === node.type && (set(n.attrs), true),
-    destroy: () => {
-      shown = null;
-      img.removeEventListener("load", onLoad);
-      img.removeEventListener("error", clearReserve);
-      release();
-    },
-  };
-}
-
 const CodeBlockWithLang = CodeBlock.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      ...BLOCK_BOX_WITH_HEIGHT_ATTRS,
+    };
+  },
   addNodeView() {
     return ReactNodeViewRenderer(CodeBlockView);
   },
@@ -467,6 +450,13 @@ const CodeBlockWithLang = CodeBlock.extend({
 
 function Bubble({ editor, page }: { editor: Editor; page?: { id: string; title: string } }) {
   const { t } = useI18n();
+  const marks = useEditorState({
+    editor,
+    selector: ({ editor: e }) => e.state.selection.empty ? null : {
+      bold: e.isActive("bold"), italic: e.isActive("italic"), underline: e.isActive("underline"),
+      strike: e.isActive("strike"), code: e.isActive("code"), link: e.isActive("link"),
+    },
+  });
   const btn = (on: boolean, label: string, run: () => void, Icon: typeof Bold) => (
     <button
       type="button"
@@ -483,15 +473,23 @@ function Bubble({ editor, page }: { editor: Editor; page?: { id: string; title: 
   return (
     <BubbleMenu
       editor={editor}
-      shouldShow={({ editor: e, from, to }) => from !== to && !e.isActive("codeBlock") && !("node" in e.state.selection)}
+      shouldShow={({ editor: e, view, from, to }) =>
+        e.isEditable &&
+        view.hasFocus() &&
+        !e.state.selection.empty &&
+        from !== to &&
+        e.state.doc.textBetween(from, to).length > 0 &&
+        !e.isActive("codeBlock") &&
+        !("node" in e.state.selection)
+      }
       className="note-bubble"
     >
-      {btn(editor.isActive("bold"), t("notes.editor.format.boldTitle", { shortcut: "Ctrl+B" }), () => editor.chain().focus().toggleBold().run(), Bold)}
-      {btn(editor.isActive("italic"), t("notes.editor.format.italicTitle", { shortcut: "Ctrl+I" }), () => editor.chain().focus().toggleItalic().run(), Italic)}
-      {btn(editor.isActive("underline"), t("notes.editor.format.underlineTitle", { shortcut: "Ctrl+U" }), () => editor.chain().focus().toggleUnderline().run(), Underline)}
-      {btn(editor.isActive("strike"), t("notes.editor.format.strikethrough"), () => editor.chain().focus().toggleStrike().run(), Strikethrough)}
-      {btn(editor.isActive("code"), t("notes.editor.format.inlineCodeTitle", { shortcut: "Ctrl+E" }), () => editor.chain().focus().toggleCode().run(), Code)}
-      {btn(editor.isActive("link"), t("notes.editor.format.link"), () => {
+      {btn(!!marks?.bold, t("notes.editor.format.boldTitle", { shortcut: "Ctrl+B" }), () => editor.chain().focus().toggleBold().run(), Bold)}
+      {btn(!!marks?.italic, t("notes.editor.format.italicTitle", { shortcut: "Ctrl+I" }), () => editor.chain().focus().toggleItalic().run(), Italic)}
+      {btn(!!marks?.underline, t("notes.editor.format.underlineTitle", { shortcut: "Ctrl+U" }), () => editor.chain().focus().toggleUnderline().run(), Underline)}
+      {btn(!!marks?.strike, t("notes.editor.format.strikethrough"), () => editor.chain().focus().toggleStrike().run(), Strikethrough)}
+      {btn(!!marks?.code, t("notes.editor.format.inlineCodeTitle", { shortcut: "Ctrl+E" }), () => editor.chain().focus().toggleCode().run(), Code)}
+      {btn(!!marks?.link, t("notes.editor.format.link"), () => {
         if (editor.isActive("link")) return void editor.chain().focus().unsetLink().run();
         const href = window.prompt(t("notes.editor.format.linkPrompt"), "https://");
         if (href && href !== "https://") editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
@@ -515,7 +513,7 @@ function ColumnsBar({ editor }: { editor: Editor }) {
     <BubbleMenu
       editor={editor}
       pluginKey="columnsBar"
-      shouldShow={({ editor: e }) => e.isActive("columns") && e.state.selection.empty}
+      shouldShow={({ editor: e, view }) => e.isEditable && view.hasFocus() && e.isActive("columns") && e.state.selection.empty}
       options={{ placement: "top" }}
       getReferencedVirtualElement={() => {
         const { $from } = editor.state.selection;
@@ -537,6 +535,7 @@ function ColumnsBar({ editor }: { editor: Editor }) {
 }
 
 export interface NoteEditorHandle {
+  appendLecture(blocks: Record<string, unknown>[]): void;
   focusStart(): void;
   /** The cursor at the end, on a new line when the page ends in a block you can't type after. */
   focusEnd(): void;
@@ -553,7 +552,25 @@ export interface NoteEditorHandle {
 /** The page editor typed in last, for Ctrl/⌘+F pressed while nothing on a page has the focus. */
 let lastFocused: Editor | null = null;
 
+// Chrome can deliver the next key before selectionchange after a click, Home/End or an arrow.
+// Split and join commands use the editor state, so a stale caret edits the previous line.
+function syncParagraphCaret(view: EditorView) {
+  const { selection, doc } = view.state;
+  if (view.composing || !view.hasFocus() || !(selection instanceof TextSelection) || !selection.empty) return;
+  const dom = view.dom.ownerDocument.getSelection();
+  if (!dom?.isCollapsed || !dom.focusNode || !view.dom.contains(dom.focusNode)) return;
+  const node = dom.focusNode;
+  const paragraph = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  if (paragraph?.nodeName !== "P" || paragraph.parentNode !== view.dom) return;
+  const pos = view.posAtDOM(node, dom.focusOffset);
+  if (pos === selection.head || pos < 0 || pos > doc.content.size) return;
+  const target = doc.resolve(pos);
+  if (target.parent.type.name !== "paragraph" || target.parent.textContent !== paragraph.textContent) return;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, pos)));
+}
+
 function focusEnd(editor: Editor) {
+  if (!editor.isEditable) return;
   // Like Notion: the cursor goes to an empty line at the end, made when the last block has something in it.
   // Focus at once (Tiptap's focus command waits a frame, and the first key typed would be lost).
   const end = editor.state.doc.lastChild;
@@ -566,7 +583,7 @@ function focusEnd(editor: Editor) {
 /** Marks a change that came from a save made somewhere else: it's shown, not saved again. */
 const EXTERNAL = "etude-external";
 
-export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, placeholder, links, page, editable = true, shared = false, findDock }: {
+export function NoteEditor({ doc, onChange, onChangeLazy, editorRef, onEscapeUp, onSubmit, placeholder, links, page, editable = true, shared = false, findDock }: {
   /** Where the find bar goes (the page's top right). Without it the editor has no find. */
   findDock?: React.RefObject<HTMLElement | null>;
   /** In a shared folder: others' cursors show here and this one's goes to them. */
@@ -578,7 +595,9 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
   page?: { id: string; title: string };
   /** Where [[links]] find, make and open pages. */
   links: NoteLinkOptions;
-  onChange(doc: NoteDoc): void;
+  onChange?(doc: NoteDoc): void;
+  /** Deferred serialization callback: receives a memoized getter backed by the immutable ProseMirror doc so typing skips eager getJSON(). */
+  onChangeLazy?(getDoc: () => NoteDoc): void;
   editorRef?: React.MutableRefObject<NoteEditorHandle | null>;
   /** ArrowUp at the very start of the page: back to the title. */
   onEscapeUp?(): void;
@@ -590,6 +609,8 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
   const { t, locale } = useI18n();
   const change = useRef(onChange);
   change.current = onChange;
+  const changeLazy = useRef(onChangeLazy);
+  changeLazy.current = onChangeLazy;
   const pageRef = useRef(page);
   pageRef.current = page;
   const sharedRef = useRef(shared);
@@ -643,6 +664,11 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
       NoteCard.configure({ page: () => pageRef.current ?? null }),
       CanvasEmbed.configure({ page: () => pageRef.current ?? null }),
       Portal.configure({ page: () => pageRef.current ?? null }),
+      DatabaseEmbed.configure({
+        page: () => pageRef.current ?? null,
+        links: () => linkRef.current ?? null,
+        renderEditor: (p) => <NoteEditor {...p} />,
+      }),
       KanbanEmbed.configure({
         page: () => pageRef.current ?? null,
         links: () => linkRef.current ?? null,
@@ -680,17 +706,7 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
         onPaste: (e: Editor, files: File[]) => void insertImages(e, files),
         onDrop: (e: Editor, files: File[], pos: number) => void insertImages(e, files, pos),
       }),
-      // Only images in the collection's media or on the web, never data: or javascript: URLs.
-      Image.extend({
-        addAttributes() { return { ...this.parent?.(), src: { default: null, parseHTML: (el: HTMLElement) => { const s = el.getAttribute("src") || el.getAttribute("data-etude-src") || ""; return /^(\/media\/files\/|https:\/\/)/.test(s) ? s : null; } } }; },
-        // A picture in the media shows in the web edition too, where there is no server to ask for it.
-        addNodeView() { return imageView as any; },
-        // Wherever the plain markup is used instead, the web edition's media URL waits in data-etude-src (no server to ask).
-        renderHTML({ HTMLAttributes }) {
-          const src = HTMLAttributes.src as string | undefined;
-          return ["img", isLocal() && ownPath(src) ? { ...HTMLAttributes, src: undefined, "data-etude-src": src } : HTMLAttributes];
-        },
-      }).configure({ inline: false }),
+      NoteImage,
       NotePresence.configure({ page: () => (sharedRef.current ? (pageRef.current ?? null) : null) }),
       NoteLink.configure({
         pages: (q: string) => linkRef.current.pages(q),
@@ -703,7 +719,19 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
     editorProps: {
       // No spellcheck, autocorrect or auto-capitals: notes are full of code, formulas and names they'd "fix".
       attributes: { class: "note-prose", "aria-label": tr("notes.editor.pageAria"), spellcheck: "false", autocorrect: "off", autocapitalize: "off" },
+      handleClick(_view, _pos, event) {
+        if (!isLocal()) return false;
+        const link = (event.target as Element | null)?.closest("a");
+        const path = link?.getAttribute("href");
+        if (!path || !/^\/media\/files\/[a-f0-9]{64}\.[a-z0-9]{1,10}$/.test(path)) return false;
+        event.preventDefault();
+        const ext = path.slice(path.lastIndexOf("."));
+        const label = link?.textContent?.trim() || path.slice(path.lastIndexOf("/") + 1);
+        downloadLocalFile(path, label.toLowerCase().endsWith(ext) ? label : label + ext);
+        return true;
+      },
       handleKeyDown(view, e) {
+        if (!e.isComposing && (e.key === "Enter" || e.key === "Backspace" || e.key === "Delete")) syncParagraphCaret(view);
         // A selected canvas block is never replaced by typing: only Delete/Backspace/arrows/Enter act on it.
         const sel = view.state.selection as any;
         if (sel.node?.type?.name === "canvasEmbed" && e.key.length === 1 && !e.ctrlKey && !e.metaKey) return true;
@@ -747,11 +775,6 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
             (view.dom as HTMLElement).blur();
             return true;
           }
-          if (submit.current) {
-            e.preventDefault();
-            submit.current();
-            return true;
-          }
         }
         if (e.key === "ArrowDown" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && view.state.selection.empty) {
           const { $from } = view.state.selection;
@@ -788,7 +811,13 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
     },
     onUpdate: ({ editor: e, transaction }) => {
       if (transaction.getMeta(EXTERNAL)) return;
-      change.current(e.getJSON() as NoteDoc);
+      if (changeLazy.current) {
+        const pmDoc = e.state.doc;
+        let cached: NoteDoc | null = null;
+        changeLazy.current(() => (cached ??= pmDoc.toJSON() as NoteDoc));
+      } else {
+        change.current?.(e.getJSON() as NoteDoc);
+      }
     },
   });
   // "/" → Image picks files outside the editor; only the editor that opened the picker inserts them.
@@ -806,6 +835,13 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
     if (!editorRef) return;
     // Focus at once (Tiptap's focus command waits a frame, and keys typed right after Enter in the title would land there).
     editorRef.current = {
+      appendLecture(blocks) {
+        if (!editor.isEditable || editor.isDestroyed) throw new Error(t("notes.lecture.changed"));
+        const nodes = blocks.map(block => editor.schema.nodeFromJSON(block));
+        const tr = editor.state.tr.insert(editor.state.doc.content.size, nodes);
+        tr.doc.check();
+        editor.view.dispatch(tr);
+      },
       focusStart: () => {
         if (!editor) return;
         editor.view.focus();
@@ -861,7 +897,12 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
   }, [editor, findDock]);
   // The role can change while the page is open (the owner made you a viewer, or an editor).
   useEffect(() => {
-    if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
+    if (editor && editor.isEditable !== editable) {
+      editor.setEditable(editable, false);
+      if (!editor.isDestroyed) {
+        editor.view.dispatch(editor.state.tr.setMeta(EXTERNAL, true).setMeta("addToHistory", false));
+      }
+    }
   }, [editor, editable]);
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -872,7 +913,8 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
   return (
     <>
       <Bubble editor={editor} page={page} />
-      <TableControls editor={editor} />
+      <ImageBar editor={editor} />
+      {editable && <TableControls editor={editor} />}
       <ColumnsBar editor={editor} />
       <BlockMenu editor={editor} />
       {findDock?.current && (
@@ -889,6 +931,7 @@ export function NoteEditor({ doc, onChange, editorRef, onEscapeUp, onSubmit, pla
         editor={editor}
         className="note-editor"
         onMouseDown={(e) => {
+          if (!editor.isEditable) return;
           // A click in the empty space under the last block puts the cursor at the end (a new line when the
           // page ends in something you can't type after, like code or a picture), the way Notion does.
           const prose = editor.view.dom as HTMLElement;

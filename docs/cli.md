@@ -218,6 +218,14 @@ These work on every command, before or after the command words.
 
 ### Command tree
 
+- **telemetry**: Inspect telemetry permissions and classify traffic on this device (`etude telemetry` alone runs `status`)
+  - [`telemetry status`](#telemetry-status) Show the effective traffic class, its source, the saved mode and the privacy switches.
+  - [`telemetry reset-id`](#telemetry-reset-id) Rotate the anonymous install ID and deck hash salt and drop queued usage events.
+  - [`telemetry internal`](#telemetry-internal) Mark this device's traffic as internal (on) or production (off).
+- **speech**: Discover speech models, transcribe audio and read text aloud (`etude speech` alone runs `models`)
+  - [`speech models`](#speech-models) List transcription and speech models, voices and key availability.
+  - [`speech transcribe`](#speech-transcribe) Transcribe a base64 audio clip. Use - to read base64 from stdin.
+  - [`speech speak`](#speech-speak) Read text aloud and return base64 audio.
 - **deck**: Decks: the tree, settings inheritance, presets, description and grading instructions (`etude deck` alone runs `list`)
   - [`deck list`](#deck-list) The deck tree with due counts.
   - [`deck faces`](#deck-faces) The faces of the cards in a deck and its subdecks, with the types that make each and how many are new: what `newPerFace` can limit.
@@ -230,6 +238,7 @@ These work on every command, before or after the command words.
   - [`deck unarchive`](#deck-unarchive) Bring an archived deck back.
   - [`deck archived`](#deck-archived) The archive: each archived deck with how much of it is still remembered.
   - [`deck icon`](#deck-icon) Get or set the picture a deck shows in the Library.
+  - [`deck skin`](#deck-skin) Get or set a deck’s cover on its page and Home, independently of its Library icon.
   - [`deck delete`](#deck-delete) Delete a deck and its subdecks. Use --items to also delete their items, cards and review history.
   - [`deck description`](#deck-description) Get or set a deck's markdown description.
   - [`deck instructions`](#deck-instructions) Get or set a deck's AI grading instructions (they apply to its subdecks too).
@@ -292,6 +301,7 @@ These work on every command, before or after the command words.
   - [`note edit`](#note-edit) Change a note's title, icon, look (cover, width, font, text size) or whole body, or turn a page into a folder and back. For part of a page use note patch or note append.
   - [`note tree`](#note-tree) The notes as an indented tree, one per line: title, a mark for its kind (folders end in /) and the start of its id. Any id start, title or path works wherever a command takes a note.
   - [`note read`](#note-read) A note to read: a line with its path, kind, id and last change, then a page as Markdown, a file's or web file's text, a kanban board, a canvas's elements, a PDF's place in the media, or what's in a folder.
+  - [`note lecture`](#note-lecture) Send a transcript on stdin to the configured AI model and return editable lecture blocks for note append --json.
   - [`note append`](#note-append) Add to a page or file without touching what's there: Markdown (or block JSON) to a page, text to a file or web file. At the end, at the top, under a heading or before a block or line.
   - [`note patch`](#note-patch) Replace a piece of a page or file, like find-and-replace: on a page's Markdown (what `note read` shows), only the blocks it touches change; on a file or web file, the exact text.
   - [`note block`](#note-block) One top-level block of a page as JSON (the editor's own node: columns, toggles, portals, colours and all), or change it: replace it with JSON or Markdown, move it, or delete it.
@@ -300,13 +310,14 @@ These work on every command, before or after the command words.
   - [`note canvas edit`](#note-canvas-edit) Change an element: its words, colours, size, place (--x/--y, or --dx/--dy to nudge), ends (arrows), or bring it to the front or send it to the back. A shape's label and the arrows tied to it follow.
   - [`note canvas delete`](#note-canvas-delete) Remove elements from a canvas, with their labels; arrows that pointed at them stay, let go.
   - [`note canvas batch`](#note-canvas-batch) Apply a JSON list of add, edit and delete operations to a canvas in one save (`as` on add sets a local alias usable in from/to/element).
-  - [`note portal`](#note-portal) Open a portal in a page: a window onto a web file (live), a canvas or a kanban board, at the end of the page or at --at. Edits to the note show through every portal to it.
+  - [`note portal`](#note-portal) Open a portal in a page: a window onto a web file (live), a canvas, a kanban board or a database, at the end of the page or at --at. Edits to the note show through every portal to it.
   - [`note move`](#note-move) Put a page inside another page, or at the top level with --top.
   - [`note archive`](#note-archive) Archive a page and the pages inside it. Nothing is deleted.
   - [`note unarchive`](#note-unarchive) Bring an archived page back, with the pages inside it.
   - [`note delete`](#note-delete) Delete a page for good, with every page inside it.
   - [`note search`](#note-search) Pages whose title or text has every word, title matches first.
   - [`note import`](#note-import) Import markdown files or a whole folder (an Obsidian vault) as pages, PDFs as PDF notes, code and text files (.py, .tex, …) as files, and .excalidraw drawings as canvases.
+  - [`note import-notion`](#note-import-notion) Import a Notion Markdown & CSV ZIP into the Notebook.
   - [`note tutorial`](#note-tutorial) Add the Notes tutorial: a folder of pages that shows what Notes can do, each with a short Try it yourself, and the deck Notes::Notes showcase with its cards.
   - [`note export`](#note-export) A page as Markdown (with [[links]]) or as a standalone HTML file; a canvas as a .excalidraw file; a kanban board as Markdown Obsidian's Kanban plugin opens; a file as its own text.
   - [`note pin`](#note-pin) Pin a page to the start page (a New tab in Notes). Pins show in the order they were made.
@@ -322,6 +333,26 @@ These work on every command, before or after the command words.
   - [`note kanban card`](#note-kanban-card) One card: its column, due day, labels, cover, and its page as Markdown.
   - [`note kanban archive`](#note-kanban-archive) Archive a card (it keeps its page, out of every column), or with --restore bring it back to the first column.
   - [`note kanban column`](#note-kanban-column) Add a column (when no column has this name) or change one: rename it, colour it, give it a limit, make its cards count as done, move it, or remove it (its cards go to the archive).
+  - [`note db create`](#note-db-create) Create a database from a starter or a complete version 1 JSON document.
+  - [`note db show`](#note-db-show) Read a complete database, including archived rows and their pages.
+  - [`note db schema`](#note-db-schema) Read the column definitions, saved views and row templates.
+  - [`note db row-show`](#note-db-row-show) Read one row, including its rich page.
+  - [`note db query`](#note-db-query) Search and evaluate rows, computed values, groups and calculations.
+  - [`note db edit`](#note-db-edit) Change the description, activeViewId or locked setting.
+  - [`note db row-add`](#note-db-row-add) Add a row and its page. Use templateId in --data, null for blank.
+  - [`note db row-edit`](#note-db-row-edit) Change a row. Merge props by property name or id, set archived to archive or restore.
+  - [`note db row-rm`](#note-db-row-rm) Permanently remove the row and page.
+  - [`note db prop-add`](#note-db-prop-add) Add a property. Set options, formats, formulas and relation targets in --data.
+  - [`note db prop-edit`](#note-db-prop-edit) Rename or reconfigure a property.
+  - [`note db prop-rm`](#note-db-prop-rm) Remove a non-title property and its values.
+  - [`note db view-add`](#note-db-view-add) Add and activate a view.
+  - [`note db view-edit`](#note-db-view-edit) Change a view, including its filters, ordering, grouping or layout.
+  - [`note db view-rm`](#note-db-view-rm) Remove one view, keeping its rows.
+  - [`note db template-add`](#note-db-template-add) Save a reusable row page, optionally the default.
+  - [`note db template-edit`](#note-db-template-edit) Edit a row template.
+  - [`note db template-rm`](#note-db-template-rm) Remove a template. Existing rows are unchanged.
+  - [`note db import-csv`](#note-db-import-csv) Append CSV data, matching header names and inferring new properties.
+  - [`note db export`](#note-db-export) Export active rows as CSV or Markdown, or the entire database as JSON.
 - **folder**: Folders on this computer, open in the Notebook: read and changed where they are, nothing copied. Each file keeps its format: Markdown and text as text, a page as a .etude file (`etude folder` alone runs `list`)
   - [`folder list`](#folder-list) The folders open in the Notebook.
   - [`folder open`](#folder-open) Open a folder on this computer in the Notebook. Its files stay where they are; Markdown opens in a live editor, .etude pages in the page editor, code and text in the file editor, PDFs and pictures as themselves.
@@ -331,7 +362,7 @@ These work on every command, before or after the command words.
   - [`folder read`](#folder-read) A file's text exactly as it is on disk, after a line with its place, id and last change. A page (.etude) reads as Markdown, the way `note read` shows one.
   - [`folder write`](#folder-write) Replace a file's text on disk. Line ends and a byte-order mark stay as the file had them. A page (.etude) takes its body as Markdown (--md), which drops what Markdown can't say (columns, portals): for a small change use `folder patch`.
   - [`folder patch`](#folder-patch) Find-and-replace in a file's text on disk, or in a page's (.etude) Markdown, touching only the blocks it changes. The text to find must be there exactly once unless --all.
-  - [`folder new`](#folder-new) A new page, canvas, kanban board, web file, file or folder inside a folder on this computer. A name with an extension (notes.md, main.py) makes that file; a name without one makes an Etude page (Name.etude). --kind canvas or kanban makes that kind of .etude file, --kind web an .html file.
+  - [`folder new`](#folder-new) A new page, canvas, kanban board, database, web file, file or folder inside a folder on this computer. A name with an extension (notes.md, main.py) makes that file; a name without one makes an Etude page (Name.etude). --kind canvas, kanban or database makes that kind of .etude file, --kind web an .html file.
   - [`folder rename`](#folder-rename) Give a file or folder a new name where it is. A Markdown file or a page keeps its extension when the new name leaves it out.
   - [`folder move`](#folder-move) Move a file or folder into another folder on this computer, keeping its name. With --index it goes at that place among what's there, which also works in the folder it's already in: that puts a folder's files in an order of your own (a disk has none, so Etude keeps it for this computer; `folder sort` goes back to names).
   - [`folder sort`](#folder-sort) Put what's in a folder back in the order of its names (folders first), dropping the order it was given by hand.
@@ -339,7 +370,7 @@ These work on every command, before or after the command words.
   - [`folder restore`](#folder-restore) Put something back from a folder's trash where it was.
   - [`folder search`](#folder-search) Files in the open folders by name, then Markdown and text files by the words in them.
   - [`folder where`](#folder-where) The id the Notebook uses for a path on disk (for `etude view open`), or null when no open folder holds it.
-  - [`folder take`](#folder-take) Move a note of the collection, with what's under it, into a folder on this computer as files: a page, a canvas and a kanban board each become Name.etude, a web file Name.html, a file note the file it names, a PDF note its PDF, a folder a directory (a note with notes under it gets a directory of its name and sits inside; a folder goes into a directory of its name that's already there). Every file is read back before anything changes in the collection; then links to what moved follow it, and the notes that moved are archived (they come back from the Archive).
+  - [`folder take`](#folder-take) Move a note of the collection, with what's under it, into a folder on this computer as files: a page, a canvas, a kanban board and a database each become Name.etude, a web file Name.html, a file note the file it names, a PDF note its PDF, a folder a directory (a note with notes under it gets a directory of its name and sits inside; a folder goes into a directory of its name that's already there). Every file is read back before anything changes in the collection; then links to what moved follow it, and the notes that moved are archived (they come back from the Archive).
   - [`folder bring`](#folder-bring) Move files of a folder on this computer into the collection as notes, the other way of `folder take`: a .etude file becomes the page, canvas or board it holds, a Markdown or text file a file note, an .html file a web file, a PDF a PDF note, a directory a folder note with what's in it. Images, sound, video and other binary files have no note kind: a move that holds one is refused before anything changes. The notes are made and read back first; then links to the files follow them and the files go to their folder's trash.
   - [`folder sync list`](#folder-sync-list) The folders Sync carries to your other devices: the ones with a place on this computer (`here`), and the ones other devices carry that aren't on this computer yet (`elsewhere`).
   - [`folder sync on`](#folder-sync-on) Start carrying a folder of this computer to your other devices through Sync. Every file in it travels as it is (not dot-names, the trash, or files over 100 MB). This computer becomes the folder's home: when one file changes in two places, its version keeps the name. --dry-run says how much would travel.
@@ -366,8 +397,13 @@ These work on every command, before or after the command words.
   - [`view pages`](#view-pages) Show or hide Notes' page tree under the Notes row in the sidebar.
   - [`view panel`](#view-panel) Open or close the Ask side panel.
   - [`view sidebar-items`](#view-sidebar-items) Inspect or change which desktop sidebar items are visible on the open window (at least one item always stays visible).
-  - [`view workspace`](#view-workspace) Show the current workspace focus preset, or switch to study, agents, calendar, flashcards, or notes.
-  - [`view go`](#view-go) Go to another screen of the app: notes, library, agents, calendar, agenda, study (with ?deck=…), browse, stats, archive, types, market, settings, or any path.
+  - [`view workspace`](#view-workspace) Show the current workspace focus preset, or switch to study, agents (Etudex), calendar, flashcards, or notes.
+  - [`view home`](#view-home) Inspect or set the default startup home route (home/start -> /start, decks/library -> /, notes -> /notes, etudex/agents -> /agents, agenda/calendar -> /agenda).
+  - [`view go`](#view-go) Go to another screen of the app: home (/start), decks/library (/), notes, etudex (/agents), calendar, agenda, study (with ?deck=…), browse, stats, types, market, settings, or any path.
+- **terminal**: Manage shell sessions on the local Etude server (`etude terminal` alone runs `list`)
+  - [`terminal list`](#terminal-list) List local terminals, including exited tabs.
+  - [`terminal new`](#terminal-new) Start a shell on the local Etude server. Open Terminal in Etudex to use it.
+  - [`terminal close`](#terminal-close) Stop a shell and remove its tab and scrollback.
 - **type**: Card types: fields, template (HTML/CSS/JS), prepare script and grader (`etude type` alone runs `list`)
   - [`type list`](#type-list) Card types with their grader, item count and whether they are shipped, edited or custom.
   - [`type decks`](#type-decks) Where a type is used: each deck holding its items (archived ones left out), with item and card counts, most cards first.
@@ -406,6 +442,25 @@ These work on every command, before or after the command words.
   - [`study answer`](#study-answer) Submit and rate in one step: grades the answer, then applies the suggested rating (or the one you give).
   - [`study undo`](#study-undo) Undo the most recent review made on this device (any card): the card returns exactly to its previous state, and the graded answer is discarded.
   - [`study watch`](#study-watch) Watch mode: the cards of a scope in order, one per item, each with an example answer and its grade. Records nothing.
+- **test**: Tests: decks of questions taken once and scored, outside spaced repetition (`etude test` alone runs `list`)
+  - [`test list`](#test-list) Every test, with its settings, question count and how the last and best sittings went.
+  - [`test show`](#test-show) One test: its settings, question count and results so far.
+  - [`test create`](#test-create) Make a test. Its questions are the cards of a new deck under Tests: add items there, or copy them in with `test copy`.
+  - [`test set`](#test-set) Change a test's settings, title or description. Running sittings keep the settings they started with.
+  - [`test copy`](#test-copy) Copy cards into a test as new questions. The originals, and their study schedule, stay as they are.
+  - [`test delete`](#test-delete) Delete a test, its questions and every sitting.
+  - [`test start`](#test-start) Start a sitting. Each sitting gets new values unless --replay gives a past sitting to repeat with the same values.
+  - [`test sittings`](#test-sittings) A test's sittings, newest first, with their scores.
+  - [`test sitting`](#test-sitting) Where a sitting stands: its questions, which are answered, and grades once they may be shown.
+  - [`test question`](#test-question) One question of a sitting: the card's view, any saved answer, and its grade when the sitting may show it.
+  - [`test answer`](#test-answer) Save an answer. When the test shows results after each question, it's graded now and locked.
+  - [`test finish`](#test-finish) Finish a sitting: grade every answer (AI-graded ones too) and score it. Unanswered questions score 0.
+  - [`test mark`](#test-mark) Mark a question of a finished sitting yourself: 1 right, 0.5 partly, 0 wrong, or `clear`.
+- **home**: Morning Desk daily snapshot, non-destructive backlog spreading, and recent-item visits (`etude home` alone runs `summary`)
+  - [`home summary`](#home-summary) Morning Desk daily snapshot: learner state, today's due/overdue/warm-up counts and decks, Jump Back In recent items, upcoming 7-day exams/events/tasks, and progress.
+  - [`home spread-backlog`](#home-spread-backlog) Spread due/overdue review cards non-destructively across N days (highest retrievability first, leaving FSRS stability/difficulty/reps/lapses untouched).
+  - [`home undo-spread`](#home-undo-spread) Undo a backlog spread, restoring each untouched card's original due timestamp.
+  - [`home visit`](#home-visit) Record a visit to a deck, course, page, canvas, PDF, or chat for Home's Jump Back In list (passive visits under 10s are ignored unless --mutated).
 - **stats**: Statistics: overview, forecast, recall per tag, adaptive skills, concepts (`etude stats` alone runs `overview`)
   - [`stats overview`](#stats-overview) Everything the Stats page shows for a scope: card states, retention, recall, daily activity, forecast, ratings, verdicts, streak, deadline.
   - [`stats forecast`](#stats-forecast) Cards due per day for the next 30 days (overdue counts on today).
@@ -413,8 +468,8 @@ These work on every command, before or after the command words.
   - [`stats concepts`](#stats-concepts) Concepts in a deck from `concept::` and `needs::` tags: what each needs, how many of its cards are mastered, and whether it's locked.
   - [`stats tags`](#stats-tags) Predicted recall per tag (with parent tags), weakest first.
   - [`stats weak`](#stats-weak) Cards most likely forgotten or most often lapsed: candidates for rewording, splitting or suspending.
-- **agenda**: What's coming and what's late: exam deadlines and kanban due dates (`etude agenda` alone runs `list`)
-  - [`agenda list`](#agenda-list) Exam deadlines of active decks and due kanban cards, by day, late tasks included.
+- **agenda**: What's coming and what's late: exam deadlines and dated tasks (`etude agenda` alone runs `list`)
+  - [`agenda list`](#agenda-list) Exam deadlines of active decks and dates on open kanban cards and database rows, by day, late tasks included.
   - [`agenda export`](#agenda-export) The agenda as an iCalendar (.ics) file, to import into a calendar app.
 - **calendar**: Local-first calendars, recurring events, and .ics import/export/subscriptions (`etude calendar` alone runs `list`)
   - [`calendar list`](#calendar-list) List all calendars (seeds a default Personal calendar on first access).
@@ -427,9 +482,15 @@ These work on every command, before or after the command words.
   - [`calendar update`](#calendar-update) Edit an event, or one/following occurrences of a recurring series.
   - [`calendar remove`](#calendar-remove) Delete an event, or one/following occurrences of a recurring series.
   - [`calendar import`](#calendar-import) Import an RFC 5545 .ics file (idempotent upsert by UID and RECURRENCE-ID).
-  - [`calendar export`](#calendar-export) Export one or all calendars as an RFC 5545 .ics file.
+  - [`calendar export`](#calendar-export) Export one, several, or all calendars as an RFC 5545 .ics file.
   - [`calendar subscribe`](#calendar-subscribe) Subscribe to an external .ics or webcal:// feed URL (SSRF-checked).
   - [`calendar sync`](#calendar-sync) Refresh one subscribed .ics calendar or all subscriptions.
+- **notify**: Send and manage local inbox notifications (`etude notify` alone runs `list`)
+  - [`notify send`](#notify-send) Send a notification to windows connected to this collection.
+  - [`notify list`](#notify-list) List recent notifications, newest first, and the total unread count.
+  - [`notify read`](#notify-read) Mark a notification or the whole inbox as read.
+  - [`notify dismiss`](#notify-dismiss) Dismiss a notification.
+  - [`notify clear`](#notify-clear) Dismiss all notifications.
 - **activity**: Your own activity in the app (time and typing per page, file, chat and screen), for Stats. Off unless you turn it on (`etude activity` alone runs `status`)
   - [`activity status`](#activity-status) Whether Activity is on, how long it's kept, and how much is recorded.
   - [`activity on`](#activity-on) Start recording your activity on this device.
@@ -446,7 +507,7 @@ These work on every command, before or after the command words.
   - [`settings banner get`](#settings-banner-get) Your banner (the cover behind your picture) and the colours and patterns it can be. null matches your picture.
   - [`settings banner set`](#settings-banner-set) Set your banner: a preset, an image of your own, or match (follow your picture).
   - [`settings test-ai`](#settings-test-ai) Grade a fixed sample answer with the configured providers, to check keys and models. Costs a fraction of a cent.
-  - [`settings onboarding`](#settings-onboarding) Whether first-run setup would show (not done and no decks yet), and the comfort level picked there.
+  - [`settings onboarding`](#settings-onboarding) Read legacy setup status for older clients.
   - [`settings consent list`](#settings-consent-list) Who AI grading and Ask send to with the current settings, and whether you agreed to each. Only the iPhone app asks.
   - [`settings consent agree`](#settings-consent-agree) Agree to send to an AI provider: cards and answers for grading, messages for Ask. Only the iPhone app asks for it.
   - [`settings consent withdraw`](#settings-consent-withdraw) Take back your OK for an AI provider: in the iPhone app nothing more goes to it until you agree again.
@@ -590,10 +651,13 @@ These work on every command, before or after the command words.
   - [`plugin permissions`](#plugin-permissions) Grant or revoke permissions for an installed plugin (user-only).
   - [`plugin uninstall`](#plugin-uninstall) Uninstall a plugin and remove its collection storage (user-only).
 - **agent**: The in-app assistant: ask it to change your collection, list and manage its conversations (`etude agent` alone runs `list`)
+  - [`agent readiness`](#agent-readiness) Check whether the assistant can answer without contacting a provider or starting an external agent.
   - [`agent ask`](#agent-ask) Send a message to the assistant and wait for its reply. It can run Etude commands on the collection.
   - [`agent edit`](#agent-edit) Rewrite one of your messages and send it again: the conversation goes back to just before it, and the assistant answers the new words.
   - [`agent btw`](#agent-btw) Ask something on the side of a conversation: a new side chat that knows the conversation as it is now (even mid-reply) answers, and the conversation itself isn't touched.
   - [`agent list`](#agent-list) Conversations with the assistant, newest first.
+  - [`agent search`](#agent-search) Search assistant conversations by title or message text, newest first.
+  - [`agent tasks`](#agent-tasks) List active on-disk background tasks (such as Hermes tasks) for one conversation or across all conversations; live Claude Code and ACP-pool tasks are tracked by the running app/server (`/api/agent/tasks`).
   - [`agent show`](#agent-show) One conversation with all its messages, the commands run and their output.
   - [`agent cwd`](#agent-cwd) Set or clear the working folder for a conversation with an external agent.
   - [`agent rename`](#agent-rename) Give a conversation your own title. Automatic titles stop for it.
@@ -609,6 +673,14 @@ These work on every command, before or after the command words.
   - [`agents remove`](#agents-remove) Remove an agent profile. Minimi can't be removed. Its chats stay and continue with Minimi.
   - [`agents permission`](#agents-permission) How much Ask asks before it acts: before every change, only before what could do harm, or never.
   - [`agents default`](#agents-default) Make a profile the default: new chats start with it and its body sits in the corner.
+- **etudim**: Etudim visual engine (Manim-TS WebGL2 + declarative widgets): guide, validate specs, render HTML or save to Notebook (`etude etudim` alone runs `guide`)
+  - [`etudim guide`](#etudim-guide) Print the Etudim visual engine reference (declarative JSON specs, Manim-TS scenes, tokens, components, examples).
+  - [`etudim validate`](#etudim-validate) Validate a declarative Etudim widget JSON spec and report its kind and runtime engine (manim or base).
+  - [`etudim render`](#etudim-render) Render a declarative Etudim spec or custom scene script to compact etude-hosted HTML, standalone HTML, a file, or a Notebook web note.
+- **skill**: Bundled Etude skills (etude, etude-tutor): list, read, and install into agent skill directories (`etude skill` alone runs `list`)
+  - [`skill list`](#skill-list) List bundled skills shipped with Etude.
+  - [`skill show`](#skill-show) Print a bundled skill's contents (JSON or `--raw` Markdown).
+  - [`skill install`](#skill-install) Install a bundled skill into an agent's skills directory (user-only; blocked for Ask Etude and MCP).
 - **db**: The database file: path, backups, integrity, schema version
   - [`db path`](#db-path) Which database and media directory the CLI uses, and how it was chosen.
   - [`db backup`](#db-backup) Copy the database consistently (SQLite online backup; safe while the server runs).
@@ -618,12 +690,170 @@ These work on every command, before or after the command words.
 - **feedback**: Feedback: tell the Etude team about a wrong or mistranslated card in a Market deck, an app bug, or an idea
   - [`feedback send`](#feedback-send) Send a report to the Etude team (sync.etude.study). With --card, a card from a Market deck sends its deck, version and fields; cards from your own decks send nothing of theirs.
 - **top level**
-  - [`mcp`](#mcp) Serve the collection to an AI agent over the Model Context Protocol (stdio): tools for notes, calendars and read-only plugin info, plus etude_help and etude_run for every other command.
+  - [`mcp`](#mcp) Serve the collection to an AI agent over the Model Context Protocol (stdio): tools for Home, notes, calendars, read-only plugin info, widget_ui, and etudim, plus etude_help, etude_run, prompts, and skill resources.
   - [`serve`](#serve) Run the web app and HTTP API.
   - [`update`](#update) Update this copy of Etude from its GitHub repo: fetch, fast-forward, install dependencies, rebuild the web app.
   - [`search`](#search) Find cards with the search language (one row per card). Same as `etude card list`.
   - [`commands`](#commands) The catalog of every command: args, flags with types and defaults, examples, whether it writes. JSON for agents.
   - [`version`](#version) Print the Etude version.
+
+## telemetry
+
+Inspect telemetry permissions and classify traffic on this device.
+
+### etude telemetry status
+
+<a id="telemetry-status"></a>
+
+Show the effective traffic class, its source, the saved mode and the privacy switches.
+
+An explicit override takes precedence over ETUDE_TRAFFIC or ETUDE_TELEMETRY_MODE, then automated tests, then the device mode. The default is production. The CLI never starts telemetry.
+
+```
+etude telemetry status
+```
+
+*read-only*
+
+Output: { traffic, source, persisted, allowed, errorReports, usageStats }
+
+```sh
+etude telemetry
+etude telemetry status
+```
+
+### etude telemetry reset-id
+
+<a id="telemetry-reset-id"></a>
+
+Rotate the anonymous install ID and deck hash salt and drop queued usage events.
+
+When usage stats are disabled, no ID is created. A dry run reports whether a reset would take place without touching the queue.
+
+```
+etude telemetry reset-id [flags]
+```
+
+*writes · `--dry-run`*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { ok, reset, installId?, reason? } or { dryRun, ok, wouldReset, reason? }
+
+```sh
+etude telemetry reset-id
+etude telemetry reset-id --dry-run
+```
+
+### etude telemetry internal
+
+<a id="telemetry-internal"></a>
+
+Mark this device's traffic as internal (on) or production (off).
+
+The mode stays in $ETUDE_HOME/telemetry-mode.json. It does not sync or change privacy switches. A dry run previews the resulting mode without writing it.
+
+```
+etude telemetry internal <state> [flags]
+```
+
+*writes · `--dry-run` · no database*
+
+| Argument | Description |
+| --- | --- |
+| `state` | on or off |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { traffic, source, persisted, dryRun }
+
+```sh
+etude telemetry internal on
+etude telemetry internal off --dry-run
+etude telemetry internal off
+```
+
+## speech
+
+Discover speech models, transcribe audio and read text aloud.
+
+### etude speech models
+
+<a id="speech-models"></a>
+
+List transcription and speech models, voices and key availability.
+
+```
+etude speech models
+```
+
+*read-only*
+
+Output: { stt: { hasKey, keys, models }, tts: { hasKey, models } }
+
+```sh
+etude speech models
+```
+
+### etude speech transcribe
+
+<a id="speech-transcribe"></a>
+
+Transcribe a base64 audio clip. Use - to read base64 from stdin.
+
+```
+etude speech transcribe <data> [flags]
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `data` | Base64 audio or - for stdin. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--model <VALUE>` | string | Model ID from `speech models`. |
+| `--audio-format <wav\|mp3\|m4a\|webm\|ogg\|aac\|flac>` | string | Audio format (default wav). |
+| `--local-url <VALUE>` | string | Loopback HTTP endpoint for local/custom. |
+| `--local-model <VALUE>` | string | Model name for local/custom. |
+
+Output: { text, model? }
+
+```sh
+etude speech transcribe - --audio-format wav --model local/voxtype
+```
+
+### etude speech speak
+
+<a id="speech-speak"></a>
+
+Read text aloud and return base64 audio.
+
+```
+etude speech speak <text> [flags]
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `text` | Text to speak or - for stdin. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--model <VALUE>` | string | Model ID from `speech models`. |
+| `--voice <VALUE>` | string | Voice supported by the selected model. |
+
+Output: { audio: base64, contentType }
+
+```sh
+etude speech speak "Welcome back" --voice sarah
+```
 
 ## deck
 
@@ -717,6 +947,7 @@ etude deck create <deck> [flags]
 
 | Flag | Type | Description |
 | --- | --- | --- |
+| `--create-only` | boolean | Reject an existing deck or an archived parent instead of merging. |
 | `--preset <VALUE>` | string | Use this preset. |
 | `--description <VALUE>` | string | Markdown description (`-` reads stdin). |
 | `--description-file <PATH>` | string | Read the description from a file (`-` for stdin). |
@@ -926,6 +1157,34 @@ etude deck icon "Geography" art:world
 etude deck icon "Japanese" "emoji:🗾"
 etude deck icon "Geography" none
 etude deck icon "Geography" default
+```
+
+### etude deck skin
+
+<a id="deck-skin"></a>
+
+Get or set a deck’s cover on its page and Home, independently of its Library icon.
+
+```
+etude deck skin <deck> [skin] [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `deck` | Deck name. |
+| `skin` (optional) | skin:<id>, media:files/<image> (from media add), or default to remove. Omit to read. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { deck, skin, changed? }
+
+```sh
+etude deck skin "Science" skin:physics
+etude deck skin "Science" default
 ```
 
 ### etude deck delete
@@ -1542,11 +1801,13 @@ etude item add [flags]
 | `--notes <VALUE>` | string | Private notes (`-` reads stdin). |
 | `--notes-file <PATH>` | string | Read notes from a file. |
 | `--upsert` | boolean | Update the item when the id exists with different content. |
+| `--expected-deck <VALUE>` | string | With --create-only, require this deck id or `new` to avoid a name conflict. Returns deckId too. |
+| `--create-only` | boolean | Create atomically and return the card ids. Reuse --id to retry without overwriting. Incompatible with --upsert. |
 | `--dry-run` | boolean | Show what would change without writing anything. |
 
 Any other `--<field> VALUE` or `--<field>-file PATH` sets that field of the item (see `etude type show <type>` for field names).
 
-Output: { result: created|updated|unchanged, item: { id, type, deck, tags, title, cards: [{ cardId, face, state, due }] } }
+Output: { result: created|updated|unchanged, item: { id, type, deck, tags, title, cards: [{ cardId, face, state, due }] } }; with --create-only: { itemId, deck, cardIds: number[], created: boolean }
 
 ```sh
 etude item add --deck "Spanish" --front "el perro" --back "the dog" -t vocab
@@ -2467,6 +2728,7 @@ etude note new <title> [flags]
 | `--scene-file <PATH>` | string | Read the canvas's drawing from a .excalidraw file. |
 | `--file` | boolean | Make a file: plain text kept exactly as written, highlighted by the extension in its title (main.py, report.tex). |
 | `--web` | boolean | Make a web file: your own HTML, CSS and JavaScript, run sandboxed. It opens on its own, and live inside any page through a portal (`--content` is its HTML). |
+| `--database` | boolean | Make a database. Use note db create to choose a starter. |
 | `--kanban` | boolean | Make a kanban board (columns of cards, like Trello). It opens on its own, and live inside any page through a portal. Starts with To do · Doing · Done unless --columns says otherwise. |
 | `--columns <LIST>` | string | A new board's columns, comma separated ("Backlog,This week,Done"); "week" for Mon to Weekend, "none" for no columns. |
 | `--content <TEXT>` | string | A file's text exactly as written, or a web file's HTML. `-` reads stdin. |
@@ -2597,6 +2859,29 @@ Output: text
 etude note read "Journal/2026-11-08"
 etude note read 31259d4a --blocks
 etude note read main.py --lines
+```
+
+### etude note lecture
+
+<a id="note-lecture"></a>
+
+Send a transcript on stdin to the configured AI model and return editable lecture blocks for note append --json.
+
+```
+etude note lecture [flags]
+```
+
+*read-only*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--visuals` | boolean | Include an Etudim diagram where useful. |
+| `--visuals-only` | boolean | Request a diagram without written notes. |
+
+Output: { blocks, warnings }
+
+```sh
+etude note lecture --visuals < transcript.txt
 ```
 
 ### etude note append
@@ -2896,7 +3181,7 @@ etude note canvas batch Board --ops '[{"action":"add","type":"ellipse","as":"a",
 
 <a id="note-portal"></a>
 
-Open a portal in a page: a window onto a web file (live), a canvas or a kanban board, at the end of the page or at --at. Edits to the note show through every portal to it.
+Open a portal in a page: a window onto a web file (live), a canvas, a kanban board or a database, at the end of the page or at --at. Edits to the note show through every portal to it.
 
 ```
 etude note portal <note> <page> [flags]
@@ -2906,7 +3191,7 @@ etude note portal <note> <page> [flags]
 
 | Argument | Description |
 | --- | --- |
-| `note` | The web file, canvas or kanban board: id (or its start), exact title, or path. |
+| `note` | The web file, canvas, kanban board or database: id (or its start), exact title, or path. |
 | `page` | The page the portal goes in: id (or its start), exact title, or path. |
 
 | Flag | Type | Description |
@@ -3067,13 +3352,43 @@ etude note import week1.md week2.md --parent "Algorithms"
 etude note import board.excalidraw
 ```
 
+### etude note import-notion
+
+<a id="note-import-notion"></a>
+
+Import a Notion Markdown & CSV ZIP into the Notebook.
+
+In Notion, export as Markdown & CSV with subpages and all files included. Etude rebuilds pages, databases, row bodies, relations and media. Use --dry-run to preview the contents and warnings without adding notes or files.
+
+```
+etude note import-notion <file> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `file` | The exported .zip file, or - for base64-encoded ZIP bytes on stdin. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--parent <VALUE>` | string | Destination in the collection (note id, title or path). |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { rootId, createdIds, stats, warnings } (with dryRun: true for a preview)
+
+```sh
+etude note import-notion workspace.zip --dry-run --json
+etude note import-notion workspace.zip --parent "Research"
+```
+
 ### etude note tutorial
 
 <a id="note-tutorial"></a>
 
 Add the Notes tutorial: a folder of pages that shows what Notes can do, each with a short Try it yourself, and the deck Notes::Notes showcase with its cards.
 
-Notes adds it by itself the first time it opens on a collection, once: archiving or deleting it doesn't bring it back. Without --if-new this adds a fresh copy at the top level (its cards keep their history). --if-new does what opening Notes does: adds it only if this collection has never had it.
+Adds the examples on request or returns the existing tutorial's folder and start page. Opening Notes never imports examples.
 
 ```
 etude note tutorial [flags]
@@ -3083,7 +3398,7 @@ etude note tutorial [flags]
 
 | Flag | Type | Description |
 | --- | --- | --- |
-| `--if-new` | boolean | Only if this collection has never had it (what opening Notes does). |
+| `--if-new` | boolean | Legacy automatic request; does nothing. Omit this flag to add examples. |
 | `--dry-run` | boolean | Show what would change without writing anything. |
 
 Output: { added, reason?: seen|exists, root, start, notes, items }
@@ -3436,6 +3751,574 @@ etude note kanban column "Sprint" Doing --limit 3
 etude note kanban column "Sprint" Done --done
 ```
 
+### etude note db create
+
+<a id="note-db-create"></a>
+
+Create a database from a starter or a complete version 1 JSON document.
+
+```
+etude note db create <title> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `title` | New database title. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--parent <VALUE>` | string | Parent note or open folder. |
+| `--icon <VALUE>` | string | Note icon. |
+| `--template <blank\|tasks\|study\|reading\|habit>` | string | Starter schema and views. Defaults to blank. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db create "Projects" --template tasks
+etude note db create "Library" --parent Reading --data -
+```
+
+### etude note db show
+
+<a id="note-db-show"></a>
+
+Read a complete database, including archived rows and their pages.
+
+```
+etude note db show <database>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+Output: DatabaseDoc version 1
+
+```sh
+etude note db show "Projects"
+```
+
+### etude note db schema
+
+<a id="note-db-schema"></a>
+
+Read the column definitions, saved views and row templates.
+
+```
+etude note db schema <database>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+Output: { properties, views, activeViewId, templates, locked, description }
+
+```sh
+etude note db schema "Projects"
+```
+
+### etude note db row-show
+
+<a id="note-db-row-show"></a>
+
+Read one row, including its rich page.
+
+```
+etude note db row-show <database> <id>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+Output: { id, icon, cover, props, doc, archived, created, updated, order, uniqueId }
+
+```sh
+etude note db row-show "Projects" r1
+```
+
+### etude note db query
+
+<a id="note-db-query"></a>
+
+Search and evaluate rows, computed values, groups and calculations.
+
+Pass view overrides as --data JSON. Use group, subgroup and calculations for per-group totals. Relation and rollup values use the current linked notes.
+
+```
+etude note db query <database> [flags]
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--view <VALUE>` | string | Saved view id. Defaults to the active view. |
+| `--all` | boolean | Ignore saved view filters and ordering. |
+| `--search <VALUE>` | string | Find text in any property or the row page. |
+| `--archived` | boolean | Only archived rows. |
+| `--filter <VALUE>` | string | JSON rule {propertyId,operator,value} or nested group {op,rules}. |
+| `--sorts <VALUE>` | string | JSON list of {propertyId,direction}. |
+
+Output: { rows, values, errors, groups, calculations }
+
+```sh
+etude note db query Projects --view table --search draft
+etude note db query Projects --filter '{"propertyId":"estimate","operator":">","value":3}'
+```
+
+### etude note db edit
+
+<a id="note-db-edit"></a>
+
+Change the description, activeViewId or locked setting.
+
+```
+etude note db edit <database> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db edit Projects --data '{"description":"This quarter"}'
+```
+
+### etude note db row-add
+
+<a id="note-db-row-add"></a>
+
+Add a row and its page. Use templateId in --data, null for blank.
+
+```
+etude note db row-add <database> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--props <VALUE>` | string | JSON cells by property id or name. |
+| `--md <VALUE>` | string | Page as Markdown. A dash reads stdin. |
+| `--title <VALUE>` | string | Row title. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db row-add Projects --title "First draft" --props '{"estimate":2}' --md "Check [[Outline]]"
+```
+
+### etude note db row-edit
+
+<a id="note-db-row-edit"></a>
+
+Change a row. Merge props by property name or id, set archived to archive or restore.
+
+```
+etude note db row-edit <database> <id> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--props <VALUE>` | string | JSON cells by property id or name. |
+| `--md <VALUE>` | string | Page as Markdown. A dash reads stdin. |
+| `--title <VALUE>` | string | Row title. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db row-edit Projects r1 --props '{"estimate":4}'
+```
+
+### etude note db row-rm
+
+<a id="note-db-row-rm"></a>
+
+Permanently remove the row and page.
+
+```
+etude note db row-rm <database> <id> [flags]
+```
+
+*writes · `--dry-run` · needs `--yes`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+| `-y, --yes` | boolean | Confirm a destructive operation. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db row-rm Projects r1 --yes
+```
+
+### etude note db prop-add
+
+<a id="note-db-prop-add"></a>
+
+Add a property. Set options, formats, formulas and relation targets in --data.
+
+```
+etude note db prop-add <database> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--name <VALUE>` | string | Display name. |
+| `--type <title\|text\|number\|select\|multi_select\|status\|checkbox\|date\|url\|email\|phone\|files\|relation\|rollup\|formula\|created_time\|last_edited_time\|unique_id>` | string | Property type. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db prop-add Projects --name Budget --type number
+```
+
+### etude note db prop-edit
+
+<a id="note-db-prop-edit"></a>
+
+Rename or reconfigure a property.
+
+```
+etude note db prop-edit <database> <id> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--name <VALUE>` | string | Display name. |
+| `--type <title\|text\|number\|select\|multi_select\|status\|checkbox\|date\|url\|email\|phone\|files\|relation\|rollup\|formula\|created_time\|last_edited_time\|unique_id>` | string | Property type. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db prop-edit Projects estimate --name Hours
+```
+
+### etude note db prop-rm
+
+<a id="note-db-prop-rm"></a>
+
+Remove a non-title property and its values.
+
+```
+etude note db prop-rm <database> <id> [flags]
+```
+
+*writes · `--dry-run` · needs `--yes`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+| `-y, --yes` | boolean | Confirm a destructive operation. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db prop-rm Projects estimate --yes
+```
+
+### etude note db view-add
+
+<a id="note-db-view-add"></a>
+
+Add and activate a view.
+
+```
+etude note db view-add <database> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--name <VALUE>` | string | Display name. |
+| `--layout <table\|board\|gallery\|list\|calendar\|timeline>` | string | View layout. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db view-add Projects --name Schedule --layout calendar
+```
+
+### etude note db view-edit
+
+<a id="note-db-view-edit"></a>
+
+Change a view, including its filters, ordering, grouping or layout.
+
+```
+etude note db view-edit <database> <id> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--name <VALUE>` | string | Display name. |
+| `--layout <table\|board\|gallery\|list\|calendar\|timeline>` | string | View layout. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db view-edit Projects table --data '{"calculations":{"estimate":"sum"}}'
+```
+
+### etude note db view-rm
+
+<a id="note-db-view-rm"></a>
+
+Remove one view, keeping its rows.
+
+```
+etude note db view-rm <database> <id> [flags]
+```
+
+*writes · `--dry-run` · needs `--yes`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+| `-y, --yes` | boolean | Confirm a destructive operation. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db view-rm Projects gallery --yes
+```
+
+### etude note db template-add
+
+<a id="note-db-template-add"></a>
+
+Save a reusable row page, optionally the default.
+
+```
+etude note db template-add <database> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--props <VALUE>` | string | JSON cells by property id or name. |
+| `--md <VALUE>` | string | Page as Markdown. A dash reads stdin. |
+| `--name <VALUE>` | string | Display name. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db template-add Projects --name Review --data '{"isDefault":true}' --md "## Checklist"
+```
+
+### etude note db template-edit
+
+<a id="note-db-template-edit"></a>
+
+Edit a row template.
+
+```
+etude note db template-edit <database> <id> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--data <JSON>` | string | JSON object. A dash reads stdin. |
+| `--props <VALUE>` | string | JSON cells by property id or name. |
+| `--md <VALUE>` | string | Page as Markdown. A dash reads stdin. |
+| `--name <VALUE>` | string | Display name. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db template-edit Projects review --name Checklist
+```
+
+### etude note db template-rm
+
+<a id="note-db-template-rm"></a>
+
+Remove a template. Existing rows are unchanged.
+
+```
+etude note db template-rm <database> <id> [flags]
+```
+
+*writes · `--dry-run` · needs `--yes`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+| `id` | Row, property, view or template id from note db show. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+| `-y, --yes` | boolean | Confirm a destructive operation. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db template-rm Projects review --yes
+```
+
+### etude note db import-csv
+
+<a id="note-db-import-csv"></a>
+
+Append CSV data, matching header names and inferring new properties.
+
+```
+etude note db import-csv <database> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--csv <VALUE>` | string | CSV text, or a dash for stdin. |
+| `--csv-file <VALUE>` | string | CSV file to import. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the saved note, including database with properties, rows, views, templates and nextUniqueId
+
+```sh
+etude note db import-csv Projects --csv -
+```
+
+### etude note db export
+
+<a id="note-db-export"></a>
+
+Export active rows as CSV or Markdown, or the entire database as JSON.
+
+```
+etude note db export <database> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `database` | Database note id, title, path or open folder file. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--as <csv\|json\|md>` | string | Export format. Default `"csv"`. |
+| `-o, --output <VALUE>` | string | Write to a file instead of stdout. |
+
+Output: CSV, Markdown or JSON text, or { file } with -o
+
+```sh
+etude note db export Projects -o projects.csv
+etude note db export Projects --as md
+```
+
 ## folder
 
 Folders on this computer, open in the Notebook: read and changed where they are, nothing copied. Each file keeps its format: Markdown and text as text, a page as a .etude file.
@@ -3636,7 +4519,7 @@ Output: { id, path, replaced, lines, updated } (a page: blocks, the top-level bl
 
 <a id="folder-new"></a>
 
-A new page, canvas, kanban board, web file, file or folder inside a folder on this computer. A name with an extension (notes.md, main.py) makes that file; a name without one makes an Etude page (Name.etude). --kind canvas or kanban makes that kind of .etude file, --kind web an .html file.
+A new page, canvas, kanban board, database, web file, file or folder inside a folder on this computer. A name with an extension (notes.md, main.py) makes that file; a name without one makes an Etude page (Name.etude). --kind canvas, kanban or database makes that kind of .etude file, --kind web an .html file.
 
 ```
 etude folder new <file> [name] [flags]
@@ -3651,7 +4534,7 @@ etude folder new <file> [name] [flags]
 
 | Flag | Type | Description |
 | --- | --- | --- |
-| `--kind <page\|canvas\|kanban\|web\|file\|folder>` | string | page, canvas or kanban (each a .etude file), web (an .html file), file (any name) or folder. Left out: by the name, as above. |
+| `--kind <page\|canvas\|kanban\|database\|web\|file\|folder>` | string | page, canvas, kanban or database (each a .etude file), web (an .html file), file (any name) or folder. Left out: by the name, as above. |
 | `--content <TEXT>` | string | A file's text. `-` reads stdin. |
 | `--content-file <PATH>` | string | Read a file's text from this file. |
 | `--md <MARKDOWN>` | string | A page's body as Markdown: headings, lists, `- [ ]` to-dos, tables, code, `$math$`, callouts. `-` reads stdin. |
@@ -3830,7 +4713,7 @@ Output: { id } (null when the path isn't in an open folder)
 
 <a id="folder-take"></a>
 
-Move a note of the collection, with what's under it, into a folder on this computer as files: a page, a canvas and a kanban board each become Name.etude, a web file Name.html, a file note the file it names, a PDF note its PDF, a folder a directory (a note with notes under it gets a directory of its name and sits inside; a folder goes into a directory of its name that's already there). Every file is read back before anything changes in the collection; then links to what moved follow it, and the notes that moved are archived (they come back from the Archive).
+Move a note of the collection, with what's under it, into a folder on this computer as files: a page, a canvas, a kanban board and a database each become Name.etude, a web file Name.html, a file note the file it names, a PDF note its PDF, a folder a directory (a note with notes under it gets a directory of its name and sits inside; a folder goes into a directory of its name that's already there). Every file is read back before anything changes in the collection; then links to what moved follow it, and the notes that moved are archived (they come back from the Archive).
 
 ```
 etude folder take <note> <file> [flags]
@@ -4490,18 +5373,23 @@ etude view sidebar-items [flags]
 
 | Flag | Type | Description |
 | --- | --- | --- |
-| `--show <ROUTE> (repeatable)` | string | Show this sidebar route or screen name (repeatable; e.g. /agents, calendar, notes). |
-| `--hide <ROUTE> (repeatable)` | string | Hide this sidebar route or screen name (repeatable; e.g. /market, types). |
+| `--show <ROUTE> (repeatable)` | string | Show this sidebar route or screen name (repeatable; e.g. /start, /agents, calendar, notes). |
+| `--hide <ROUTE> (repeatable)` | string | Hide this sidebar route or screen name (repeatable; e.g. /start, /market, agenda). |
 | `--only <ROUTES>` | string | Comma-separated sidebar routes or names to keep visible; hides all others. |
-| `--reset` | boolean | Show all 9 sidebar items and reset workspace mode to study. |
+| `--compact-navigation <on\|off>` | string | Opt into compact navigation or return to the classic shell. Use alone. |
+| `--show-all <on\|off>` | string | Temporarily show every sidebar tool or restore previous visibility. Editing the expanded layout keeps it. Use alone. |
+| `--reset` | boolean | Show all 6 sidebar items and reset workspace mode to study. |
 
-Output: { visible, hidden, mode, home } (plus { done, note? } when updated)
+Output: { visible, hidden, mode, home, compactNavigation?, showAllTools? } (plus { done, note? } when updated)
 
 ```sh
 etude view sidebar-items
-etude view sidebar-items --hide=/market --hide=/types
-etude view sidebar-items --show=/agenda --hide=/archive
+etude view sidebar-items --hide=/market --hide=/agenda
+etude view sidebar-items --show=/agenda --hide=/market
 etude view sidebar-items --only=/agents,/notes
+etude view sidebar-items --compact-navigation=on
+etude view sidebar-items --show-all=on
+etude view sidebar-items --show-all=off
 etude view sidebar-items --reset
 ```
 
@@ -4509,7 +5397,7 @@ etude view sidebar-items --reset
 
 <a id="view-workspace"></a>
 
-Show the current workspace focus preset, or switch to study, agents, calendar, flashcards, or notes.
+Show the current workspace focus preset, or switch to study, agents (Etudex), calendar, flashcards, or notes.
 
 ```
 etude view workspace [preset] [flags]
@@ -4519,7 +5407,7 @@ etude view workspace [preset] [flags]
 
 | Argument | Description |
 | --- | --- |
-| `preset` (optional) | Workspace preset: study, agents, calendar, flashcards, or notes. Leave out to inspect the current workspace. |
+| `preset` (optional) | Workspace preset: study, agents (Etudex), calendar, flashcards, or notes. Leave out to inspect the current workspace. |
 
 | Flag | Type | Description |
 | --- | --- | --- |
@@ -4534,11 +5422,41 @@ etude view workspace calendar --go
 etude view workspace study
 ```
 
+### etude view home
+
+<a id="view-home"></a>
+
+Inspect or set the default startup home route (home/start -> /start, decks/library -> /, notes -> /notes, etudex/agents -> /agents, agenda/calendar -> /agenda).
+
+```
+etude view home [route] [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `route` (optional) | Startup home: home (/start), decks/library (/), notes (/notes), etudex/agents (/agents), or agenda (/agenda). Leave out to inspect the current startup home. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--go` | boolean | Also navigate the open window to that home route right now. |
+
+Output: { home, mode, visible, hidden } (plus { done, note? } when updated)
+
+```sh
+etude view home
+etude view home start
+etude view home library --go
+etude view home notes
+etude view home agenda
+```
+
 ### etude view go
 
 <a id="view-go"></a>
 
-Go to another screen of the app: notes, library, agents, calendar, agenda, study (with ?deck=…), browse, stats, archive, types, market, settings, or any path.
+Go to another screen of the app: home (/start), decks/library (/), notes, etudex (/agents), calendar, agenda, study (with ?deck=…), browse, stats, types, market, settings, or any path.
 
 ```
 etude view go <route>
@@ -4548,16 +5466,103 @@ etude view go <route>
 
 | Argument | Description |
 | --- | --- |
-| `route` | A screen name or a path like /study?deck=CMPT%20371. |
+| `route` | A screen name (home, start, library, notes, etudex, …) or a path like /study?deck=Networking. |
 
 Output: { done, view }
 
 ```sh
+etude view go home
+etude view go start
+etude view go library
 etude view go stats
 etude view go agents
 etude view go calendar
 etude view go notes
 etude view go "/browse?q=tag:week3"
+```
+
+## terminal
+
+Manage shell sessions on the local Etude server.
+
+### etude terminal list
+
+<a id="terminal-list"></a>
+
+List local terminals, including exited tabs.
+
+```
+etude terminal list [flags]
+```
+
+*read-only · no database*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--port <N>` | number | Loopback server port. Defaults to $ETUDE_PORT or 4610. |
+
+Output: { sessions: [{ id, title, cwd, shell, cols, rows, alive, created, code? }] }
+
+```sh
+etude terminal list
+```
+
+### etude terminal new
+
+<a id="terminal-new"></a>
+
+Start a shell on the local Etude server. Open Terminal in Etudex to use it.
+
+For a server started with a token, set ETUDE_TOKEN. Only the user can manage terminals.
+
+```
+etude terminal new [flags]
+```
+
+*writes · `--dry-run` · no database*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--port <N>` | number | Loopback server port. Defaults to $ETUDE_PORT or 4610. |
+| `--cwd <VALUE>` | string | Absolute working directory. Defaults to your home directory. |
+| `--title <VALUE>` | string | Tab title. |
+| `--cols <N>` | number | Columns, 10 to 500. |
+| `--rows <N>` | number | Rows, 4 to 200. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { session } or { dryRun, cwd, shell, title, cols, rows }
+
+```sh
+etude terminal new --title Build --cols 100 --rows 30
+```
+
+### etude terminal close
+
+<a id="terminal-close"></a>
+
+Stop a shell and remove its tab and scrollback.
+
+```
+etude terminal close <id> [flags]
+```
+
+*writes · `--dry-run` · needs `--yes` · no database*
+
+| Argument | Description |
+| --- | --- |
+| `id` | Session ID from terminal list. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--port <N>` | number | Loopback server port. Defaults to $ETUDE_PORT or 4610. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+| `-y, --yes` | boolean | Confirm a destructive operation. |
+
+Output: { ok: true } or { dryRun, session }
+
+```sh
+etude terminal close <id> --dry-run
+etude terminal close <id> --yes
 ```
 
 ## type
@@ -5260,13 +6265,19 @@ etude study counts [flags]
 | --- | --- | --- |
 | `--deck <NAME>` | string | Limit to this deck and its subdecks. |
 | `--query <SEARCH>` | string | Limit to cards matching a search (see `Search language`). Also `--q`. |
+| `--card-ids <ID,ID,...>` | string | Only these comma-separated card ids from the eligible queue, after daily limits (at most 1000). |
 | `--ahead` | boolean | Study ahead: nothing has to be due. Every card in the scope, soonest due first, no daily limits; ratings are real reviews. |
+| `--warmup` | boolean | Review-only warm-up queue ordered by highest FSRS retrievability first (skips new cards). |
+| `--no-new` | boolean | Skip new cards and return only learning and review cards. |
+| `--limit <N>` | number | Cap the number of review cards in the queue. |
+| `--order <retrievability>` | string | Override review ordering (`retrievability` puts highest FSRS retrievability first). |
 
 Output: { new, learning, learningSoon, review, doneToday, nextDue }
 
 ```sh
 etude study counts --deck "Networks"
 etude study counts --deck "Networks" --ahead
+etude study counts --warmup --limit 15
 ```
 
 ### etude study next
@@ -5275,7 +6286,7 @@ etude study counts --deck "Networks" --ahead
 
 The next card to study in a scope, with its view and how to answer it. Private fields are never included.
 
-Use `view` to present the card (render its markdown for the learner). Keep `cardId` and `seed`: submit with them so the answer is graded against exactly this variant. On adaptive decks also keep `asOf` and pass it as `--as-of`. Respects daily limits and the preset's ordering; `--exclude` skips the card just answered. With `--ahead`, nothing has to be due: every card in the scope comes up, soonest due first. With `--placement` (adaptive decks), only placement probes come up, and `card` is null once the level is found.
+Use `view` to present the card (render its markdown for the learner). Keep `cardId` and `seed`: submit with them so the answer is graded against exactly this variant. On adaptive decks also keep `asOf` and pass it as `--as-of`. Respects daily limits and the preset's ordering; `--exclude` skips the card just answered. With `--ahead`, nothing has to be due: every card in the scope comes up, soonest due first. With `--warmup`, new cards are skipped and due reviews are ordered by highest FSRS retrievability first (combine with `--limit 15` for a quick warm-up). With `--no-new`, only learning and review cards come up. With `--placement` (adaptive decks), only placement probes come up, and `card` is null once the level is found.
 
 ```
 etude study next [flags]
@@ -5287,7 +6298,12 @@ etude study next [flags]
 | --- | --- | --- |
 | `--deck <NAME>` | string | Limit to this deck and its subdecks. |
 | `--query <SEARCH>` | string | Limit to cards matching a search (see `Search language`). Also `--q`. |
+| `--card-ids <ID,ID,...>` | string | Only these comma-separated card ids from the eligible queue, after daily limits (at most 1000). |
 | `--ahead` | boolean | Study ahead: nothing has to be due. Every card in the scope, soonest due first, no daily limits; ratings are real reviews. |
+| `--warmup` | boolean | Review-only warm-up queue ordered by highest FSRS retrievability first (skips new cards). |
+| `--no-new` | boolean | Skip new cards and return only learning and review cards. |
+| `--limit <N>` | number | Cap the number of review cards in the queue. |
+| `--order <retrievability>` | string | Override review ordering (`retrievability` puts highest FSRS retrievability first). |
 | `--placement <SESSION>` | string | Placement on an adaptive deck: only probes that find the learner's level. The value names the session (any text, e.g. today's date): use the same one for every probe and when submitting; a new name starts a fresh placement, and the latest placement is the one that counts. |
 | `--exclude <N>` | number | Card id to avoid repeating right away. |
 
@@ -5297,6 +6313,7 @@ Output: { card: { cardId, itemId, face, seed, type, deck, tags, state, title, gr
 etude study next --deck "Networks"
 etude study next --query "tag:delay is:due"
 etude study next --deck "Networks" --ahead
+etude study next --warmup --limit 15
 etude study next --deck "Course" --placement 2026-10-27
 ```
 
@@ -5346,6 +6363,7 @@ etude study submit <ref> [flags]
 | Flag | Type | Description |
 | --- | --- | --- |
 | `--seed <N>` | number | The seed from `study next`/`study card`. Required, so the grade matches what was shown. |
+| `--no-ai` | boolean | Use only local graders and skip AI feedback. If a model would be needed, save the answer for self-review. |
 | `-a, --answer <VALUE>` | string | The learner's answer, verbatim (`-` reads stdin). Parsed as JSON when it starts with `[`, `{` or `"` (`["1.2"]` for numeric parts, `["o0"]` for mcq); anything else is kept as typed. --text forces text. |
 | `--answer-file <PATH>` | string | Read the answer from a file (`-` for stdin). |
 | `--text` | boolean | Treat the answer as plain text even if it looks like JSON. |
@@ -5433,6 +6451,7 @@ etude study answer <ref> [flags]
 | Flag | Type | Description |
 | --- | --- | --- |
 | `--seed <N>` | number | The seed the card was shown with. |
+| `--no-ai` | boolean | Use only local graders and skip AI feedback. If a model would be needed, save the answer for self-review. |
 | `-a, --answer <VALUE>` | string | The learner's answer, verbatim (`-` reads stdin). Parsed as JSON when it starts with `[`, `{` or `"` (`["1.2"]` for numeric parts, `["o0"]` for mcq); anything else is kept as typed. --text forces text. |
 | `--answer-file <PATH>` | string | Read the answer from a file (`-` for stdin). |
 | `--text` | boolean | Treat the answer as plain text even if it looks like JSON. |
@@ -5466,6 +6485,7 @@ etude study undo [flags]
 
 | Flag | Type | Description |
 | --- | --- | --- |
+| `--expected-review <N>` | number | Only undo if this is still the latest review id on this device. |
 | `--dry-run` | boolean | Show what would change without writing anything. |
 
 Output: { undone: { cardId, itemId } | null }
@@ -5495,6 +6515,398 @@ Output: { cards: [{ cardId, itemId, type, deck, title, seed, view, demo: { answe
 ```sh
 etude study watch --deck "Etude Showcase"
 etude study watch --query "type:chess"
+```
+
+## test
+
+Tests: decks of questions taken once and scored, outside spaced repetition.
+
+### etude test list
+
+<a id="test-list"></a>
+
+Every test, with its settings, question count and how the last and best sittings went.
+
+```
+etude test list
+```
+
+*read-only*
+
+Output: array of { name, title, description, settings, questions, sittings, open, last, best, created }
+
+### etude test show
+
+<a id="test-show"></a>
+
+One test: its settings, question count and results so far.
+
+```
+etude test show <test>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name (with or without `Tests::`). |
+
+Output: { name, title, description, settings, questions, sittings, open, last, best, created }
+
+### etude test create
+
+<a id="test-create"></a>
+
+Make a test. Its questions are the cards of a new deck under Tests: add items there, or copy them in with `test copy`.
+
+```
+etude test create <test> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--settings <JSON>` | json | Test settings as JSON: `results` ("end" or "each"), `navigation` (back and forth between questions), `timeLimit` (minutes or null), `shuffle`. |
+| `--description <VALUE>` | string | What the test covers. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the test, as `test show` prints it
+
+```sh
+etude test create "Trig diagnostic"
+etude test create "Unit 3 quiz" --settings '{"results":"each","timeLimit":20}'
+```
+
+### etude test set
+
+<a id="test-set"></a>
+
+Change a test's settings, title or description. Running sittings keep the settings they started with.
+
+```
+etude test set <test> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--settings <JSON>` | json | Test settings as JSON: `results` ("end" or "each"), `navigation` (back and forth between questions), `timeLimit` (minutes or null), `shuffle`. |
+| `--title <VALUE>` | string | New title. |
+| `--description <VALUE>` | string | New description. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the test, as `test show` prints it
+
+```sh
+etude test set "Trig diagnostic" --settings '{"shuffle":true}'
+```
+
+### etude test copy
+
+<a id="test-copy"></a>
+
+Copy cards into a test as new questions. The originals, and their study schedule, stay as they are.
+
+```
+etude test copy <test> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--from <DECK>` | string | Copy every item of this deck (not its subdecks). |
+| `--items <ID,ID,...>` | string | Copy these comma-separated item ids instead. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { test, copied, items }
+
+```sh
+etude test copy "Trig diagnostic" --from Math::Trig
+```
+
+### etude test delete
+
+<a id="test-delete"></a>
+
+Delete a test, its questions and every sitting.
+
+```
+etude test delete <test> [flags]
+```
+
+*writes · `--dry-run` · needs `--yes`*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+| `-y, --yes` | boolean | Confirm a destructive operation. |
+
+Output: { deleted }
+
+### etude test start
+
+<a id="test-start"></a>
+
+Start a sitting. Each sitting gets new values unless --replay gives a past sitting to repeat with the same values.
+
+```
+etude test start <test> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--replay <SITTING>` | number | A past sitting of this test: same values and question order. |
+
+Output: the sitting, as `test sitting` prints it
+
+### etude test sittings
+
+<a id="test-sittings"></a>
+
+A test's sittings, newest first, with their scores.
+
+```
+etude test sittings <test>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `test` | Test name. |
+
+Output: array of { id, started, finished, replayOf, score?, max, percent? }
+
+### etude test sitting
+
+<a id="test-sitting"></a>
+
+Where a sitting stands: its questions, which are answered, and grades once they may be shown.
+
+```
+etude test sitting <sitting>
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+
+Output: { id, test, title, started, finished, deadline, seed, settings, questions, answered, current, score?, max?, percent? }
+
+### etude test question
+
+<a id="test-question"></a>
+
+One question of a sitting: the card's view, any saved answer, and its grade when the sitting may show it.
+
+```
+etude test question <sitting> <position>
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+| `position` | Question position, from 0. |
+
+Output: { sitting, position, total, card, answer, answered, locked, grade?, key?, points? }
+
+### etude test answer
+
+<a id="test-answer"></a>
+
+Save an answer. When the test shows results after each question, it's graded now and locked.
+
+```
+etude test answer <sitting> <position> <answer> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+| `position` | Question position, from 0. |
+| `answer` | The answer, as `study submit` takes it (`-` reads stdin). |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--no-ai` | boolean | Use only local graders. |
+
+Output: { sitting, position, answered, saved } or, graded, the question as `test question` prints it
+
+### etude test finish
+
+<a id="test-finish"></a>
+
+Finish a sitting: grade every answer (AI-graded ones too) and score it. Unanswered questions score 0.
+
+```
+etude test finish <sitting> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--no-ai` | boolean | Use only local graders; AI-graded answers then wait for a self mark. |
+
+Output: the sitting, with score, max and percent
+
+### etude test mark
+
+<a id="test-mark"></a>
+
+Mark a question of a finished sitting yourself: 1 right, 0.5 partly, 0 wrong, or `clear`.
+
+```
+etude test mark <sitting> <position> <points> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `sitting` | Sitting id. |
+| `position` | Question position, from 0. |
+| `points` | Points between 0 and 1, or `clear`. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: the sitting, with its new score
+
+## home
+
+Morning Desk daily snapshot, non-destructive backlog spreading, and recent-item visits.
+
+### etude home summary
+
+<a id="home-summary"></a>
+
+Morning Desk daily snapshot: learner state, today's due/overdue/warm-up counts and decks, Jump Back In recent items, upcoming 7-day exams/events/tasks, and progress.
+
+```
+etude home summary
+```
+
+*read-only*
+
+Output: { state, generatedAt, greetingName, today, progress, jumpBackIn, upcoming, discovery }
+
+```sh
+etude home
+etude home summary
+```
+
+### etude home spread-backlog
+
+<a id="home-spread-backlog"></a>
+
+Spread due/overdue review cards non-destructively across N days (highest retrievability first, leaving FSRS stability/difficulty/reps/lapses untouched).
+
+```
+etude home spread-backlog [flags]
+```
+
+*writes · `--dry-run`*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--days <N>` | number | Number of days to spread the backlog across (integer from 2 to 30). Default `7`. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { spread, days, undoToken, previous } (with --dry-run: { dryRun: true, spread, days, undoToken: null, previous })
+
+```sh
+etude home spread-backlog
+etude home spread-backlog --days 10
+etude home spread-backlog --days 7 --dry-run
+```
+
+### etude home undo-spread
+
+<a id="home-undo-spread"></a>
+
+Undo a backlog spread, restoring each untouched card's original due timestamp.
+
+```
+etude home undo-spread [token]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `token` (optional) | Undo token from `home spread-backlog`. When omitted, undoes the most recent spread. |
+
+Output: { restored }
+
+```sh
+etude home undo-spread
+etude home undo-spread <token>
+```
+
+### etude home visit
+
+<a id="home-visit"></a>
+
+Record a visit to a deck, course, page, canvas, PDF, or chat for Home's Jump Back In list (passive visits under 10s are ignored unless --mutated).
+
+```
+etude home visit <kind> <id> [flags]
+```
+
+*writes*
+
+| Argument | Description |
+| --- | --- |
+| `kind` | Item kind: deck, course, page, database, canvas, pdf, or chat. |
+| `id` | Item identifier (note id, deck id/name, course id, or chat id). |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dwell-ms <N>` | number | Continuous dwell time in milliseconds (passive visits under 10000 ms are ignored unless --mutated). |
+| `--mutated` | boolean | Count as an active edit or study mutation regardless of dwell time. |
+
+Output: { recorded }
+
+```sh
+etude home visit page abc12345 --dwell-ms 15000
+etude home visit deck "Linear Algebra" --mutated
 ```
 
 ## stats
@@ -5646,15 +7058,15 @@ etude stats weak --deck "Networks" --lapses 3
 
 ## agenda
 
-What's coming and what's late: exam deadlines and kanban due dates.
+What's coming and what's late: exam deadlines and dated tasks.
 
 ### etude agenda list
 
 <a id="agenda-list"></a>
 
-Exam deadlines of active decks and due kanban cards, by day, late tasks included.
+Exam deadlines of active decks and dates on open kanban cards and database rows, by day, late tasks included.
 
-An exam is a deck's `deadline` (its own, its preset's or inherited); a subdeck on the same deadline as its parent is listed once, on the parent. A task is a kanban card with a due day, outside done columns, on a board that isn't archived. Boards kept as files in folders on disk aren't included. Days are local.
+An exam is a deck's `deadline` (its own, its preset's or inherited); a subdeck on the same deadline as its parent is listed once, on the parent. A task is an open kanban card with a due day or a dated database row outside completed statuses. Archived notes and rows are omitted. Boards and databases kept as files in folders on disk aren't included. Days are local.
 
 ```
 etude agenda list [flags]
@@ -5667,7 +7079,7 @@ etude agenda list [flags]
 | `--past` | boolean | Also list exams that have passed. |
 | `--kind <exam\|task>` | string | Only exams, or only tasks. |
 
-Output: { today, items: [{ kind: exam, date, at, title, deck, cards, unseen } | { kind: task, date, title, noteId, board, column, cardId }] }, sorted by date then title
+Output: { today, items: [{ kind: exam, date, at, title, deck, cards, unseen } | { kind: task, date, title, noteId, board, column, cardId, propertyId?, end? }] }, sorted by date then title
 
 ```sh
 etude agenda
@@ -6018,7 +7430,7 @@ cat export.ics | etude calendar import - --calendar Personal
 
 <a id="calendar-export"></a>
 
-Export one or all calendars as an RFC 5545 .ics file.
+Export one, several, or all calendars as an RFC 5545 .ics file.
 
 ```
 etude calendar export [flags]
@@ -6028,7 +7440,7 @@ etude calendar export [flags]
 
 | Flag | Type | Description |
 | --- | --- | --- |
-| `-c, --calendar <VALUE>` | string | Export only this calendar ID or name (default: all calendars). |
+| `-c, --calendar <VALUE> (repeatable)` | string | Export only one or more calendar IDs or names (default: all calendars). |
 | `-o, --output <PATH>` | string | Write to this file instead of stdout. |
 
 Output: the .ics text (or { file } with -o)
@@ -6092,6 +7504,139 @@ Output: { calendar, created, updated, skipped } (or { results: [...] } with --al
 ```sh
 etude calendar sync Holidays
 etude calendar sync --all
+```
+
+## notify
+
+Send and manage local inbox notifications.
+
+### etude notify send
+
+<a id="notify-send"></a>
+
+Send a notification to windows connected to this collection.
+
+Targets open in order of preference: chat, note, internal route. The local inbox keeps up to 200 items, evicting dismissed and read items first. Sync does not carry notifications.
+
+```
+etude notify send [flags]
+```
+
+*writes · `--dry-run`*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--title <VALUE>` | string | Required title, up to 160 characters. |
+| `--body <VALUE>` | string | Message, up to 600 characters. |
+| `--chat <VALUE>` | string | Conversation ID to open. |
+| `--note <VALUE>` | string | Note ID to open. |
+| `--route <VALUE>` | string | Internal app path. |
+| `--kind <info\|done\|warn\|error>` | string | Notification kind. Default `"info"`. |
+| `--silent` | boolean | Suppress the notification sound. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { notification, unread }
+
+```sh
+etude notify send --title "Review ready" --kind done --route /study
+```
+
+### etude notify list
+
+<a id="notify-list"></a>
+
+List recent notifications, newest first, and the total unread count.
+
+```
+etude notify list [flags]
+```
+
+*read-only*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--unread` | boolean | Show only unread notifications. |
+| `--limit <N>` | number | Number of results, 1 to 200. Default `50`. |
+
+Output: { notifications, unread }
+
+```sh
+etude notify list --unread --limit 10
+```
+
+### etude notify read
+
+<a id="notify-read"></a>
+
+Mark a notification or the whole inbox as read.
+
+```
+etude notify read [id] [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `id` (optional) | Notification ID, unless using --all. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--all` | boolean | Mark all as read. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { ok: true, unread }
+
+```sh
+etude notify read --all
+```
+
+### etude notify dismiss
+
+<a id="notify-dismiss"></a>
+
+Dismiss a notification.
+
+```
+etude notify dismiss <id> [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `id` | Notification ID. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { ok: true, unread }
+
+```sh
+etude notify dismiss <id>
+```
+
+### etude notify clear
+
+<a id="notify-clear"></a>
+
+Dismiss all notifications.
+
+```
+etude notify clear [flags]
+```
+
+*writes · `--dry-run`*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { ok: true, unread }
+
+```sh
+etude notify clear
 ```
 
 ## activity
@@ -6247,7 +7792,7 @@ etude settings get ai.feedback.model
 
 Change settings with dotted key=value pairs (JSON values when they parse).
 
-Examples of keys: dayStartHour, learnAheadMinutes, newPerDay (default new cards per day for decks without their own limit; whole number, 0 or more), reviewsPerDay (default maximum reviews per day for decks without their own limit; whole number, 0 or more), desiredRetention (default FSRS target retention, 0.5–1), learningSteps (default learning steps, e.g. "1m 10m" or '["1m","10m"]'), relearningSteps (default relearning steps, e.g. "10m"), newOrder (added|added-desc|random|deck), reviewOrder (due|retrievability|retrievability-desc|random), newMix (mix|first|last), burySiblings (true|false), buryReviewSiblings (true|false), newCardsIgnoreReviewLimit (true|false), leechThreshold (whole number, 0 disables), leechAction (tag|suspend), maxAnswerSeconds (whole number, 0 uncapped), audioAutoplay (true|false), showButtonIntervals (true|false), showRemainingCount (true|false), showCardTimer (true|false), spaceAnswersCard (true|false), audioInterruptOnAnswer (true|false), minimalReviewChrome (true|false), reduceMotion (system|on|off), ai.autoFeedback (ai-graded|wrong-or-partial|always|never), ai.language, ai.decision (null disables the decision model), ai.decision.model, ai.feedback.model, ai.feedback.url, ai.feedback.apiKeyEnv, ai.vision, onboarding.level (simple|standard|tinker), onboarding.done, fun (true shows Minimi, the mascot; false keeps the plain ε), minimi (Minimi's personality in your words, the same text as his profile's in `etude agents`; empty keeps his usual one), agentProfiles and agentProfile (who you talk to in Ask and the default one; easier with `etude agents`), minimiFace (the face he wears: deadpan, wink, proud, smug, hi, wand, close, curious, reading, sleepy, shocked or thinking), accent (the app's accent over any theme: green, teal, blue, violet, pink, red, orange, amber, graphite, a #rrggbb color, or null for the theme's own), avatar (your picture: {kind:"char",id}, {kind:"emoji",e,bg}, {kind:"photo",media}, or null for your initial; see `etude settings avatar`), banner (the cover behind your picture: a preset id like sky or night, image:files/<sha>.<ext>[:y], or null to match your picture; see `etude settings banner`), name (your name in the app, up to 40 characters; empty uses the account's), vim (true turns on Vim keys in Notes' file editor), sounds (false silences the pop when you tick a to-do and the chime when a list is done), holiday (auto puts Minimi in his Christmas outfit with the extras from Nov 15 to Jan 6; on or off forces it), holidayDecor (none, few for a garland and a holly sprig on today's session, or cozy for a warm glow too), holidaySnow (true lets a few slow flakes fall outside the study screen), ai.agents (the external agents Ask Etude can use over ACP: a JSON list of { id, name, command, args, env?, cwd? }; only you can set it, never the assistant or `etude mcp`). API keys themselves live in the environment or $ETUDE_HOME/.env (see `etude settings key set`), never in settings.
+Examples of keys: dayStartHour, learnAheadMinutes, newPerDay (default new cards per day for decks without their own limit; whole number, 0 or more), reviewsPerDay (default maximum reviews per day for decks without their own limit; whole number, 0 or more), desiredRetention (default FSRS target retention, 0.5–1), learningSteps (default learning steps, e.g. "1m 10m" or '["1m","10m"]'), relearningSteps (default relearning steps, e.g. "10m"), newOrder (added|added-desc|random|deck), reviewOrder (due|retrievability|retrievability-desc|random), newMix (mix|first|last), burySiblings (true|false), buryReviewSiblings (true|false), newCardsIgnoreReviewLimit (true|false), leechThreshold (whole number, 0 disables), leechAction (tag|suspend), maxAnswerSeconds (whole number, 0 uncapped), audioAutoplay (true|false), showButtonIntervals (true|false), showRemainingCount (true|false), showCardTimer (true|false), spaceAnswersCard (true|false), audioInterruptOnAnswer (true|false), minimalReviewChrome (true|false), reduceMotion (system|on|off), ai.assistantEnabled, ai.gradingEnabled and ai.floatingAsk (independent true|false switches; off on new collections, changing them preserves providers), ai.autoFeedback (ai-graded|wrong-or-partial|always|never), ai.language, ai.decision (null disables the decision model), ai.decision.model, ai.feedback.model, ai.feedback.url, ai.feedback.apiKeyEnv, ai.vision, onboarding.level (simple|standard|tinker), onboarding.done, fun (true shows Minimi, the mascot; false keeps the plain ε), minimi (Minimi's personality in your words, the same text as his profile's in `etude agents`; empty keeps his usual one), agentProfiles and agentProfile (who you talk to in Ask and the default one; easier with `etude agents`), minimiFace (the face he wears: deadpan, wink, proud, smug, hi, wand, close, curious, reading, sleepy, shocked or thinking), accent (the app's accent over any theme: green, teal, blue, violet, pink, red, orange, amber, graphite, a #rrggbb color, or null for the theme's own), avatar (your picture: {kind:"char",id}, {kind:"emoji",e,bg}, {kind:"photo",media}, or null for your initial; see `etude settings avatar`), banner (the cover behind your picture: a preset id like sky or night, image:files/<sha>.<ext>[:y], or null to match your picture; see `etude settings banner`), name (your name in the app, up to 40 characters; empty uses the account's), vim (true turns on Vim keys in Notes' file editor), sounds (false silences the pop when you tick a to-do and the chime when a list is done), holiday (auto puts Minimi in his Christmas outfit with the extras from Nov 15 to Jan 6; on or off forces it), holidayDecor (none, few for a garland and a holly sprig on today's session, or cozy for a warm glow too), holidaySnow (true lets a few slow flakes fall outside the study screen), ai.agents (the external agents Ask Etude can use over ACP: a JSON list of { id, name, command, args, env?, cwd? }; only you can set it, never the assistant or `etude mcp`). API keys themselves live in the environment or $ETUDE_HOME/.env (see `etude settings key set`), never in settings.
 
 ```
 etude settings set <pairs...> [flags]
@@ -6267,6 +7812,7 @@ Output: { changed: { key: { from, to } }, settings }
 
 ```sh
 etude settings set dayStartHour=4
+etude settings set ai.assistantEnabled=true ai.floatingAsk=true ai.gradingEnabled=false
 etude settings set newPerDay=30 reviewsPerDay=250 desiredRetention=0.88
 etude settings set showCardTimer=true minimalReviewChrome=true reduceMotion=on
 etude settings set leechThreshold=6 leechAction=suspend maxAnswerSeconds=90
@@ -6420,9 +7966,9 @@ Output: { verdict?, verdictError?, feedback?, feedbackError? }
 
 <a id="settings-onboarding"></a>
 
-Whether first-run setup would show (not done and no decks yet), and the comfort level picked there.
+Read legacy setup status for older clients.
 
-Setup shows only while onboarding.done is false and the collection has no decks; a collection with decks is marked done when this is read, so existing users never see it. Settings → About → Run setup again opens it on any collection. The level (simple|standard|tinker) only changes what setup offers.
+The current app opens the workspace directly. For compatibility, show reports whether legacy setup would appear (not done and no decks); reading this status with existing decks marks it done. The stored level is simple, standard or tinker. These fields never grant consent or select a workspace layout.
 
 ```
 etude settings onboarding
@@ -6664,7 +8210,7 @@ Encrypted offline collection sync over a folder or etude-cloud.
 
 Show connection, lock and pending change status.
 
-`mode` is how the vault key is kept: "password" (end-to-end, a Sync password or recovery key opens it) or "server" (the server keeps it, no password; not end-to-end), null before the vault exists. `passwordOptional`: the Sync server can keep vault keys, so Sync can start without a password. `busy`, `error` and `progress` describe the collection's sync: events, card type assets and the rebuild of what changed. Media files follow it in the background and report under `media`: `active` while that runs, its own `progress` and `error`, and `received`, the files from other devices written since the process started. `progress` gives the step (snapshot on a first sync from the vault's snapshot, download, types for card type files, check, upload, apply), bytes `done` (files for check), the `total` when known and the `rate` in bytes per second.
+`bound` means the collection has opened a vault or has sync history and must keep the same destination. `mode` is how the vault key is kept: "password" (end-to-end, a Sync password or recovery key opens it) or "server" (the server keeps it, no password; not end-to-end), null before the vault exists. `passwordOptional`: the Sync server can keep vault keys, so Sync can start without a password. `busy`, `error` and `progress` describe the collection's sync: events, card type assets and the rebuild of what changed. Media files follow it in the background and report under `media`: `active` while that runs, its own `progress` and `error`, and `received`, the files from other devices written since the process started. `progress` gives the step (snapshot on a first sync from the vault's snapshot, download, types for card type files, check, upload, apply), bytes `done` (files for check), the `total` when known and the `rate` in bytes per second. `rejectedNotesCount` counts notes waiting for a correction on the source device. `rejectedNotes` lists up to 20 affected IDs and reasons.
 
 ```
 etude sync status
@@ -6672,7 +8218,7 @@ etude sync status
 
 *read-only*
 
-Output: { configured, kind, signedIn, unlocked, hasKeys, mode, passwordOptional, lastSync, pending, received, busy, error, progress, media: { active, progress, error, received } }
+Output: { configured, rejectedNotesCount, rejectedNotes: [{ id, reason }], bound, kind, signedIn, unlocked, hasKeys, mode, passwordOptional, lastSync, pending, received, busy, error, progress, media: { active, progress, error, received } }
 
 ### etude sync setup
 
@@ -9400,6 +10946,32 @@ etude plugin uninstall pomodoro --yes
 
 The in-app assistant: ask it to change your collection, list and manage its conversations.
 
+### etude agent readiness
+
+<a id="agent-readiness"></a>
+
+Check whether the assistant can answer without contacting a provider or starting an external agent.
+
+```
+etude agent readiness [flags]
+```
+
+*read-only*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `-c, --conversation <ID>` | string | Use this conversation's profile and model. |
+| `-p, --profile <ID>` | string | Profile for a new chat (default: the default profile). |
+| `-m, --model <REF>` | string | Model ref to check instead of the selected model. |
+| `--harness <ID>` | string | Harness id for an external profile. |
+
+Output: { status: off | unconfigured | ready | unavailable | error, reason? }
+
+```sh
+etude agent readiness
+etude agent readiness --profile tutor
+```
+
 ### etude agent ask
 
 <a id="agent-ask"></a>
@@ -9510,6 +11082,56 @@ etude agent list
 *read-only*
 
 Output: array of { id, title, model, profile, cwd?, created, updated }
+
+### etude agent search
+
+<a id="agent-search"></a>
+
+Search assistant conversations by title or message text, newest first.
+
+```
+etude agent search <query...> [flags]
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `query...` | Words to look for. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--limit <N>` | number | At most this many results. Default `40`. |
+
+Output: array of { id, snippet, role }
+
+```sh
+etude agent search "linear algebra"
+etude agent search eigenvalues --limit 10
+```
+
+### etude agent tasks
+
+<a id="agent-tasks"></a>
+
+List active on-disk background tasks (such as Hermes tasks) for one conversation or across all conversations; live Claude Code and ACP-pool tasks are tracked by the running app/server (`/api/agent/tasks`).
+
+```
+etude agent tasks [id]
+```
+
+*read-only*
+
+| Argument | Description |
+| --- | --- |
+| `id` (optional) | Conversation id (omit to inspect every conversation with active background tasks). |
+
+Output: { conversation, tasks } (with id) or { conversations, tasks: { [id]: [...] } } (without id)
+
+```sh
+etude agent tasks
+etude agent tasks 1a2b3c4d
+```
 
 ### etude agent show
 
@@ -9648,16 +11270,20 @@ Your agent profiles, Minimi first, with the default one marked.
 An external agent's profile is `available: false` on a device where that agent isn't set up (the agents list itself never syncs).
 
 ```
-etude agents list
+etude agents list [flags]
 ```
 
 *read-only*
 
-Output: { default, profiles: [{ id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }] }
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--local` | boolean | Include local CLI and ACP adapter availability, without starting them. |
+
+Output: { default, profiles: [{ id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, tutor?, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }], local?: [{ id, ready, baseInstalled, needs? }] }
 
 ```sh
 etude agents
-etude agents list
+etude agents list --local
 ```
 
 ### etude agents show
@@ -9676,7 +11302,7 @@ etude agents show <id>
 | --- | --- |
 | `id` | Profile id (minimi, tutor…). |
 
-Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
+Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, tutor?, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
 
 ### etude agents add
 
@@ -9705,6 +11331,8 @@ etude agents add <name> [flags]
 | `--banner <FILE>` | string | What a new chat with it shows before the first message, in place of the greeting and ideas: a local image (copied into the collection's media, so Sync carries it), or `none` for the usual start. |
 | `--personality <TEXT>` | string | Who it is, in your words. For an external agent these go to it as your notes with each message. |
 | `--personality-file <FILE>` | string | Read the personality from a file (- for stdin). |
+| `--tutor` | boolean | Enable Etude's built-in `etude-tutor` tutoring skill and visual-first Etudim guidance on this profile (off by default). |
+| `--no-tutor` | boolean | Disable Etude's built-in `etude-tutor` skill on this profile. |
 | `--model <REF>` | string | Brain: a chat model Etude runs with its own tools (chatgpt:<model>, openrouter:<model>, custom:<model>, or just the model with --provider), or `default` for the default assistant model. |
 | `--provider <PROVIDER>` | string | Brain: which provider --model is from: chatgpt, openrouter or custom. |
 | `--effort <EFFORT>` | string | How long a model brain thinks before acting: default, minimal, low, medium or high. |
@@ -9715,7 +11343,7 @@ etude agents add <name> [flags]
 | `--default` | boolean | Make it the default for new chats and the corner. |
 | `--dry-run` | boolean | Show what would change without writing anything. |
 
-Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
+Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, tutor?, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
 
 ```sh
 etude agents add Tutor --avatar ~/tutor.png --body ~/tutor-body.png --clips ~/tutor-clips --hermes tutor --personality-file notes.md --default
@@ -9749,6 +11377,8 @@ etude agents edit <id> [flags]
 | `--banner <FILE>` | string | What a new chat with it shows before the first message, in place of the greeting and ideas: a local image (copied into the collection's media, so Sync carries it), or `none` for the usual start. |
 | `--personality <TEXT>` | string | Who it is, in your words. For an external agent these go to it as your notes with each message. |
 | `--personality-file <FILE>` | string | Read the personality from a file (- for stdin). |
+| `--tutor` | boolean | Enable Etude's built-in `etude-tutor` tutoring skill and visual-first Etudim guidance on this profile (off by default). |
+| `--no-tutor` | boolean | Disable Etude's built-in `etude-tutor` skill on this profile. |
 | `--model <REF>` | string | Brain: a chat model Etude runs with its own tools (chatgpt:<model>, openrouter:<model>, custom:<model>, or just the model with --provider), or `default` for the default assistant model. |
 | `--provider <PROVIDER>` | string | Brain: which provider --model is from: chatgpt, openrouter or custom. |
 | `--effort <EFFORT>` | string | How long a model brain thinks before acting: default, minimal, low, medium or high. |
@@ -9756,11 +11386,13 @@ etude agents edit <id> [flags]
 | `--external <AGENT>` | string | Brain: an existing entry in this computer's ai.agents, by id (advanced; --hermes sets one up for you). |
 | `--cwd <DIR>` | string | For an external agent: its working folder on this computer (a full path or ~/…, or `none` to use your home folder). |
 | `--harness <NAME=AGENT> (repeatable)` | string | For an external brain: a harness it can also run in, as Name=agent (an entry in ai.agents), picked per chat in the message box. Repeat for several, list its own agent too to name it (Hermes=tutor), or `none` to keep only its own agent. |
+| `--connect <PRESET>` | string | Enable the assistant and connect a detected local agent (antigravity, claude, codex, gemini, hermes). Use alone. |
 | `--dry-run` | boolean | Show what would change without writing anything. |
 
-Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
+Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, tutor?, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
 
 ```sh
+etude agents edit tutor --connect gemini
 etude agents edit minimi --personality "Speaks only in haiku."
 etude agents edit tutor --avatar ~/tutor-v2.png
 etude agents edit tutor --clips ~/tutor-clips
@@ -9794,7 +11426,7 @@ etude agents duplicate <id> [flags]
 | `--name <NAME>` | string | The copy's name (default: "<name> copy"). |
 | `--dry-run` | boolean | Show what would change without writing anything. |
 
-Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
+Output: { id, name, avatar, body, clips: { read, lookUp, look, lookDown } | null, banner, personality, tutor?, brain: { kind: model, model, effort? } | { kind: external, agent, via?, hermes?, harnesses?: [{ agent, name }] }, default, available, note?, agentName?, setup?: { command, args, env?, cwd?, via } }
 
 ### etude agents remove
 
@@ -9870,6 +11502,180 @@ Output: { default }
 ```sh
 etude agents default tutor
 etude agents default minimi
+```
+
+## etudim
+
+Etudim visual engine (Manim-TS WebGL2 + declarative widgets): guide, validate specs, render HTML or save to Notebook.
+
+### etude etudim guide
+
+<a id="etudim-guide"></a>
+
+Print the Etudim visual engine reference (declarative JSON specs, Manim-TS scenes, tokens, components, examples).
+
+```
+etude etudim guide [flags]
+```
+
+*read-only · no database*
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--section <all\|specs\|tokens\|components\|examples\|scene>` | string | Which section of the guide to print. Default `"all"`. |
+| `--raw` | boolean | Print raw Markdown instead of JSON. |
+
+Output: { section, guide } (or raw Markdown with --raw)
+
+```sh
+etude etudim guide
+etude etudim guide --section specs --raw
+etude etudim guide --section scene --raw
+```
+
+### etude etudim validate
+
+<a id="etudim-validate"></a>
+
+Validate a declarative Etudim widget JSON spec and report its kind and runtime engine (manim or base).
+
+```
+etude etudim validate <source>
+```
+
+*read-only · no database*
+
+| Argument | Description |
+| --- | --- |
+| `source` | Path to a JSON spec file, inline JSON string, or `-` for stdin. |
+
+Output: { ok, kind, engine, errors }
+
+```sh
+etude etudim validate '{"kind":"tree","title":"BST","root":{"label":"8"}}'
+etude etudim validate scene.json
+cat scene.json | etude etudim validate -
+```
+
+### etude etudim render
+
+<a id="etudim-render"></a>
+
+Render a declarative Etudim spec or custom scene script to compact etude-hosted HTML, standalone HTML, a file, or a Notebook web note.
+
+Pass a declarative JSON spec (file path, inline JSON, or `-`), `--script` / `--script-file` for custom interactive scenes, or both. By default emits compact `etude-hosted` HTML; use `--mode standalone` for an offline single-file HTML artifact. Save directly to the collection with `--note <title> [--parent <note>]`, or write to disk with `--out <file>`.
+
+```
+etude etudim render [source] [flags]
+```
+
+*writes · `--dry-run`*
+
+| Argument | Description |
+| --- | --- |
+| `source` (optional) | Optional JSON spec file path, inline JSON string, or `-` for stdin. |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--script <JS_OR_FILE>` | string | Custom scene JS code, path to a JS file, or `-` for stdin. |
+| `--script-file <PATH>` | string | Read custom scene JS code from a file (`-` for stdin). |
+| `--title <TITLE>` | string | HTML document title. |
+| `--mode <etude-hosted\|standalone>` | string | Output mode: compact etude-hosted (default) or self-contained standalone HTML. Default `"etude-hosted"`. |
+| `--engine <auto\|manim\|base>` | string | Runtime engine: auto (default), manim, or base. Default `"auto"`. |
+| `-o, --out <FILE>` | string | Write rendered HTML to this file on disk (not permitted over MCP or Ask Etude). |
+| `--note <TITLE>` | string | Save rendered HTML directly as a Notebook web file (`kind: web`) with this title. |
+| `--parent <NOTE>` | string | When using `--note`, put the web file inside this folder or page (id, title, or path). |
+| `--raw` | boolean | When returning HTML directly (no `--out` or `--note`), print raw HTML instead of JSON. |
+| `--dry-run` | boolean | Show what would change without writing anything. |
+
+Output: { html, mode, engine, kind, title, bytes } (or { out, ... } / { note, ... })
+
+```sh
+etude etudim render '{"kind":"equation","title":"Euler","steps":[{"latex":"e^{i\\pi}+1=0"}]}' --note "Euler Identity"
+etude etudim render scene.json --mode standalone --out scene.html
+etude etudim render --script "root.innerHTML = '<div class=ew-frame>Hello</div>'" --engine base --raw
+```
+
+## skill
+
+Bundled Etude skills (etude, etude-tutor): list, read, and install into agent skill directories.
+
+### etude skill list
+
+<a id="skill-list"></a>
+
+List bundled skills shipped with Etude.
+
+```
+etude skill list
+```
+
+*read-only · no database*
+
+Output: { skills: [{ name, description, path, hasReferences }] }
+
+```sh
+etude skill
+etude skill list
+```
+
+### etude skill show
+
+<a id="skill-show"></a>
+
+Print a bundled skill's contents (JSON or `--raw` Markdown).
+
+```
+etude skill show <name> [flags]
+```
+
+*read-only · no database*
+
+| Argument | Description |
+| --- | --- |
+| `name` | Bundled skill name (e.g. etude, etude-tutor). |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--raw` | boolean | Print raw SKILL.md Markdown instead of JSON. |
+
+Output: { name, description, path, hasReferences, content } (or raw Markdown with --raw)
+
+```sh
+etude skill show etude-tutor
+etude skill show etude-tutor --raw
+etude skill show etude --raw
+```
+
+### etude skill install
+
+<a id="skill-install"></a>
+
+Install a bundled skill into an agent's skills directory (user-only; blocked for Ask Etude and MCP).
+
+Copies SKILL.md (and references/ when present) into the target agent's skills folder for a built-in preset (`claude`, `codex`, `hermes`, `antigravity`, `agents`) or any custom directory path.
+
+```
+etude skill install <name> [flags]
+```
+
+*writes · no database*
+
+| Argument | Description |
+| --- | --- |
+| `name` | Bundled skill name to install (e.g. etude-tutor, etude). |
+
+| Flag | Type | Description |
+| --- | --- | --- |
+| `--target <TARGET>` | string | Target agent (`claude`, `codex`, `hermes`, `antigravity`, `agents`) or a custom directory path. Default `"agents"`. |
+| `--force` | boolean | Overwrite an existing installed skill in the target folder. |
+
+Output: { installed, name, target, dir, files }
+
+```sh
+etude skill install etude-tutor --target claude
+etude skill install etude-tutor --target codex
+etude skill install etude --target ~/.my-agent/skills --force
 ```
 
 ## db
@@ -10017,9 +11823,9 @@ etude feedback send --dry-run --kind content --card 812 'The audio says a differ
 
 <a id="mcp"></a>
 
-Serve the collection to an AI agent over the Model Context Protocol (stdio): tools for notes, calendars and read-only plugin info, plus etude_help and etude_run for every other command.
+Serve the collection to an AI agent over the Model Context Protocol (stdio): tools for Home, notes, calendars, read-only plugin info, widget_ui, and etudim, plus etude_help, etude_run, prompts, and skill resources.
 
-Add it to an agent's MCP servers as the command `etude mcp --db <collection>` (or with ETUDE_DB set). Each tool call opens the collection, runs one command and closes it, so the app can stay open: a page open in it takes the change live. With --read-only, tools that write are left out and etude_run refuses commands that write. With --core (or ETUDE_MCP_PROFILE=core), everyday note tools, calendar_read/calendar_write, plugins_info, and etude_help/etude_run are listed upfront while block, kanban, organize and view (incl. view sidebar-items and view workspace) stay reachable via etude_help + etude_run (or direct tool call). serve, update, agent, db restore, external calendar feed fetches, mutating plugin commands, key or sign-in commands and changes to agent profiles (`etude agents add`, `edit`…) aren't available.
+Add it to an agent's MCP servers as the command `etude mcp --db <collection>` (or with ETUDE_DB set). Each CLI step opens and closes the collection, so the app can stay open: a page open in it takes the change live. Also exposes the optional `etude-tutor` MCP prompt and Markdown resources (`etude://skills/etude-tutor`, `etude://skills/etude`, `etude://etudim/guide`). With --read-only, tools that write are left out, `etudim` refuses `save_note`, and etude_run refuses commands that write. With --slim (or ETUDE_MCP_PROFILE=slim), list only etude_help and etude_run. Run one argv or a batch of up to 8 steps; stops on failure without rollback. With --core (or ETUDE_MCP_PROFILE=core), everyday note tools, home_summary, calendar_read/calendar_write, plugins_info, widget_ui, etudim, and etude_help/etude_run are listed upfront while block, kanban, organize and view (incl. view sidebar-items, view workspace, and view home) stay reachable via etude_help + etude_run (or direct tool call). serve, update, agent, db restore, external calendar feed fetches, mutating plugin commands, `skill install`, disk writes via `etudim render --out`, key or sign-in commands and changes to agent profiles (`etude agents add`, `edit`…) aren't available.
 
 ```
 etude mcp [flags]
@@ -10030,7 +11836,8 @@ etude mcp [flags]
 | Flag | Type | Description |
 | --- | --- | --- |
 | `--read-only` | boolean | Only tools that read. |
-| `--core` | boolean | List everyday note, calendar, and plugin-info tools plus etude_help and etude_run. |
+| `--core` | boolean | List everyday note, home_summary, calendar, plugin-info, widget_ui, and etudim tools plus etude_help and etude_run. |
+| `--slim` | boolean | List only etude_help and etude_run; does not change permissions. |
 
 Output: JSON-RPC messages on stdout until stdin closes
 

@@ -12,6 +12,7 @@ import {
   MAX_PANES,
   normalizeLayout,
   panes,
+  prune,
   single,
   type Layout,
   type Rect,
@@ -19,6 +20,12 @@ import {
   type TabDrop,
 } from "@/lib/note-layout";
 import { isExtraWindow, windowStore } from "@/lib/window-store";
+import {
+  ETUDEX_LAYOUT_KEY,
+  migrateChatsFromNotesLayout,
+  migrateLegacyWorkbenchLayout,
+  WORKBENCH_MIGRATED_KEY,
+} from "@/lib/workbench-nav";
 import { wrapsByDefault } from "@/editor/file-editor";
 
 export const OPEN_KEY = "etude.notes.open";
@@ -43,6 +50,65 @@ export function buildTree(list: NoteSummary[]): Tree {
   return t;
 }
 
+export interface FlatTreeRow {
+  note: NoteSummary;
+  depth: number;
+  hasKids: boolean;
+  kidsLen: number;
+  expanded: boolean;
+}
+
+/** Flatten visible expanded rows in display order once when `tree` or `open` changes. */
+export function flattenTree(tree: Tree, open: Set<string>): FlatTreeRow[] {
+  const out: FlatTreeRow[] = [];
+  const visited = new Set<string>();
+  const walk = (parentId: string | null, depth: number) => {
+    const kids = tree.get(parentId);
+    if (!kids?.length) return;
+    for (const n of kids) {
+      if (visited.has(n.id)) continue;
+      visited.add(n.id);
+      const childList = tree.get(n.id);
+      const kidsLen = childList?.length ?? 0;
+      const expanded = open.has(n.id);
+      // A folder on disk is listed when it's unfolded: until then it has an arrow if it holds anything.
+      const hasKids = kidsLen > 0 || (n.local?.type === "dir" && n.children !== 0 && !n.local.root?.missing);
+      out.push({ note: n, depth, hasKids, kidsLen, expanded });
+      if (expanded && kidsLen > 0) walk(n.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+
+export interface SiblingInfo {
+  index: number;
+  count: number;
+  prev?: NoteSummary;
+}
+
+/** Precompute O(1) sibling index, count, and preceding sibling lookup per note ID. */
+export function buildSiblingIndex(tree: Tree): Map<string, SiblingInfo> {
+  const map = new Map<string, SiblingInfo>();
+  for (const sibs of tree.values()) {
+    const len = sibs.length;
+    for (let i = 0; i < len; i++) {
+      map.set(sibs[i].id, { index: i, count: len, prev: i > 0 ? sibs[i - 1] : undefined });
+    }
+  }
+  return map;
+}
+
+/** Pure zero-allocation check matching `sideLayout(pid, side, beside) !== null`. */
+export function canOpenSplit(layout: Layout, pid: string, beside?: string): boolean {
+  const target = beside ?? layout.focus;
+  const allPanes = panes(layout.root);
+  const owner = allPanes.find((p) => p.tabs.includes(pid));
+  if (owner) return canSplitTo(layout, owner.id, pid, target);
+  if (allPanes.length === 1 && allPanes[0].tabs.length === 0) return !!findPane(layout.root, layout.focus);
+  return allPanes.length < MAX_PANES && !!findPane(layout.root, target);
+}
+
 export const display = (n: { title: string; kind?: string }) =>
   n.title.trim() ||
   (n.kind === "folder"
@@ -55,7 +121,7 @@ export const display = (n: { title: string; kind?: string }) =>
           ? t("notes.untitled.file")
           : n.kind === "web"
             ? t("notes.untitled.web")
-            : n.kind === "kanban"
+            : n.kind === "database" ? t("notes.untitled.database") : n.kind === "kanban"
               ? t("notes.untitled.kanban")
               : t("notes.untitled.page"));
 
@@ -65,7 +131,7 @@ export const tabDisplay = (n: { title: string; kind?: string; local?: { pageTitl
 
 /** A note's glyph when it has no icon of its own. */
 export const fallbackIcon = (n: { kind?: string }) =>
-  n.kind === "canvas" ? "🎨" : n.kind === "pdf" ? "📕" : n.kind === "web" ? "◈" : n.kind === "kanban" ? "▥" : "📄";
+  n.kind === "canvas" ? "🎨" : n.kind === "pdf" ? "📕" : n.kind === "web" ? "◈" : n.kind === "database" ? "▦" : n.kind === "kanban" ? "▥" : "📄";
 
 export const isFolder = (n: { kind?: string } | null | undefined) => n?.kind === "folder";
 export const isFile = (n: { kind?: string } | null | undefined) => n?.kind === "file";
@@ -80,7 +146,7 @@ export const kindTag = (n: { kind?: string }): string | null =>
       ? t("notes.kindTag.canvas")
       : n.kind === "web"
         ? t("notes.kindTag.web")
-        : n.kind === "kanban"
+        : n.kind === "database" ? t("notes.kindTag.database") : n.kind === "kanban"
           ? t("notes.kindTag.kanban")
           : null;
 
@@ -139,7 +205,35 @@ export function loadOpenSet(): Set<string> {
   return new Set();
 }
 
-export function loadLayout(): Layout {
+/**
+ * One-time migration copying any legacy `chat:*` tabs out of `"etude.notes.layout"` into
+ * `"etude.etudex.layout"` (only when `"etude.etudex.layout"` does not exist yet), then pruning
+ * them from Notebook's saved layout so users keep their open chats on upgrade.
+ */
+export function ensureChatsMigratedFromNotesLayout(): void {
+  try {
+    const raw = normalizeLayout(safeJsonParse(windowStore.get(LAYOUT_KEY)));
+    if (!raw) return;
+    const { notesLayout, etudexLayout, movedChatTabs } = migrateChatsFromNotesLayout(raw);
+    if (movedChatTabs.length === 0) return;
+    const existingEtudex = normalizeLayout(safeJsonParse(windowStore.get(ETUDEX_LAYOUT_KEY)));
+    if (!existingEtudex && etudexLayout) {
+      windowStore.set(ETUDEX_LAYOUT_KEY, JSON.stringify(etudexLayout));
+    }
+    windowStore.set(LAYOUT_KEY, JSON.stringify(notesLayout));
+  } catch {}
+}
+
+export function loadEtudexLayout(): Layout {
+  ensureChatsMigratedFromNotesLayout();
+  try {
+    const v = normalizeLayout(safeJsonParse(windowStore.get(ETUDEX_LAYOUT_KEY)));
+    if (v) return prune(v, isChatTab);
+  } catch {}
+  return single([]);
+}
+
+function loadRawLayout(): Layout {
   try {
     const v = normalizeLayout(safeJsonParse(windowStore.get(LAYOUT_KEY)));
     if (v) return v;
@@ -150,6 +244,30 @@ export function loadLayout(): Layout {
     if (Array.isArray(old)) return single(old.filter((x): x is string => typeof x === "string"));
   } catch {}
   return single([]);
+}
+
+export function loadLayout(migrateLegacy = false): Layout {
+  ensureChatsMigratedFromNotesLayout();
+  let layout = loadRawLayout();
+  if (migrateLegacy) {
+    try {
+      if (windowStore.get(WORKBENCH_MIGRATED_KEY) !== "1") {
+        const { layout: migrated, changed } = migrateLegacyWorkbenchLayout(layout);
+        windowStore.set(WORKBENCH_MIGRATED_KEY, "1");
+        if (changed) {
+          layout = migrated;
+          windowStore.set(LAYOUT_KEY, JSON.stringify(migrated));
+        }
+      }
+    } catch {}
+  }
+  const cleaned = prune(layout, (tid) => !isChatTab(tid));
+  if (cleaned !== layout) {
+    try {
+      windowStore.set(LAYOUT_KEY, JSON.stringify(cleaned));
+    } catch {}
+  }
+  return cleaned;
 }
 
 /** Per-file wrap choice; files without one wrap when they read like prose (.tex, .txt). */

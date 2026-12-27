@@ -1,6 +1,6 @@
 // Hosts a card in a sandboxed iframe. The card's code runs with an opaque origin and talks to
 // the app only through postMessage, so a shared deck can't touch your data.
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, type Grade } from "@/lib/api";
 import { pageScheme, THEME_EVENT, useScheme } from "@/lib/theme";
@@ -89,10 +89,12 @@ interface Props {
   onRecord?(answer: unknown, durationMs?: number): Promise<{ attemptId: number | null; reviewId: number | null; grade: Grade; progress: unknown; due: string; state: number }>;
   className?: string;
   minHeight?: number;
-  /** Focus the card when it mounts. Off for embeds that shouldn't steal focus from their host. */
+  /** Focus on mount after user activation. True also allows an idle page, false keeps focus in the host. */
   autoFocus?: boolean;
   /** Tell the card how much screen height it can fill below its top (`etude.screen`), e.g. in focus mode. */
   fitScreen?: boolean;
+  /** Study opts in only for the active game. The host owns fullscreen, not the sandbox. */
+  allowFullScreen?: boolean;
   /** Pixels kept free under the card when fitting the screen (default 16), e.g. for a button. */
   fitMargin?: number;
   /**
@@ -151,7 +153,6 @@ function prefsFor(type: string | null): Promise<Record<string, unknown>> {
 const FRAME_SLACK = 4;
 
 const NONCE_PLACEHOLDER = 'nonce="%ETUDE_NONCE%"';
-const withPageNonce = (html: string) => html.replaceAll(NONCE_PLACEHOLDER, `nonce="${(globalThis as { __etudeFrameNonce?: string }).__etudeFrameNonce ?? ""}"`);
 
 const THEME_VARS = [
   "--background", "--foreground", "--card", "--card-foreground", "--popover", "--popover-foreground", "--muted",
@@ -215,7 +216,23 @@ function dockField(raw: unknown): DockField | null {
   };
 }
 
+/** A directly opened Study answer can take an otherwise idle page's focus before the first keystroke. */
+export function canAutoFocusCardFrame(
+  doc: Pick<Document, "hasFocus" | "visibilityState"> | undefined = typeof document !== "undefined" ? document : undefined,
+  nav: { userActivation?: { hasBeenActive: boolean } } | undefined = typeof navigator !== "undefined" ? navigator : undefined,
+  idleAnswer = false,
+): boolean {
+  if (!doc || doc.visibilityState === "hidden" || !doc.hasFocus()) return false;
+  if (nav?.userActivation) return idleAnswer || nav.userActivation.hasBeenActive;
+  return true;
+}
+
 export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(props, ref) {
+  // A late init, media fetch or run receipt belongs to the frame that requested it.
+  return <FrameInstance key={props.frameKey} {...props} ref={ref} />;
+});
+
+const FrameInstance = forwardRef<CardFrameHandle, Props>(function FrameInstance(props, ref) {
   const { t: translate } = useI18n();
   const iframe = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(props.initialHeight ?? props.minHeight ?? 120);
@@ -232,34 +249,45 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
   // The height left on screen from the frame's top to the bottom of the window (less a margin), or null.
   const screenHeight = useCallback(() => {
     const el = iframe.current;
+    if (el && document.fullscreenElement === el) return window.innerHeight;
     if (!latest.current.fitScreen || !el) return null;
     const top = latest.current.fitTop?.() ?? el.getBoundingClientRect().top + window.scrollY;
     return Math.max(200, Math.floor(window.innerHeight - top - FRAME_SLACK - (latest.current.fitMargin ?? 16)));
   }, []);
   // Sent again when the window or the page around the card changes (a banner above it, the bar below it
-  // coming or going), only when the height did change.
+  // coming or going), including fullscreen changes that don't resize the window.
   useEffect(() => {
     if (!loaded) return;
     let sent: number | null | undefined;
+    let wasFullscreen = false;
     const send = () => {
       const h = screenHeight();
-      if (h === sent) return;
+      const fullscreen = !!iframe.current && document.fullscreenElement === iframe.current;
+      if (h === sent && fullscreen === wasFullscreen) return;
       sent = h;
-      post({ type: "screen", height: h });
+      wasFullscreen = fullscreen;
+      post({ type: "screen", height: h, fullscreen });
     };
     send();
-    if (!props.fitScreen) return;
+    if (!props.fitScreen && !props.allowFullScreen) return;
     let raf = 0;
     const soon = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(send); };
     const ro = new ResizeObserver(soon);
     ro.observe(document.body);
+    document.addEventListener("fullscreenchange", soon);
     window.addEventListener("resize", soon);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      document.removeEventListener("fullscreenchange", soon);
       window.removeEventListener("resize", soon);
     };
-  }, [loaded, props.fitScreen, props.fitMargin, post, screenHeight]);
+  }, [loaded, props.fitScreen, props.fitMargin, props.allowFullScreen, post, screenHeight]);
+
+  useEffect(() => {
+    const el = iframe.current;
+    if (!props.allowFullScreen && el && document.fullscreenElement === el) void document.exitFullscreen();
+  }, [props.allowFullScreen]);
 
   // With no server (the core runs in this tab), a served frame can't be loaded by URL: fetch its
   // HTML from the core and show it as srcdoc. The frame then asks for media over postMessage. (A
@@ -273,7 +301,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
     etudeFetch(props.src!)
       .then((r) => r.text())
       .then((html) => live && setLocalHtml(html))
-      .catch((e) => latest.current.onError?.(String(e?.message ?? e)));
+      .catch((e) => { if (live) latest.current.onError?.(String(e?.message ?? e)); });
     return () => {
       live = false;
     };
@@ -290,7 +318,7 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
     api
       .frameDoc(props.html!)
       .then((j) => live && setDocUrl(j.url))
-      .catch((e) => latest.current.onError?.(String(e?.message ?? e)));
+      .catch((e) => { if (live) latest.current.onError?.(String(e?.message ?? e)); });
     return () => {
       live = false;
     };
@@ -332,8 +360,10 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
           prefsFor(typeOfSrc(p.src))
             .catch(() => ({}))
             .then((prefs) => {
+              if (e.source !== iframe.current?.contentWindow) return;
+              const p = latest.current;
               const i18n = cardStrings();
-              post({ type: "init", view: p.view, mode: p.mode ?? "answer", answer: p.answer ?? null, result: p.result ?? null, progress: p.progress ?? null, theme: theme(), locale: i18n.locale, strings: i18n.strings, stringLocales: i18n.stringLocales, screen: { height: screenHeight() }, prefs, morphFrom: p.morphFrom ?? null, mediaPending: mediaPending(), focus: p.autoFocus !== false, dock: p.dock === true });
+              post({ type: "init", view: p.view, mode: p.mode ?? "answer", answer: p.answer ?? null, result: p.result ?? null, progress: p.progress ?? null, theme: theme(), locale: i18n.locale, strings: i18n.strings, stringLocales: i18n.stringLocales, screen: { height: screenHeight(), canFullscreen: !!p.allowFullScreen && document.fullscreenEnabled }, prefs, morphFrom: p.morphFrom ?? null, mediaPending: mediaPending(), focus: p.autoFocus !== false && canAutoFocusCardFrame(), dock: p.dock === true });
             });
           break;
         case "record": {
@@ -360,15 +390,17 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
           saved.catch((e) => p.onError?.(t("study.frame.savePrefError", { error: String(e?.message ?? e) })));
           break;
         }
-        case "mounted":
+        case "mounted": {
           setLoaded(true);
           p.onMounted?.();
-          if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false) {
+          const idleAnswer = p.autoFocus === true && document.activeElement === document.body;
+          if ((p.mode ?? "answer") === "answer" && p.autoFocus !== false && canAutoFocusCardFrame(document, navigator, idleAnswer)) {
             // The card's field is placed on screen by onField, not by the frame scrolling into view.
             iframe.current?.focus({ preventScroll: true });
             post({ type: "focus" });
           }
           break;
+        }
         case "audio-srcs":
           if (Array.isArray(msg.srcs)) p.onAudioSrcs?.(msg.srcs.filter((s: unknown): s is string => typeof s === "string"));
           break;
@@ -403,6 +435,17 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
         case "key":
           p.onKey?.(String(msg.key));
           break;
+        case "fullscreen": {
+          const el = iframe.current;
+          if (!p.allowFullScreen || !el || !document.fullscreenEnabled) break;
+          // Electron grants fullscreen to the app window only. A click in the frame activates its parent too.
+          if (msg.active === true && !document.fullscreenElement && navigator.userActivation?.isActive) {
+            el.requestFullscreen().catch((err) => p.onError?.(String(err)));
+          } else if (msg.active === false && document.fullscreenElement === el) {
+            document.exitFullscreen().catch((err) => p.onError?.(String(err)));
+          }
+          break;
+        }
         case "leave-focus":
           p.onLeaveFocus?.();
           break;
@@ -483,7 +526,9 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
     };
   }, [props.frameKey, post, onField]);
 
-  const localDoc = (html: string | undefined) => (html !== undefined && isLocal() ? withPageNonce(html) : html);
+  const source = served ? undefined : props.html ?? (local ? localHtml : undefined);
+  const nonce = (globalThis as { __etudeFrameNonce?: string }).__etudeFrameNonce ?? "";
+  const srcDoc = useMemo(() => source?.replaceAll(NONCE_PLACEHOLDER, `nonce="${nonce}"`), [source, nonce]);
 
   // A theme change (or a live preview in Settings) restyles cards already on screen.
   const scheme = useScheme();
@@ -515,12 +560,13 @@ export const CardFrame = forwardRef<CardFrameHandle, Props>(function CardFrame(p
 
   return (
     <iframe
-      key={props.frameKey}
       ref={iframe}
       title={translate("study.frame.title")}
       sandbox="allow-scripts"
       src={served ? (docUrl ?? undefined) : props.html !== undefined || local ? undefined : props.src}
-      srcDoc={served ? undefined : localDoc(props.html ?? (local ? (localHtml ?? "") : undefined))}
+      // Leave the initial about:blank in place until the offline HTML arrives.
+      // Replacing an empty srcdoc would consume a Back press in the parent page.
+      srcDoc={srcDoc}
       // No opacity fade: on macOS WebKit the faded-in card frame could stop painting.
       className={cn("block w-full border-0 bg-transparent", props.className)}
       style={{ height, colorScheme: scheme }}

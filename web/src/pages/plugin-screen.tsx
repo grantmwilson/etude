@@ -1,28 +1,17 @@
 // Custom full-screen plugin view (`/plugin/:id/:screen`): hosts an enabled plugin's view inside
 // a sandboxed iframe edge-to-edge inside Etude's shell, connected to PluginHost's RPC bridge.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Settings, ShieldAlert } from "lucide-react";
 import { api, type InstalledPluginInfo } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { PLUGINS_EVENT } from "@/lib/plugins";
 import { registerPluginScreenFrame, setPluginSafeMode, usePluginUiState } from "@/lib/plugin-ui";
 import { usePluginFrameSrc } from "@/components/plugin-host";
-import { Button } from "@/components/ui/button";
+import { Action, Panel } from "@/components/ui/workspace";
+import { EtudeLoadingScreen } from "@/components/etude-logo-fold";
 import { useI18n } from "@/lib/i18n";
 
-export function parsePluginScreenRoute(pathname: string): { pluginId: string; screenId: string } | null {
-  if (!pathname.startsWith("/plugin/")) return null;
-  const parts = pathname.slice("/plugin/".length).split("/");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
-  try {
-    return {
-      pluginId: decodeURIComponent(parts[0]),
-      screenId: decodeURIComponent(parts[1]),
-    };
-  } catch {
-    return null;
-  }
-}
+export { parsePluginScreenRoute } from "@/lib/plugin-screen-route";
 
 export function PluginScreenPage({ pluginId, screenId }: { pluginId: string; screenId: string }) {
   const { t } = useI18n();
@@ -30,15 +19,18 @@ export function PluginScreenPage({ pluginId, screenId }: { pluginId: string; scr
   const [plugin, setPlugin] = useState<InstalledPluginInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [frameEl, setFrameEl] = useState<HTMLIFrameElement | null>(null);
+  const loadVersion = useRef(0);
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
       const res = await api.plugins();
+      if (version !== loadVersion.current) return;
       setPlugin(res.plugins.find((p) => p.id === pluginId) ?? null);
     } catch {
-      setPlugin(null);
+      if (version === loadVersion.current) setPlugin(null);
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }, [pluginId]);
 
@@ -65,10 +57,11 @@ export function PluginScreenPage({ pluginId, screenId }: { pluginId: string; scr
     canRender && viewExists && viewId
       ? `/frame-plugin/${encodeURIComponent(pluginId)}/view/${encodeURIComponent(viewId)}`
       : null;
-  const frameProps = usePluginFrameSrc(framePath);
+  const frameKey = plugin ? `${plugin.id}:${screenId}:${plugin.hash}:${plugin.granted.join(",")}` : "";
+  const frameProps = usePluginFrameSrc(framePath, frameKey);
 
   return (
-    <div className="flex h-full min-h-[calc(100dvh-48px)] w-full flex-col bg-background" data-plugin-screen={`${pluginId}:${screenId}`}>
+    <div className="flex h-full min-h-[calc(100dvh-48px)] w-full flex-col bg-background phone:h-[calc(100dvh-var(--tabbar-h))] phone:min-h-0" data-plugin-screen={`${pluginId}:${screenId}`}>
       <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background/90 px-3 text-xs backdrop-blur-md">
         <div className="flex min-w-0 items-center gap-2">
           <button
@@ -81,7 +74,7 @@ export function PluginScreenPage({ pluginId, screenId }: { pluginId: string; scr
           </button>
           <span className="text-border">/</span>
           <span className="truncate font-medium text-foreground">{title}</span>
-          {plugin && (
+          {plugin && plugin.manifest.name !== title && (
             <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
               {plugin.manifest.name}
             </span>
@@ -111,65 +104,63 @@ export function PluginScreenPage({ pluginId, screenId }: { pluginId: string; scr
       </header>
 
       {loading ? (
-        <div className="grid flex-1 place-items-center text-sm text-muted-foreground">
-          {t("settings.plugins.loading")}
-        </div>
+        <EtudeLoadingScreen size={96} label={t("settings.plugins.loading")} className="flex-1 pb-10" />
       ) : !plugin ? (
         <div className="grid flex-1 place-items-center p-6">
-          <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
+          <Panel className="flex max-w-sm flex-col items-center gap-3 text-center">
             <p className="text-sm font-medium text-foreground">Plugin not installed</p>
             <p className="text-xs text-muted-foreground">
               <code>{pluginId}</code> is not installed in this collection.
             </p>
             <div className="flex gap-2">
-              <Button size="sm" variant="secondary" onClick={() => navigate("/?library=1")}>
+              <Action variant="secondary" onClick={() => navigate("/?library=1")}>
                 {t("shell.nav.library")}
-              </Button>
-              <Button size="sm" onClick={() => navigate("/settings#plugins")}>
+              </Action>
+              <Action onClick={() => navigate("/settings#plugins")}>
                 Open Plugins
-              </Button>
+              </Action>
             </div>
-          </div>
+          </Panel>
         </div>
       ) : !plugin.enabled ? (
         <div className="grid flex-1 place-items-center p-6">
-          <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
+          <Panel className="flex max-w-sm flex-col items-center gap-3 text-center">
             <p className="text-sm font-medium text-foreground">{plugin.manifest.name} is disabled</p>
             <p className="text-xs text-muted-foreground">Enable this plugin in Settings → Plugins to view its screen.</p>
-            <Button size="sm" onClick={() => navigate("/settings#plugins")}>
+            <Action onClick={() => navigate("/settings#plugins")}>
               Open Plugins
-            </Button>
-          </div>
+            </Action>
+          </Panel>
         </div>
       ) : !plugin.granted.includes("ui.screen") ? (
         <div className="grid flex-1 place-items-center p-6">
-          <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
+          <Panel className="flex max-w-sm flex-col items-center gap-3 text-center">
             <p className="text-sm font-medium text-foreground">Permission required</p>
             <p className="text-xs text-muted-foreground">
               Grant <code>ui.screen</code> to {plugin.manifest.name} in Settings → Plugins to open this screen.
             </p>
-            <Button size="sm" onClick={() => navigate("/settings#plugins")}>
+            <Action onClick={() => navigate("/settings#plugins")}>
               Open Plugins
-            </Button>
-          </div>
+            </Action>
+          </Panel>
         </div>
       ) : !viewExists ? (
         <div className="grid flex-1 place-items-center p-6">
-          <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
+          <Panel className="flex max-w-sm flex-col items-center gap-3 text-center">
             <p className="text-sm font-medium text-foreground">Screen not found</p>
             <p className="text-xs text-muted-foreground">
               {plugin.manifest.name} does not declare screen <code>{screenId}</code>.
             </p>
-            <Button size="sm" variant="secondary" onClick={() => navigate("/?library=1")}>
+            <Action variant="secondary" onClick={() => navigate("/?library=1")}>
               {t("shell.nav.library")}
-            </Button>
-          </div>
+            </Action>
+          </Panel>
         </div>
       ) : (
         <div className="relative min-h-0 flex-1">
           {(frameProps.src || frameProps.srcDoc) && (
             <iframe
-              key={`${plugin.id}:${screenId}:${plugin.hash}:${plugin.granted.join(",")}`}
+              key={frameKey}
               ref={setFrameEl}
               title={t("shell.plugin.viewTitle", { plugin: plugin.manifest.name, title })}
               sandbox="allow-scripts"

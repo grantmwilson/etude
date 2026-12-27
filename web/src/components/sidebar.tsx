@@ -1,25 +1,32 @@
 // The desktop and iPad sidebar ("Panel"): attached full height on the left, the wordmark and its toggle on top,
-// the screens in two groups (Study, Make), and at the bottom the update button and who you are with Sync's state.
+// the screens in a flat customizable list (reorderable, with optional user labels and spacing), and at the bottom
+// the update button and who you are with Sync's state.
 // Collapsed it folds to a rail of icons, in one motion (see Sidebar). Only desktops (the desktop app, browsers, iPad) get it, at any width; phones get the tab island.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, FilePlus2, FolderPlus, Pin, Waypoints } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ChevronsLeft, CloudAlert, ChevronsDownUp, Pin, Plus, Waypoints } from "lucide-react";
+import { DrawerHeader } from "@/components/drawer";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useMoreTools } from "@/components/more-tools";
+import { MoreIcon } from "@/components/nav-icons";
+import { moreActive, shellDestination, shellSection } from "@/lib/shell-navigation";
+import { useSyncProblem } from "@/lib/use-sync-problem";
 import { toast } from "sonner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SidebarIcon } from "@/components/sidebar-icon";
-import { Wordmark } from "@/components/logo";
 import { SidebarUpdate } from "@/components/update-bar";
 import { SidebarChatsPanel } from "@/components/chat-sidebar";
 import { fmtDate, fmtNumber, t, useI18n } from "@/lib/i18n";
-import { ACCOUNT_EVENT } from "@/components/settings-account";
-import { AgendaIcon, AgentsIcon, ArchiveIcon, BrowseIcon, HomeIcon, LibraryIcon, NotesIcon, MarketIcon, SettingsIcon, StatsIcon, TypesIcon } from "@/components/nav-icons";
+import { AgendaIcon, AgentsIcon, HomeIcon, LibraryIcon, NotesIcon, MarketIcon, OruNavIcon, SettingsIcon, TestsIcon } from "@/components/nav-icons";
 import { refreshSidebarDueBadge, useSidebarDueBadge } from "@/lib/home";
 import { openScreen, type ScreenOpen } from "@/lib/screen-tabs";
-import { account } from "@/lib/account";
+import { ACCOUNT_EVENT, account } from "@/lib/account";
+import { onWindowWake } from "@/lib/focus-wake";
+import { STATUS_EVENT, syncStatus } from "@/lib/sync";
 import { useMyName } from "@/lib/avatar";
 import { MyAvatar } from "@/components/avatar";
-import { openNoteGraph } from "@/components/note-graph";
-import { etudeFetch, isLocal } from "@/lib/transport";
+import { openNoteGraph } from "@/lib/note-graph-event";
+import { preloadNoteGraph, preloadRoute } from "@/lib/lazy-pages";
+import { isLocal } from "@/lib/transport";
 import { navigate } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import {
@@ -37,14 +44,31 @@ import {
 import {
   SIDEBAR_ROUTES,
   WORKSPACE_PRESETS,
+  addSidebarSpacer,
   applyWorkspacePreset,
+  getVisibleSidebarEntries,
+  isDefaultSidebarLayout,
+  moveSidebarEntry,
+  removeSidebarEntry,
   resetSidebarItems,
+  resetSidebarLayout,
   setSidebarItemVisible,
+  setShowAllTools,
+  useCompactNavigation,
+  useShowAllTools,
+  sidebarEntryKey,
   toggleSidebarItem,
+  useSidebarLayout,
   useSidebarPrefs,
+  type SidebarLayoutEntry,
   type SidebarRoute,
 } from "@/lib/sidebar-prefs";
-import { SB_DEFAULT, SB_FOLD, SB_RAIL, SB_MAX, SB_MIN, SHOW_CHATS_EVENT, runNotesAction, setNotesPagesOpen, setNotesSlot, setSidebarWidth, useNotesPagesOpen, useSidebarWidth, type NotesAction } from "@/lib/sidebar-slot";
+import { SB_RAIL, useSidebarWidth, NOTE_PICK_EVENT, SHOW_CHATS_EVENT, TOGGLE_DRAWER_EVENT, runNotesAction, setDockedDrawer, setNotesPagesOpen, setNotesSlot, useDockedDrawer, type NotesAction, type SidebarDrawerKind } from "@/lib/sidebar-slot";
+import { pulseShellMotion } from "@/lib/shell-motion";
+import { startDragResize } from "@/lib/drag-resize";
+import { countBadge, InboxTrigger, railBadge } from "@/components/notification-center";
+import { badgeNumber, useWorkbenchStatus } from "@/lib/workbench-status";
+import { canPeekDrawer, drawerForPath, isEtudexPath, isNotesPath, planSidebarClick, visibleDockedDrawer, type SidebarClickIntent } from "@/lib/workbench-nav";
 
 type Item = { to: string; label: string; labelKey?: string; beta?: boolean; icon: (p: { className?: string }) => React.ReactNode; match(p: string): boolean };
 
@@ -54,26 +78,90 @@ export const NAV_GROUPS: { label: string; labelKey: string; items: Item[] }[] = 
     labelKey: "shell.nav.group.study",
     items: [
       { to: "/start", label: "Home", labelKey: "shell.nav.home", icon: HomeIcon, match: (p) => p === "/start" },
-      { to: "/", label: "Library", labelKey: "shell.nav.library", icon: LibraryIcon, match: (p) => p === "/" || p === "/deck" },
-      { to: "/notes", label: "Notebook", labelKey: "shell.nav.notebook", icon: NotesIcon, match: (p) => p === "/notes" },
-      { to: "/agents", label: "Agents", labelKey: "shell.nav.agents", icon: AgentsIcon, match: (p) => p === "/agents" },
-      { to: "/browse", label: "Browse", labelKey: "shell.nav.browse", icon: BrowseIcon, match: (p) => p === "/browse" },
-      { to: "/stats", label: "Stats", labelKey: "shell.nav.stats", icon: StatsIcon, match: (p) => p === "/stats" },
-      { to: "/agenda", label: "Calendar", labelKey: "shell.nav.agenda", icon: AgendaIcon, match: (p) => p === "/agenda" || p === "/calendar" },
-      { to: "/archive", label: "Archive", labelKey: "shell.nav.archive", icon: ArchiveIcon, match: (p) => p === "/archive" },
+      { to: "/", label: "Decks", labelKey: "shell.nav.library", icon: LibraryIcon, match: (p) => shellSection(p) === "/" },
+      { to: "/tests", label: "Tests", labelKey: "shell.nav.tests", icon: TestsIcon, match: (p) => p === "/tests" || p === "/test" },
+      { to: "/notes", label: "Notes", labelKey: "shell.nav.notebook", icon: NotesIcon, match: (p) => p === "/notes" },
+      { to: "/agents", label: "Etudex", labelKey: "shell.nav.agents", icon: AgentsIcon, match: (p) => p === "/agents" || p === "/etudex" },
+      { to: "/agenda", label: "Agenda", labelKey: "shell.nav.agenda", icon: AgendaIcon, match: (p) => p === "/agenda" || p === "/calendar" },
     ],
   },
   {
     label: "Make",
     labelKey: "shell.nav.group.make",
     items: [
-      { to: "/types", label: "Card types", labelKey: "shell.nav.cardTypes", icon: TypesIcon, match: (p) => p.startsWith("/types") },
       { to: "/market", label: "Market", icon: MarketIcon, match: (p) => p === "/market" },
     ],
   },
 ];
 
+export const NAV_ITEMS: readonly Item[] = NAV_GROUPS.flatMap((g) => g.items);
+
+const NAV_ITEM_BY_ROUTE: Readonly<Record<SidebarRoute, Item>> = Object.fromEntries(
+  NAV_ITEMS.map((item) => [item.to, item]),
+) as Record<SidebarRoute, Item>;
+
+const TOUR_ID_BY_ROUTE: Readonly<Record<SidebarRoute, string>> = {
+  "/start": "home",
+  "/": "decks",
+  "/tests": "tests",
+  "/notes": "notes",
+  "/agents": "agents",
+  "/agenda": "agenda",
+  "/market": "market",
+};
+
+interface SidebarDragState {
+  sourceKey: string;
+  beforeKey: string | null;
+  pointerY: number;
+  offsetY: number;
+  ghostLeft: number;
+  ghostWidth: number;
+  ghostLabel: string;
+  ghostKind: "route" | "label" | "spacer";
+  ghostRoute?: SidebarRoute;
+}
+
+function isEffectiveSidebarMove(
+  entries: readonly SidebarLayoutEntry[],
+  sourceKey: string,
+  beforeKey: string | null,
+): boolean {
+  const idx = entries.findIndex((e) => sidebarEntryKey(e) === sourceKey);
+  if (idx === -1) return false;
+  if (beforeKey === sourceKey) return false;
+  const nextEntry = entries[idx + 1];
+  if (nextEntry && beforeKey === sidebarEntryKey(nextEntry)) return false;
+  if (beforeKey === null && idx === entries.length - 1) return false;
+  return true;
+}
+
 const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+function NoteCreationItems({ run, context }: { run(action: NotesAction): void; context?: boolean }) {
+  const { t } = useI18n();
+  const Item = context ? ContextMenuItem : DropdownMenuItem;
+  const Separator = context ? ContextMenuSeparator : DropdownMenuSeparator;
+  return (
+    <>
+      <Item onSelect={() => run("new")}>
+        {t("shell.sidebar.notes.newPage")} <span className="ml-auto text-[12px] text-muted-foreground">{mac ? "⌘⌥N" : "Ctrl+Alt+N"}</span>
+      </Item>
+      <Item onSelect={() => run("new-canvas")}>{t("shell.sidebar.notes.newCanvas")}</Item>
+      <Item onSelect={() => run("new-web")}>{t("shell.sidebar.notes.newWebFile")}</Item>
+      <Item onSelect={() => run("new-database")}>{t("notes.menu.newDatabase")}</Item>
+      <Item onSelect={() => run("new-kanban")}>{t("shell.sidebar.notes.newKanban")}</Item>
+      <Item onSelect={() => run("new-file")}>{t("shell.sidebar.notes.newFile")}</Item>
+      <Item onSelect={() => run("new-folder")}>{t("shell.sidebar.notes.newFolder")}</Item>
+      <Item onSelect={() => run("add-pdf")}>{t("shell.sidebar.notes.addPdf")}</Item>
+      <Separator />
+      <Item onSelect={() => run("import-md")}>{t("shell.sidebar.notes.importMd")}</Item>
+      <Item onSelect={() => run("import-vault")}>{t("shell.sidebar.notes.importVault")}</Item>
+      <Item onSelect={() => run("import-notion")}>{t("notes.notion.import")}</Item>
+      {!isLocal() && <Item onSelect={() => run("open-folder")}>{t("shell.sidebar.notes.openFolder")}</Item>}
+    </>
+  );
+}
 export const SIDEBAR_KEY = mac ? "⌘[" : "Ctrl+[";
 export const SIDEBAR_OPEN_KEY = mac ? "⌘]" : "Ctrl+]";
 export const SIDEBAR_HIDE_KEY = mac ? "⌘<" : "Ctrl+<";
@@ -84,9 +172,9 @@ export const SIDEBAR_HIDE_KEY = mac ? "⌘<" : "Ctrl+<";
  */
 function Tip({ show, label, children }: { show: boolean; label: React.ReactNode; children: React.ReactElement }) {
   return (
-    <Tooltip disabled={!show}>
+    <Tooltip disabled={!show} delayDuration={120} disableHoverableContent>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
+      <TooltipContent side="right" sideOffset={10} className="pointer-events-none">{label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -95,6 +183,15 @@ const DRAWER_WIDTH_KEY = "etude.drawer.width";
 const DRAWER_DEFAULT = 292;
 const DRAWER_MIN = 220;
 const DRAWER_MAX = 540;
+
+function layoutWidth() {
+  return Math.floor(window.innerWidth / (Number.parseFloat(document.documentElement.style.zoom) || 1));
+}
+
+function drawerLimit(viewport: number, sidebar: number, docked: boolean) {
+  const room = viewport - sidebar - (docked ? 300 : 16);
+  return Math.max(DRAWER_MIN, Math.min(DRAWER_MAX, room));
+}
 
 function readDrawerWidth(): number {
   try {
@@ -119,32 +216,57 @@ function pointInTriangle(px: number, py: number, ax: number, ay: number, bx: num
 // instead of things popping in and out. The timing lives in index.css (.shell-sb).
 // The width is yours: drag the sidebar's right edge (200–480 px, remembered); let go narrower than 150 and it folds
 // into the rail, drag the rail out and it opens again; double-click the edge for the usual width.
-export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "rail" | "none"; onMode(m: "open" | "rail" | "none"): void }) {
+export const Sidebar = memo(function Sidebar({ path, mode }: { path: string; mode: "open" | "rail" | "none"; onMode(m: "open" | "rail" | "none"): void }) {
   const { t } = useI18n();
   const collapsed = mode !== "open";
+  const expandedWidth = useSidebarWidth();
   const none = mode === "none";
-  const onToggle = () => onMode(collapsed ? "open" : "rail");
-  const hide = collapsed ? { "aria-hidden": true, tabIndex: -1 } : {};
-  const width = useSidebarWidth();
-  const pagesOpen = useNotesPagesOpen();
   const prefs = useSidebarPrefs();
+  const layout = useSidebarLayout();
+  const compact = useCompactNavigation();
+  const showAll = useShowAllTools();
   const libraryBadge = useSidebarDueBadge();
+  const wbStatus = useWorkbenchStatus();
+  const agentActivity = [
+    wbStatus.finishedChats > 0 && t("inbox.finished", { n: fmtNumber(wbStatus.finishedChats) }),
+    wbStatus.busyChats > 0 && t("inbox.running", { n: fmtNumber(wbStatus.busyChats) }),
+  ].filter(Boolean).join(" · ");
+  const onNotes = isNotesPath(path);
+  const onEtudex = isEtudexPath(path);
+  const needsBadge = !none && !prefs.hidden.includes("/") && path !== "/start";
   useEffect(() => {
-    refreshSidebarDueBadge();
-    const onFocus = () => refreshSidebarDueBadge();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, []);
+    // Home publishes the count itself. Elsewhere let the screen's own requests go first.
+    if (!needsBadge) return;
+    const timer = window.setTimeout(refreshSidebarDueBadge, 800);
+    const offWake = onWindowWake(refreshSidebarDueBadge, { cooldownMs: 1500 });
+    return () => {
+      window.clearTimeout(timer);
+      offWake();
+    };
+  }, [needsBadge]);
   const hiddenSet = useMemo(() => new Set<SidebarRoute>(prefs.hidden), [prefs.hidden]);
-  const visibleGroups = useMemo(
-    () =>
-      NAV_GROUPS
-        .map((g) => ({ ...g, items: g.items.filter((n) => !hiddenSet.has(n.to as SidebarRoute)) }))
-        .filter((g) => g.items.length > 0),
-    [hiddenSet],
+  const visibleEntries = useMemo(
+    () => getVisibleSidebarEntries(layout, prefs.hidden),
+    [layout, prefs.hidden],
   );
-  const [drag, setDrag] = useState<number | null>(null);
-  const shown = drag ?? (none ? 0 : collapsed ? SB_RAIL : width);
+  const visibleEntriesRef = useRef(visibleEntries);
+  visibleEntriesRef.current = visibleEntries;
+  const shown = none ? 0 : collapsed ? SB_RAIL : expandedWidth;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+
+  // Custom sidebar organization: pointer-based drag-to-reorder.
+  const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const isNavDraggingRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const [dragState, setDragState] = useState<SidebarDragState | null>(null);
+
+  useEffect(() => () => dragCleanupRef.current?.(), []);
+
+  const handleAddSpace = useCallback((beforeKey: string | null = null) => {
+    addSidebarSpacer(beforeKey);
+  }, []);
 
   // Clear Notion-style two-mode drawer for Notebook and Agents:
   // - Hover (while nothing is docked): transient glass peek below the tab bar, protected by a geometric safe-triangle
@@ -152,20 +274,31 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
   //   it only disappears once the pointer moves outside.
   // - Click on Notebook / Agents: navigates straight to that screen's main page (Notebook home / blank chat).
   // - Pin inside the peek header (or Ctrl+Shift+S): docks side-by-side beside the main sidebar without overlapping.
-  type DrawerKind = "notes" | "agents";
-  const [docked, setDocked] = useState<DrawerKind | null>(null);
-  const [dockMounted, setDockMounted] = useState<DrawerKind | null>(null);
-  const [dockVisible, setDockVisible] = useState(false);
+  type DrawerKind = SidebarDrawerKind;
+  const docked = useDockedDrawer();
+  const roomDrawer = drawerForPath(path);
+  const visibleDocked = visibleDockedDrawer(docked, path);
 
   const [peek, setPeek] = useState<DrawerKind | null>(null);
   const [peekMounted, setPeekMounted] = useState<DrawerKind | null>(null);
   const [peekVisible, setPeekVisible] = useState(false);
 
-  const [drawerWidth, setDrawerWidth] = useState<number>(readDrawerWidth);
-  const [drawerDrag, setDrawerDrag] = useState<number | null>(null);
-  const drawerDragRef = useRef<number | null>(null);
-  drawerDragRef.current = drawerDrag;
-  const shownDrawerW = drawerDrag ?? drawerWidth;
+  const [preferredDrawerWidth, setDrawerWidth] = useState<number>(readDrawerWidth);
+  const [viewport, setViewport] = useState(layoutWidth);
+  useEffect(() => {
+    const resize = () => setViewport(layoutWidth());
+    window.addEventListener("resize", resize);
+    window.addEventListener("etude:zoom", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("etude:zoom", resize);
+    };
+  }, []);
+  const maxDrawerWidth = drawerLimit(viewport, shown, !!visibleDocked);
+  const drawerWidth = Math.min(preferredDrawerWidth, maxDrawerWidth);
+  const drawerWidthRef = useRef<number>(drawerWidth);
+  drawerWidthRef.current = drawerWidth;
+  const isDrawerDraggingRef = useRef<boolean>(false);
 
   const commitDrawerWidth = useCallback((w: number) => {
     const clamped = Math.round(Math.max(DRAWER_MIN, Math.min(DRAWER_MAX, w)));
@@ -176,26 +309,29 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
   }, []);
 
   const resetDrawerWidth = useCallback(() => {
-    setDrawerDrag(null);
     commitDrawerWidth(DRAWER_DEFAULT);
   }, [commitDrawerWidth]);
 
+  const dockSlotRef = useRef<HTMLDivElement>(null);
   const peekRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const triggerRefs = useRef<Record<DrawerKind, HTMLDivElement | null>>({ notes: null, agents: null });
-  const peekRectsRef = useRef<{ panel: DOMRect | null; trig: DOMRect | null; otherTrig: DOMRect | null; dirty: boolean }>({
+  const peekRectsRef = useRef<{ panel: DOMRect | null; trig: DOMRect | null; dirty: boolean }>({
     panel: null,
     trig: null,
-    otherTrig: null,
     dirty: true,
   });
   const anchorRef = useRef<{ x: number; y: number } | null>(null);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
-  const dockedRef = useRef<DrawerKind | null>(null);
+  const visibleDockedRef = useRef<DrawerKind | null>(null);
+  const roomDrawerRef = useRef<DrawerKind | null>(roomDrawer);
+  const roomDockRef = useRef<Record<DrawerKind, boolean>>({ notes: false, agents: false });
+  const prevRoomRef = useRef<DrawerKind | null>(roomDrawer);
   const peekStateRef = useRef<DrawerKind | null>(null);
-  dockedRef.current = docked;
+  visibleDockedRef.current = visibleDocked;
+  roomDrawerRef.current = roomDrawer;
   peekStateRef.current = peek;
 
   const clearTimers = useCallback(() => {
@@ -210,7 +346,7 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
   }, []);
 
   const OVERLAY_SELECTOR =
-    '[data-radix-popper-content-wrapper], [role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="dropdown-menu-sub-content"][data-state="open"], [data-slot="context-menu-content"][data-state="open"], [data-slot="context-menu-sub-content"][data-state="open"], [data-slot="select-content"][data-state="open"], [data-slot="dialog-content"][data-state="open"], [data-slot="dialog-overlay"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="alert-dialog-overlay"][data-state="open"]';
+    '[data-radix-popper-content-wrapper]:not(:has([data-slot="tooltip-content"])), [role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"], [data-slot="dropdown-menu-sub-content"][data-state="open"], [data-slot="context-menu-content"][data-state="open"], [data-slot="context-menu-sub-content"][data-state="open"], [data-slot="select-content"][data-state="open"], [data-slot="dialog-content"][data-state="open"], [data-slot="dialog-overlay"][data-state="open"], [data-slot="alert-dialog-content"][data-state="open"], [data-slot="alert-dialog-overlay"][data-state="open"]';
 
   const hasOpenOverlay = useCallback(() => !!document.querySelector(OVERLAY_SELECTOR), []);
 
@@ -225,29 +361,41 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
     setPeek(null);
   }, [clearTimers]);
 
+  const maybeRestoreAfterDock = useCallback(() => {}, []);
+  const maybeFoldForNarrowDock = useCallback(() => {}, []);
+
   const closeDock = useCallback(() => {
     clearTimers();
-    setDocked(null);
+    pulseShellMotion(220);
+    const activeKind = visibleDockedRef.current ?? roomDrawerRef.current;
+    if (activeKind) roomDockRef.current[activeKind] = false;
+    setDockedDrawer(null);
   }, [clearTimers]);
 
   const dockDrawer = useCallback(
     (kind: DrawerKind) => {
       clearTimers();
       anchorRef.current = null;
+      pulseShellMotion(180);
       setPeek(null);
-      setDocked(kind);
+      setPeekMounted(null);
+      setPeekVisible(false);
+      roomDockRef.current[kind] = true;
+      setDockedDrawer(kind);
+      // Docked Notebook/Etudex sidebars belong strictly to their own page; pinning from elsewhere opens that room.
+      if (roomDrawerRef.current !== kind) {
+        navigate(kind === "notes" ? "/notes" : "/agents", { top: true });
+      }
     },
     [clearTimers],
   );
 
   const toggleDock = useCallback(
     (kind: DrawerKind) => {
-      clearTimers();
-      anchorRef.current = null;
-      setPeek(null);
-      setDocked((cur) => (cur === kind ? null : kind));
+      if (visibleDockedRef.current === kind) closeDock();
+      else dockDrawer(kind);
     },
-    [clearTimers],
+    [closeDock, dockDrawer],
   );
 
   const cancelPeekClose = useCallback(() => {
@@ -270,7 +418,7 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
       if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null;
-        if (drawerDragRef.current !== null) return;
+        if (isDrawerDraggingRef.current) return;
         if (hasOpenOverlay()) return;
         const active = document.activeElement;
         if (active && active !== document.body && peekRef.current?.contains(active) && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) return;
@@ -282,8 +430,9 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
   );
 
   const schedulePeekOpen = useCallback((kind: DrawerKind, e: React.MouseEvent) => {
-    // Never spawn a hover peek on top of an already-docked drawer.
-    if (dockedRef.current) return;
+    // Hover preview belongs strictly to the active room (Notebook on /notes, Etudex on /agents|/etudex),
+    // and never spawns over a docked drawer or during sidebar drag-reorder.
+    if (roomDrawerRef.current !== kind || visibleDockedRef.current || isNavDraggingRef.current) return;
     cancelPeekClose();
     if (peekStateRef.current === kind) {
       cancelPeekOpen();
@@ -292,22 +441,19 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
     }
     cancelPeekOpen();
     const pt = { x: e.clientX, y: e.clientY };
-    // Snappy initial hover (105ms); switching between an open Notebook <-> Agents peek is handled even faster (45ms)
-    // when moving vertically in the sidebar, while protecting diagonal sweeps right into the open panel.
-    const delay = peekStateRef.current ? 45 : 105;
     openTimerRef.current = window.setTimeout(() => {
       openTimerRef.current = null;
-      if (dockedRef.current) return;
+      if (roomDrawerRef.current !== kind || visibleDockedRef.current) return;
       anchorRef.current = pt;
       cancelPeekClose();
       setPeek(kind);
-    }, delay);
+    }, 105);
   }, [cancelPeekClose, cancelPeekOpen]);
 
   // Invalidate cached hover-peek geometry only when layout can actually change (zero reflows during mouse motion).
   useEffect(() => {
     if (!peek) {
-      peekRectsRef.current = { panel: null, trig: null, otherTrig: null, dirty: true };
+      peekRectsRef.current = { panel: null, trig: null, dirty: true };
       return;
     }
     const invalidate = () => {
@@ -333,29 +479,18 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
       panel?.removeEventListener("transitionend", invalidate);
       sb?.removeEventListener("transitionend", invalidate);
     };
-  }, [peek, peekMounted, peekVisible, shown, shownDrawerW]);
+  }, [peek, peekMounted, peekVisible, shown, drawerWidth]);
 
   // Continuous pointer-corridor tracking while hover-peek is open:
   // Keeps the peek rock-solid while inside the drawer, on its trigger, or moving diagonally toward any item in the drawer,
-  // switches smoothly and rapidly between Notebook <-> Agents when hovering across them, and only closes once outside.
+  // and closes cleanly once the pointer moves onto another sidebar item or outside.
   useEffect(() => {
     if (!peek) return;
     let lastPtr: { x: number; y: number } | null = null;
-    let switchTarget: DrawerKind | null = null;
-    let switchTimer: number | null = null;
-    const clearSwitch = () => {
-      if (switchTimer !== null) {
-        window.clearTimeout(switchTimer);
-        switchTimer = null;
-      }
-      switchTarget = null;
-    };
-    const otherKind: DrawerKind = peek === "notes" ? "agents" : "notes";
 
     const onMove = (e: PointerEvent) => {
-      if (drawerDragRef.current !== null || hasOpenOverlay() || isInOverlay(e.target as Node | null)) {
+      if (isDrawerDraggingRef.current || hasOpenOverlay() || isInOverlay(e.target as Node | null)) {
         cancelPeekClose();
-        clearSwitch();
         return;
       }
       const px = e.clientX;
@@ -366,21 +501,25 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
       const panel = peekRef.current;
 
       // 1. Inside the flyout panel (with a generous left bridge spanning back to the sidebar).
+      //    Never treat pointers physically inside the sidebar (or over another sidebar control) as inside
+      //    the flyout bridge — during the 170ms slide-in transform, r.left - 16 briefly overlaps the rail edge.
       if (panel) {
+        const hoveredEl = e.target instanceof Element ? e.target : null;
+        const inSidebar = !!hoveredEl?.closest("[data-shell-sidebar]");
+        const hoveredControl = inSidebar ? hoveredEl?.closest("button, [data-nav-route]") : null;
+        const onOtherSidebarControl = !!hoveredControl && !triggerRefs.current[peek]?.contains(hoveredControl);
+
         const cache = peekRectsRef.current;
         if (cache.dirty || !cache.panel) {
           const trig = triggerRefs.current[peek];
-          const otherTrig = triggerRefs.current[otherKind];
           cache.panel = panel.getBoundingClientRect();
           cache.trig = trig ? trig.getBoundingClientRect() : null;
-          cache.otherTrig = otherTrig ? otherTrig.getBoundingClientRect() : null;
           cache.dirty = false;
         }
         const r = cache.panel;
-        if (px >= r.left - 16 && px <= r.right + 6 && py >= r.top - 6 && py <= r.bottom + 6) {
+        if (!inSidebar && !onOtherSidebarControl && px >= r.left - 16 && px <= r.right + 6 && py >= r.top - 6 && py <= r.bottom + 6) {
           cancelPeekClose();
           cancelPeekOpen();
-          clearSwitch();
           return;
         }
         // 2. On the active trigger row in the sidebar: keep open and refresh the corridor origin.
@@ -390,132 +529,136 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
             anchorRef.current = { x: px, y: py };
             cancelPeekClose();
             cancelPeekOpen();
-            clearSwitch();
             return;
           }
         }
-        // 3. On the OTHER drawer trigger (Notebook <-> Agents): never close! Switch cleanly & fast (45ms) unless
-        //    the pointer is actively sweeping rightward diagonally into the currently open drawer.
-        const or = cache.otherTrig;
-        if (or) {
-          if (px >= or.left - 4 && px <= or.right + 6 && py >= or.top - 2 && py <= or.bottom + 2) {
-            cancelPeekClose();
-            cancelPeekOpen();
-            const a = anchorRef.current;
-            const sweepingRightIntoPanel =
-              !!a &&
-              px > a.x + 8 &&
-              dx > 1.2 &&
-              pointInTriangle(px, py, a.x - 10, a.y, r.left + 4, r.top - 14, r.left + 4, r.bottom + 14);
-            const delay = sweepingRightIntoPanel ? 165 : 45;
-            if (switchTarget !== otherKind || !sweepingRightIntoPanel) {
-              clearSwitch();
-              switchTarget = otherKind;
-              const snap = { x: px, y: py };
-              switchTimer = window.setTimeout(() => {
-                switchTimer = null;
-                switchTarget = null;
-                if (dockedRef.current) return;
-                anchorRef.current = snap;
-                cancelPeekClose();
-                setPeek(otherKind);
-              }, delay);
-            }
-            return;
-          }
+        // 3. Moving onto another sidebar icon/control (not actively sweeping diagonally right into the flyout):
+        //    close the preview immediately so hovering any other icon dismisses it cleanly.
+        const a = anchorRef.current;
+        const sweepingRightIntoPanel =
+          !!a &&
+          px > a.x + 2 &&
+          dx > 1.5 &&
+          pointInTriangle(px, py, a.x - 10, a.y, r.left + 4, r.top - 14, r.left + 4, r.bottom + 14);
+        if (onOtherSidebarControl && !sweepingRightIntoPanel) {
+          closePeek();
+          return;
         }
-        clearSwitch();
         // 4. Inside the geometric safe triangle between the trigger anchor and the entire left edge of the flyout:
         //    keep open while traveling diagonally down/up toward files or chats inside the drawer!
-        const a = anchorRef.current;
         if (a && px >= a.x - 10 && px <= r.left + 8 && pointInTriangle(px, py, a.x - 10, a.y, r.left + 4, r.top - 14, r.left + 4, r.bottom + 14)) {
           cancelPeekOpen();
-          schedulePeekClose(420);
+          schedulePeekClose(onOtherSidebarControl ? 120 : 420);
           return;
         }
       }
 
-      clearSwitch();
       cancelPeekOpen();
       // 5. Moved outside the trigger, corridor, and flyout: close cleanly.
       schedulePeekClose(150);
     };
     const onDocLeave = () => {
       if (hasOpenOverlay()) return;
-      clearSwitch();
       schedulePeekClose(150);
     };
     document.addEventListener("pointermove", onMove, true);
     document.addEventListener("mouseleave", onDocLeave);
     return () => {
-      clearSwitch();
       document.removeEventListener("pointermove", onMove, true);
       document.removeEventListener("mouseleave", onDocLeave);
     };
-  }, [peek, cancelPeekClose, cancelPeekOpen, schedulePeekClose, hasOpenOverlay, isInOverlay]);
-
-  // Animated mount/unmount for docked drawer (width 0 <-> 284px).
-  useEffect(() => {
-    if (docked) {
-      setDockMounted(docked);
-      let raf2 = 0;
-      const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setDockVisible(true));
-      });
-      return () => {
-        cancelAnimationFrame(raf1);
-        cancelAnimationFrame(raf2);
-      };
-    }
-    setDockVisible(false);
-    const timer = window.setTimeout(() => setDockMounted(null), 190);
-    return () => window.clearTimeout(timer);
-  }, [docked]);
+  }, [peek, closePeek, cancelPeekClose, cancelPeekOpen, schedulePeekClose, hasOpenOverlay, isInOverlay]);
 
   // Animated mount/unmount for floating hover peek.
   useEffect(() => {
     if (peek) {
       setPeekMounted(peek);
-      let raf2 = 0;
-      const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setPeekVisible(true));
-      });
-      return () => {
-        cancelAnimationFrame(raf1);
-        cancelAnimationFrame(raf2);
-      };
+      const raf = requestAnimationFrame(() => setPeekVisible(true));
+      return () => cancelAnimationFrame(raf);
     }
     setPeekVisible(false);
-    const timer = window.setTimeout(() => setPeekMounted(null), 170);
+    const timer = window.setTimeout(() => setPeekMounted(null), 150);
     return () => window.clearTimeout(timer);
   }, [peek]);
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
-  // Automatically close any active Notebook / Agents drawer if its sidebar route is hidden.
+  // Hiding a shortcut removes its hover anchor, not the independently docked room.
   useEffect(() => {
-    if (hiddenSet.has("/notes")) {
-      if (docked === "notes") closeDock();
-      if (peek === "notes") closePeek();
-    }
-    if (hiddenSet.has("/agents")) {
-      if (docked === "agents") closeDock();
-      if (peek === "agents") closePeek();
-    }
-  }, [hiddenSet, docked, peek, closeDock, closePeek]);
+    if (peek && hiddenSet.has(peek === "notes" ? "/notes" : "/agents")) closePeek();
+  }, [hiddenSet, peek, closePeek]);
 
-  // Ctrl+Shift+S from a docked chat toggles the docked Agents sidebar.
+  // Keep docked drawers strictly scoped to their own room (Notebook on /notes, Etudex on /agents|/etudex,
+  // neither on other pages) while remembering each room's open/closed preference when returning.
+  useLayoutEffect(() => {
+    const prevRoom = prevRoomRef.current;
+    prevRoomRef.current = roomDrawer;
+    if (prevRoom !== roomDrawer) {
+      closePeek();
+      if (!roomDrawer) {
+        if (docked !== null) setDockedDrawer(null);
+      } else if (docked === roomDrawer) {
+        roomDockRef.current[roomDrawer] = true;
+      } else if (roomDockRef.current[roomDrawer]) {
+        setDockedDrawer(roomDrawer);
+      } else if (docked !== null) {
+        setDockedDrawer(null);
+      }
+      return;
+    }
+    if (roomDrawer) {
+      if (docked === roomDrawer) roomDockRef.current[roomDrawer] = true;
+      else if (docked === null) roomDockRef.current[roomDrawer] = false;
+      else {
+        roomDockRef.current[docked] = true;
+        setDockedDrawer(roomDockRef.current[roomDrawer] ? roomDrawer : null);
+      }
+    } else if (docked !== null) {
+      roomDockRef.current[docked] = true;
+      setDockedDrawer(null);
+    }
+  }, [roomDrawer, docked, closePeek]);
+
+  // A remote pages command and a pin click both change the same dock.
+  useLayoutEffect(() => {
+    if (visibleDocked) {
+      closePeek();
+      maybeFoldForNarrowDock();
+    } else if (!(roomDrawer && roomDockRef.current[roomDrawer])) {
+      maybeRestoreAfterDock();
+    }
+  }, [visibleDocked, roomDrawer, closePeek, maybeFoldForNarrowDock, maybeRestoreAfterDock]);
+  useEffect(() => () => setDockedDrawer(null), []);
+  const updateShellOffset = useCallback((sbW: number, drawW: number) => {
+    const root = sidebarRef.current?.closest<HTMLElement>("[data-shell-root]");
+    if (!root) return;
+    root.style.setProperty("--sb-offset", `${sbW + drawW}px`);
+  }, []);
+
+  useLayoutEffect(() => {
+    updateShellOffset(shown, visibleDocked ? drawerWidth : 0);
+  }, [shown, visibleDocked, drawerWidth, updateShellOffset]);
+
+  // Ctrl+Shift+S from a docked chat or topbar drawer toggle toggles the corresponding docked drawer.
   useEffect(() => {
     const onShowChats = () => toggleDock("agents");
+    const onToggleDrawer = (e: Event) => {
+      const kind = (e as CustomEvent<DrawerKind>).detail;
+      if (kind === "notes" || kind === "agents") toggleDock(kind);
+    };
     window.addEventListener(SHOW_CHATS_EVENT, onShowChats);
-    return () => window.removeEventListener(SHOW_CHATS_EVENT, onShowChats);
+    window.addEventListener(TOGGLE_DRAWER_EVENT, onToggleDrawer);
+    return () => {
+      window.removeEventListener(SHOW_CHATS_EVENT, onShowChats);
+      window.removeEventListener(TOGGLE_DRAWER_EVENT, onToggleDrawer);
+    };
   }, [toggleDock]);
 
   // Close peek immediately on Escape or outside click.
   useEffect(() => {
     if (!peek) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (drawerDragRef.current !== null) return;
+      if (isDrawerDraggingRef.current) return;
       const target = e.target as Node | null;
       if (!target) return;
       if (peekRef.current?.contains(target) || sidebarRef.current?.contains(target) || isInOverlay(target)) return;
@@ -524,111 +667,234 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !hasOpenOverlay()) closePeek();
     };
+    window.addEventListener(NOTE_PICK_EVENT, closePeek);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener(NOTE_PICK_EVENT, closePeek);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [peek, closePeek, hasOpenOverlay, isInOverlay]);
 
-  const runNoteDrawerAction = (a: NotesAction) => {
+  const runNoteDrawerAction = (a: NotesAction, isDocked = false) => {
+    if (!isDocked && a !== "new-folder" && a !== "fold-all") closePeek();
     if (!runNotesAction(a)) {
       setNotesPagesOpen(true);
-      navigate("/notes");
+      navigate("/notes", { top: true });
     }
   };
 
+  // Mount ONLY the active drawer pane (Notebook OR Agents), never both simultaneously.
+  // Register setNotesSlot exclusively when the Notebook drawer is active.
   const renderDrawerBody = (kind: DrawerKind, isDocked: boolean) => {
-    const notesOn = kind === "notes";
-    const agentsOn = kind === "agents";
-    return (
-      <div className="sb-drawer-stage">
-        <div
-          className="sb-drawer-pane"
-          data-pane="notes"
-          data-active={notesOn ? "true" : "false"}
-          aria-hidden={!notesOn || undefined}
-          inert={!notesOn || undefined}
-        >
-          <div className="flex h-full min-h-0 flex-col">
-            <div className="flex shrink-0 items-center gap-2 px-3.5 pt-3.5 pb-2.5">
-              <button
-                type="button"
-                aria-label={isDocked ? t("shell.sidebar.notes.hidePages") : "Pin Notebook sidebar"}
-                title={isDocked ? t("shell.sidebar.notes.hidePages") : "Pin sidebar"}
-                onClick={isDocked ? closeDock : () => dockDrawer("notes")}
-                className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground outline-ring focus-visible:outline-2"
-              >
-                {isDocked ? <SidebarIcon className="size-[19px]" /> : <Pin className="size-[16px]" />}
+    if (kind === "notes") {
+      return (
+        <div className="sb-drawer-stage">
+          <div className="sb-drawer-pane" data-pane="notes" data-active="true">
+            <DrawerHeader title={t("notes.notebook")} label={isDocked ? t("shell.sidebar.notes.hidePages") : t("shell.sidebar.pinNotes")}
+              icon={isDocked ? <ChevronsLeft size={16} /> : <Pin size={16} />} onToggle={isDocked ? closeDock : () => dockDrawer("notes")}>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="drawer-icon" aria-label={t("editor.common.create")} title={t("editor.common.create")}><Plus size={18} /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-60" onCloseAutoFocus={(e) => e.preventDefault()}>
+                  <NoteCreationItems run={(action) => runNoteDrawerAction(action, isDocked)} />
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </DrawerHeader>
+            <div ref={setNotesSlot} data-notes-slot className="sb-pages-flyout flex min-h-0 flex-1 flex-col" />
+            <div className="drawer-footer">
+              <button type="button" title={t("shell.sidebar.notes.viewGraph")} onPointerEnter={preloadNoteGraph} onFocus={preloadNoteGraph}
+                onClick={() => { closePeek(); openNoteGraph(); }}>
+                <Waypoints size={15} />{t("notes.graph.title")}
               </button>
-              <span className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">
-                {t("shell.nav.notebook")}
-              </span>
-              <button
-                type="button"
-                aria-label={t("shell.sidebar.notes.newPage")}
-                title={`${t("shell.sidebar.notes.newPage")} (${mac ? "⌘⌥N" : "Ctrl+Alt+N"})`}
-                onClick={() => runNoteDrawerAction("new")}
-                className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground outline-ring focus-visible:outline-2"
-              >
-                <FilePlus2 className="size-[17px]" strokeWidth={1.85} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("shell.sidebar.notes.newFolder")}
-                title={t("shell.sidebar.notes.newFolder")}
-                onClick={() => runNoteDrawerAction("new-folder")}
-                className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground outline-ring focus-visible:outline-2"
-              >
-                <FolderPlus className="size-[17px]" strokeWidth={1.85} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("shell.sidebar.notes.viewGraph")}
-                title={t("shell.sidebar.notes.viewGraph")}
-                onClick={() => {
-                  closePeek();
-                  openNoteGraph();
-                }}
-                className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground outline-ring focus-visible:outline-2"
-              >
-                <Waypoints className="size-[17px]" strokeWidth={1.85} />
-              </button>
-            </div>
-            <div
-              className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-1 pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              onClick={(e) => {
-                // In hover-peek mode, picking a page (not expanding a folder toggle) folds the peek cleanly.
-                if (isDocked) return;
-                const row = (e.target as HTMLElement | null)?.closest?.(".note-row");
-                if (!row || row.getAttribute("data-kind") === "folder") return;
-                if ((e.target as HTMLElement | null)?.closest?.(".note-row-chev, .note-row-fold, .note-row-acts, .note-row-rename")) return;
-                closePeek();
-              }}
-            >
-              <div ref={setNotesSlot} data-notes-slot className="sb-pages-flyout" />
+              <button type="button" className="drawer-icon" title={t("shell.sidebar.notes.foldAll")} aria-label={t("shell.sidebar.notes.foldAll")}
+                onClick={() => runNoteDrawerAction("fold-all", isDocked)}><ChevronsDownUp size={16} /></button>
             </div>
           </div>
         </div>
-        <div
-          className="sb-drawer-pane"
-          data-pane="agents"
-          data-active={agentsOn ? "true" : "false"}
-          aria-hidden={!agentsOn || undefined}
-          inert={!agentsOn || undefined}
-        >
+      );
+    }
+    return (
+      <div className="sb-drawer-stage">
+        <div className="sb-drawer-pane" data-pane="agents" data-active="true">
           <SidebarChatsPanel
-            visible={agentsOn}
+            visible
             onClose={isDocked ? closeDock : closePeek}
             onHeaderAction={isDocked ? closeDock : () => dockDrawer("agents")}
-            headerIcon={isDocked ? <SidebarIcon className="size-[19px]" /> : <Pin className="size-[16px]" />}
-            headerActionLabel={isDocked ? t("agent.sidebar.closeSidebarAria") : "Pin sidebar"}
+            headerIcon={isDocked ? <ChevronsLeft size={16} /> : <Pin size={16} />}
+            headerActionLabel={isDocked ? t("agent.sidebar.closeSidebarAria") : t("shell.sidebar.pin")}
             closeOnPick={!isDocked}
           />
         </div>
       </div>
     );
+  };
+
+  const startEntryDrag = useCallback(
+    (
+      e: React.PointerEvent<HTMLElement>,
+      entry: SidebarLayoutEntry,
+      ghostLabel: string,
+    ) => {
+      if (e.button !== 0) return;
+      if (entry.type !== "route") return;
+      if ((e.target as HTMLElement | null)?.closest("input, textarea")) return;
+
+      const sourceKey = sidebarEntryKey(entry);
+      const rowEl = rowRefs.current.get(sourceKey);
+      if (!rowEl) return;
+      const anchorEl = rowEl.querySelector<HTMLElement>("button") ?? rowEl;
+
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startRect = anchorEl.getBoundingClientRect();
+      const offsetY = startY - startRect.top;
+      let active = false;
+      let latestBeforeKey: string | null = null;
+      let navRect: DOMRect | null = null;
+      let dragRaf = 0;
+      let pendingY = startY;
+      let hasPendingMove = false;
+
+      const computeBeforeKey = (clientY: number): string | null => {
+        const list = visibleEntriesRef.current;
+        for (const item of list) {
+          const k = sidebarEntryKey(item);
+          const el = rowRefs.current.get(k);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (clientY < r.top + r.height / 2) {
+            return k;
+          }
+        }
+        return null;
+      };
+
+      const applyDragY = (clientY: number) => {
+        const nav = navRef.current;
+        if (nav && navRect) {
+          if (clientY < navRect.top + 28) nav.scrollTop -= 8;
+          else if (clientY > navRect.bottom - 28) nav.scrollTop += 8;
+        }
+        latestBeforeKey = computeBeforeKey(clientY);
+        setDragState((prev) =>
+          prev && prev.beforeKey === latestBeforeKey && prev.pointerY === clientY
+            ? prev
+            : {
+                sourceKey,
+                beforeKey: latestBeforeKey,
+                pointerY: clientY,
+                offsetY,
+                ghostLeft: startRect.left,
+                ghostWidth: startRect.width,
+                ghostLabel,
+                ghostKind: entry.type,
+                ghostRoute: entry.type === "route" ? entry.route : undefined,
+              },
+        );
+      };
+
+      const finish = (commitMove: boolean) => {
+        if (dragRaf) {
+          cancelAnimationFrame(dragRaf);
+          dragRaf = 0;
+        }
+        hasPendingMove = false;
+        navRect = null;
+        dragCleanupRef.current = null;
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", onUp, true);
+        window.removeEventListener("pointercancel", onCancel, true);
+        window.removeEventListener("blur", onCancel);
+        window.removeEventListener("keydown", onKey, true);
+        if (active) {
+          document.body.style.cursor = "";
+          document.body.style.userSelect = "";
+          isNavDraggingRef.current = false;
+          suppressClickUntilRef.current = performance.now() + 260;
+          setDragState(null);
+          if (commitMove && isEffectiveSidebarMove(visibleEntriesRef.current, sourceKey, latestBeforeKey)) {
+            moveSidebarEntry(sourceKey, latestBeforeKey);
+          }
+        }
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        if (ev.pointerType === "mouse" && (ev.buttons & 1) === 0) {
+          finish(active);
+          return;
+        }
+        if (!active) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+          active = true;
+          isNavDraggingRef.current = true;
+          navRect = navRef.current?.getBoundingClientRect() ?? null;
+          closePeek();
+          document.body.style.cursor = "grabbing";
+          document.body.style.userSelect = "none";
+        }
+        ev.preventDefault();
+        pendingY = ev.clientY;
+        hasPendingMove = true;
+        if (!dragRaf) {
+          dragRaf = requestAnimationFrame(() => {
+            dragRaf = 0;
+            if (!active || !hasPendingMove) return;
+            hasPendingMove = false;
+            applyDragY(pendingY);
+          });
+        }
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        if (active) latestBeforeKey = computeBeforeKey(ev.clientY);
+        finish(true);
+      };
+      const onCancel = () => finish(false);
+      const onKey = (ev: KeyboardEvent) => {
+        if (active && ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish(false);
+        }
+      };
+
+      dragCleanupRef.current?.();
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onUp, true);
+      window.addEventListener("pointercancel", onCancel, true);
+      window.addEventListener("blur", onCancel);
+      window.addEventListener("keydown", onKey, true);
+      dragCleanupRef.current = () => finish(false);
+    },
+    [closePeek],
+  );
+
+  // Whether showing the drop line at `dragState.beforeKey` represents an actual visual move.
+  const dropIndicatorTarget = useMemo(() => {
+    if (!dragState) return null;
+    if (!isEffectiveSidebarMove(visibleEntries, dragState.sourceKey, dragState.beforeKey)) return null;
+    return { beforeKey: dragState.beforeKey };
+  }, [dragState, visibleEntries]);
+
+  const setRowRef = useCallback((key: string, el: HTMLElement | null) => {
+    if (el) rowRefs.current.set(key, el);
+    else rowRefs.current.delete(key);
+  }, []);
+
+  const layoutCustomized = !isDefaultSidebarLayout(layout);
+  const go = (route: SidebarRoute, intent: SidebarClickIntent = "plain") => {
+    closePeek();
+    const action = planSidebarClick({ route, intent, currentPath: path });
+    if (action.kind === "toggle-drawer") return toggleDock(action.drawer);
+    if (action.kind === "open-screen-side" && openScreen(action.route, "side")) return;
+    if ((action.kind === "open-start" || action.kind === "open-new-chat") && openScreen(route, action.mode)) return;
+    navigate(shellDestination(route), { top: true });
   };
 
   return (
@@ -639,155 +905,432 @@ export function Sidebar({ path, mode, onMode }: { path: string; mode: "open" | "
       ref={sidebarRef}
       aria-label={t("shell.nav.mainAria")}
       data-shell-sidebar
-      data-collapsed={(drag === null ? collapsed : drag < SB_FOLD) || undefined}
-      data-none={(none && drag === null) || undefined}
-      inert={(none && drag === null) || undefined}
-      data-resizing={drag !== null || undefined}
-      style={{ width: shown, ["--sbw" as string]: `${drag === null ? width : Math.max(SB_MIN, drag)}px` }}
-      className="shell-sb sticky top-0 hidden h-dvh shrink-0 flex-col overflow-hidden bg-sidebar px-2.5 py-3.5 desktop:flex"
+      data-compact-nav={compact || undefined}
+      data-collapsed={collapsed || undefined}
+      data-none={none || undefined}
+      inert={none || undefined}
+      style={{ width: shown }}
+      className={cn(
+        "shell-sb sticky top-0 hidden h-dvh shrink-0 flex-col overflow-hidden bg-sidebar py-2 desktop:flex",
+        !collapsed && "px-2 text-sm [&_.sb-item]:w-full [&_.sb-item]:justify-start [&_.sb-item]:gap-2.5 [&_.sb-item]:px-2 [&_.sb-slide]:truncate",
+      )}
     >
-      {!none && <ResizeGrip collapsed={collapsed} width={width} onToggle={onToggle} onDrag={setDrag} />}
-      <div className="relative mb-3.5 h-10 shrink-0">
-        <button {...hide} onClick={() => navigate(prefs.home || "/")} aria-label={t("shell.sidebar.homeAria")} className="sb-fade absolute inset-y-0 left-0 flex w-[144px] items-center rounded-[12px] pl-2.5 text-left outline-ring focus-visible:outline-2">
-          <Wordmark withMark className="text-[1.35rem] leading-none whitespace-nowrap" markClassName="size-[26px] shrink-0" />
-        </button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              onClick={onToggle}
-              aria-label={collapsed ? t("shell.sidebar.show") : t("shell.sidebar.fold")}
-              aria-expanded={!collapsed}
-              className="sb-toggle absolute top-0 left-0 flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors outline-ring hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2"
-            >
-              <SidebarIcon className="size-5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right">
-            {collapsed ? <>{t("shell.sidebar.show")} <span className="opacity-60">{SIDEBAR_OPEN_KEY}</span></> : <>{t("shell.sidebar.fold")} <span className="opacity-60">{SIDEBAR_KEY}</span></>}
-          </TooltipContent>
-        </Tooltip>
+      <div
+        aria-hidden
+        data-sidebar-brand
+        className="pointer-events-none mb-4 flex size-9 shrink-0 items-center justify-center self-center text-muted-foreground select-none"
+      >
+        <OruNavIcon className="size-6 shrink-0" />
       </div>
+      <nav
+        ref={navRef}
+        data-nav-dragging={dragState ? "true" : undefined}
+        className="sb-nav flex min-h-0 flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto px-0 py-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {visibleEntries.map((entry, idx) => {
+          const entryKey = sidebarEntryKey(entry);
+          const isDraggingThis = dragState?.sourceKey === entryKey;
+          const showDropBefore = dropIndicatorTarget !== null && dropIndicatorTarget.beforeKey === entryKey;
+          const showDropAfter =
+            dropIndicatorTarget !== null &&
+            dropIndicatorTarget.beforeKey === null &&
+            idx === visibleEntries.length - 1;
 
-      <nav ref={navRef} className="sb-nav -mx-2.5 flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {visibleGroups.map((g, gi) => (
-          <div key={g.label} data-nav-group={g.label.toLowerCase()} className="flex flex-col gap-0.5">
-            {/* Open: the group's title. Rail: nothing above the first group, a small gap above the others. */}
-            <div className={cn("sb-group shrink-0 overflow-hidden", gi === 0 && "sb-group-first")}>
-              <div aria-hidden={collapsed || undefined} className="sb-fade shell-group-label px-4 pt-[14px] pb-[6px] leading-4 whitespace-nowrap">
-                {t(g.labelKey)}
+          if (entry.type === "label" || entry.type === "spacer") {
+            if (entry.type === "label" && idx === 0) return null;
+            const spacerRow = (
+              <div
+                ref={(el) => setRowRef(entryKey, el)}
+                data-sidebar-spacer-id={entry.id}
+                className={cn(
+                  "sb-spacer relative flex w-full shrink-0 items-center justify-center select-none",
+                  isDraggingThis && "opacity-35",
+                )}
+              >
+                {showDropBefore && <div aria-hidden className="sb-drop-line sb-drop-line-top" />}
+                {showDropAfter && <div aria-hidden className="sb-drop-line sb-drop-line-bottom" />}
               </div>
-            </div>
-            {g.items.map((n) => {
-              const on = n.match(path);
-              const isNotes = n.to === "/notes";
-              const isAgents = n.to === "/agents";
-              const drawerKind: DrawerKind | null = isNotes ? "notes" : isAgents ? "agents" : null;
-              const drawerOn = drawerKind !== null && (docked === drawerKind || peek === drawerKind);
-              const itemLabel = n.labelKey ? t(n.labelKey) : n.label;
-              const button = (
-                <div
-                  ref={drawerKind ? (el) => { triggerRefs.current[drawerKind] = el; } : undefined}
-                  data-nav-route={n.to}
-                  className="group/sbrow relative flex w-full shrink-0 items-center"
-                  onMouseEnter={drawerKind ? (e) => schedulePeekOpen(drawerKind, e) : undefined}
-                  onMouseLeave={
-                    drawerKind
-                      ? () => {
-                          if (openTimerRef.current !== null && peekStateRef.current !== drawerKind) {
-                            window.clearTimeout(openTimerRef.current);
-                            openTimerRef.current = null;
-                          }
-                        }
-                      : undefined
-                  }
+            );
+
+            return (
+              <div key={entryKey} className="contents">
+                <SpacerMenu
+                  id={entry.id}
+                  layoutCustomized={layoutCustomized}
+                  onOpenMenu={closePeek}
                 >
-                  <button
-                    onClick={(e) => {
-                      const modSplit = (e.metaKey || e.ctrlKey) && e.shiftKey;
-                      const how: ScreenOpen = modSplit ? "side" : "new";
-                      closePeek();
-                      if (openScreen(n.to, how)) return;
-                      navigate(n.to);
-                    }}
-                    onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-                    onAuxClick={(e) => e.button === 1 && void (closePeek(), openScreen(n.to, "new") || navigate(n.to))}
-                    aria-label={itemLabel}
-                    aria-current={on ? "page" : undefined}
-                    aria-expanded={drawerKind ? drawerOn : undefined}
-                    data-sidebar-flyout-trigger={drawerKind ?? undefined}
-                    data-track={`nav.${n.to === "/" ? "library" : n.to.slice(1)}`}
-                    className="sb-item flex h-10 w-full shrink-0 items-center gap-3 rounded-[12px] px-4 text-[14.5px] whitespace-nowrap text-muted-foreground outline-ring hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-2"
-                  >
-                    <n.icon className="size-5 shrink-0" />
-                    <span className="sb-fade sb-slide flex-1 text-left">{itemLabel}</span>
-                    {n.to === "/" && libraryBadge && (
-                      <span className="sb-fade ml-auto text-[11.5px] font-medium text-muted-foreground tabular-nums" data-sidebar-due-badge>
-                        {libraryBadge}
-                      </span>
-                    )}
-                    {n.beta && <span className="sb-fade sb-beta">{t("shell.sidebar.beta")}</span>}
-                  </button>
-                </div>
-              );
-              return (
-                <div key={n.to} className="contents">
-                  <Tip show={collapsed && !peek && !docked} label={itemLabel}>
-                    {isNotes ? (
-                      <NotesMenu pagesOpen={pagesOpen} label={itemLabel} onOpenMenu={closePeek}>{button}</NotesMenu>
+                  {spacerRow}
+                </SpacerMenu>
+              </div>
+            );
+          }
+
+          const n = NAV_ITEM_BY_ROUTE[entry.route];
+          if (!n) return null;
+          const on = n.match(path);
+          const isNotes = n.to === "/notes";
+          const isAgents = n.to === "/agents";
+          const drawerKind: DrawerKind | null = isNotes ? "notes" : isAgents ? "agents" : null;
+          const canPeek = canPeekDrawer(drawerKind, path);
+          const showTip = collapsed && !dragState && !(canPeek && !visibleDocked);
+          const drawerOn = drawerKind !== null && (visibleDocked === drawerKind || peek === drawerKind);
+          const itemLabel = n.labelKey ? t(n.labelKey) : n.label;
+          const tipLabel =
+            n.to === "/" && libraryBadge
+              ? `${itemLabel} · ${libraryBadge}`
+              : isNotes && !onNotes && wbStatus.openDocs > 0
+                ? `${itemLabel} · ${wbStatus.openDocs}`
+                : isAgents && agentActivity
+                  ? `${itemLabel} · ${agentActivity}`
+                  : isAgents && !onEtudex && wbStatus.openChats > 0
+                    ? `${itemLabel} · ${wbStatus.openChats}`
+                    : itemLabel;
+          const runNav = (intent: SidebarClickIntent) => go(entry.route, intent);
+          const button = (
+            <div
+              ref={(el) => {
+                setRowRef(entryKey, el);
+                if (drawerKind) triggerRefs.current[drawerKind] = el;
+              }}
+              data-nav-route={n.to}
+              onPointerEnter={(e) => {
+                if (canPeek && drawerKind && !peekStateRef.current && e.pointerType === "mouse" && !e.buttons) schedulePeekOpen(drawerKind, e);
+              }}
+              onPointerLeave={canPeek ? cancelPeekOpen : undefined}
+              onPointerDown={(e) => { cancelPeekOpen(); startEntryDrag(e, entry, itemLabel); }}
+              className={cn(
+                "group/sbrow relative flex w-full shrink-0 flex-col items-center",
+                isDraggingThis && "opacity-35",
+              )}
+            >
+              {!layoutCustomized && n.to === "/market" && idx > 0 && (
+                <div aria-hidden className="mx-auto my-1 h-px w-5 shrink-0 bg-[var(--et-hairline)]" />
+              )}
+              {showDropBefore && <div aria-hidden className="sb-drop-line sb-drop-line-top" />}
+              <Tip show={showTip} label={tipLabel}>
+                <button
+                  onPointerEnter={() => !dragState && preloadRoute(n.to)}
+                  onFocus={() => preloadRoute(n.to)}
+                  onClick={(e) => {
+                    if (performance.now() < suppressClickUntilRef.current) {
+                      e.preventDefault();
+                      return;
+                    }
+                    const mod = e.metaKey || e.ctrlKey;
+                    const intent: SidebarClickIntent = mod && e.shiftKey ? "side" : mod ? "new" : "plain";
+                    runNav(intent);
+                  }}
+                  onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+                  onAuxClick={(e) => {
+                    if (e.button !== 1) return;
+                    runNav("new");
+                  }}
+                  aria-label={isAgents ? tipLabel : itemLabel}
+                  title={isAgents && !showTip ? tipLabel : undefined}
+                  aria-current={on ? "page" : undefined}
+                  aria-expanded={drawerKind ? drawerOn : undefined}
+                  data-sidebar-flyout-trigger={drawerKind ?? undefined}
+                  data-tour={TOUR_ID_BY_ROUTE[n.to as SidebarRoute]}
+                  data-track={`nav.${n.to === "/" ? "library" : n.to.slice(1)}`}
+                  className={cn(
+                    "group/nav sb-item relative flex size-9 shrink-0 items-center justify-center rounded-[8px] whitespace-nowrap outline-ring hover:bg-sidebar-accent/65 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1",
+                    on ? "bg-sidebar-accent font-medium text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  <n.icon className="size-5 shrink-0" />
+                  {n.to === "/" && libraryBadge && (
+                    <span
+                      aria-hidden
+                      data-sidebar-due-badge-rail
+                      className="sb-rail-only pointer-events-none absolute top-[6px] right-[6px] size-[5px] rounded-full bg-primary"
+                    />
+                  )}
+                  {isAgents && wbStatus.finishedChats > 0 && (
+                    <span aria-hidden data-sidebar-agents-finished-rail className={cn("sb-rail-only", railBadge)}>{badgeNumber(wbStatus.finishedChats)}</span>
+                  )}
+                  {isAgents && wbStatus.finishedChats === 0 && wbStatus.busyChats > 0 && (
+                    <span
+                      aria-hidden
+                      data-sidebar-agents-busy-rail
+                      className="sb-rail-only pointer-events-none absolute top-[6px] right-[6px] size-[5px] rounded-full bg-primary"
+                    />
+                  )}
+                  <span className="sb-fade sb-slide flex-1 text-left">{itemLabel}</span>
+                  {n.to === "/" && libraryBadge && (
+                    <span className="sb-fade ml-auto text-[11.5px] font-medium text-muted-foreground tabular-nums" data-sidebar-due-badge>
+                      {libraryBadge}
+                    </span>
+                  )}
+                  {isNotes && !onNotes && wbStatus.openDocs > 0 && (
+                    <span className="sb-fade ml-auto text-[11.5px] font-medium text-muted-foreground tabular-nums" data-sidebar-open-docs>
+                      {wbStatus.openDocs}
+                    </span>
+                  )}
+                  {isAgents && wbStatus.finishedChats > 0 && (
+                    <span aria-hidden data-sidebar-agents-finished className={cn("sb-fade ml-auto", countBadge)}>{badgeNumber(wbStatus.finishedChats)}</span>
+                  )}
+                  {isAgents && wbStatus.finishedChats === 0 && wbStatus.busyChats > 0 && (
+                    <span
+                      className="sb-fade ml-auto size-2 shrink-0 rounded-full bg-primary"
+                      data-sidebar-agents-busy
+                      role="status"
+                      aria-label={t("agent.sidebar.writingReplyAria")}
+                      title={t("agent.sidebar.writingReplyAria")}
+                    />
+                  )}
+                  {isAgents && !onEtudex && !agentActivity && wbStatus.openChats > 0 && (
+                    <span className="sb-fade ml-auto text-[11.5px] font-medium text-muted-foreground tabular-nums" data-sidebar-open-chats>
+                      {wbStatus.openChats}
+                    </span>
+                  )}
+                  {drawerKind && (() => {
+                    const hasBadge =
+                      (isNotes && !onNotes && wbStatus.openDocs > 0) ||
+                      (isAgents && (!!agentActivity || (!onEtudex && wbStatus.openChats > 0)));
+                    return visibleDocked === drawerKind ? (
+                      <ChevronLeft
+                        aria-hidden
+                        data-sidebar-drawer-chevron={drawerKind}
+                        className={cn(
+                          "sb-fade size-3.5 shrink-0 text-muted-foreground/70 transition-colors group-hover/sbrow:text-foreground",
+                          !hasBadge && "ml-auto",
+                        )}
+                        strokeWidth={2}
+                      />
                     ) : (
-                      <ScreenMenu to={n.to as SidebarRoute} label={itemLabel} onOpenMenu={closePeek}>{button}</ScreenMenu>
-                    )}
-                  </Tip>
-                </div>
-              );
-            })}
-          </div>
-        ))}
+                      <ChevronRight
+                        aria-hidden
+                        data-sidebar-drawer-chevron={drawerKind}
+                        className={cn(
+                          "sb-fade size-3.5 shrink-0 text-muted-foreground/50 transition-colors group-hover/sbrow:text-muted-foreground",
+                          !hasBadge && "ml-auto",
+                        )}
+                        strokeWidth={2}
+                      />
+                    );
+                  })()}
+                  {n.beta && <span className="sb-fade sb-beta">{t("shell.sidebar.beta")}</span>}
+                </button>
+              </Tip>
+              {showDropAfter && <div aria-hidden className="sb-drop-line sb-drop-line-bottom" />}
+            </div>
+          );
+          return (
+            <div key={entryKey} className="contents">
+              {isNotes ? (
+                <NotesMenu
+                  docked={visibleDocked === "notes"}
+                  onToggleDock={() => toggleDock("notes")}
+                  label={itemLabel}
+                  onOpenMenu={closePeek}
+                  onAddSpaceAbove={() => handleAddSpace(entryKey)}
+                >
+                  {button}
+                </NotesMenu>
+              ) : (
+                <ScreenMenu
+                  to={n.to as SidebarRoute}
+                  label={itemLabel}
+                  onOpenMenu={closePeek}
+                  onAddSpaceAbove={() => handleAddSpace(entryKey)}
+                >
+                  {button}
+                </ScreenMenu>
+              )}
+            </div>
+          );
+        })}
+        {!none && (compact || showAll || hiddenSet.size > 0) && (
+          <SidebarMore path={path} collapsed={collapsed} hidden={prefs.hidden} showAll={showAll} go={go} closePeek={closePeek} />
+        )}
       </nav>
 
-      <div className="flex shrink-0 flex-col gap-2 pt-4">
+      <div className="flex shrink-0 flex-col items-center gap-1.5 pt-2">
+        <InboxTrigger expanded={!collapsed} />
         <SidebarUpdate collapsed={collapsed} />
-        <ProfileRow collapsed={collapsed} settingsOn={path === "/settings"} />
+        {compact ? <CompactFooter collapsed={collapsed} settingsOn={path === "/settings"} />
+          : <ProfileRow collapsed={collapsed} settingsOn={path === "/settings"} />}
       </div>
     </aside>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-56" data-sidebar-items-menu onCloseAutoFocus={(e) => e.preventDefault()}>
-        <SidebarItemsMenuBody showPresets />
+        <SidebarItemsMenuBody
+          showPresets
+          onAddSpace={() => handleAddSpace(null)}
+        />
       </ContextMenuContent>
     </ContextMenu>
 
-    {/* Docked (clicked/pinned) drawer: smoothly pushes workspace side-by-side without overlapping tabs or content. */}
-    {dockMounted && (
+    {/* Floating drag preview pill */}
+    {dragState &&
+      createPortal(
+        <div
+          aria-hidden
+          style={{
+            left: dragState.ghostLeft,
+            top: 0,
+            width: dragState.ghostWidth,
+            transform: `translate3d(0, ${Math.round(dragState.pointerY - dragState.offsetY)}px, 0)`,
+          }}
+          className={cn(
+            "pointer-events-none fixed z-[90] flex items-center rounded-[8px] bg-sidebar-accent/95 text-foreground shadow-lg ring-1 ring-border/75 backdrop-blur-sm",
+            dragState.ghostKind === "route" && (collapsed ? "size-9 justify-center" : "h-9 gap-2.5 px-2"),
+            dragState.ghostKind === "label" && "h-8 px-4 shell-group-label text-foreground!",
+            dragState.ghostKind === "spacer" && "h-7 justify-center px-3 text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase",
+          )}
+        >
+          {dragState.ghostKind === "route" && dragState.ghostRoute && (() => {
+            const Icon = NAV_ITEM_BY_ROUTE[dragState.ghostRoute].icon;
+            return (
+              <>
+                <Icon className="size-5 shrink-0" />
+                {!collapsed && <span className="truncate">{dragState.ghostLabel}</span>}
+              </>
+            );
+          })()}
+          {dragState.ghostKind !== "route" && <span className="truncate">{dragState.ghostLabel}</span>}
+        </div>,
+        document.body,
+      )}
+
+    {/* Docked (clicked/pinned) drawer: commits layout width synchronously on click so tabs shift immediately. */}
+    {visibleDocked && (
       <div
-        data-sidebar-dock={dockMounted}
-        data-resizing={drawerDrag !== null || undefined}
-        style={{ ["--drawer-w" as string]: `${shownDrawerW}px` }}
-        className={cn("sb-dock-slot hidden desktop:flex", dockVisible && "is-open")}
-        aria-hidden={!dockVisible || undefined}
+        ref={dockSlotRef}
+        data-sidebar-dock={visibleDocked}
+        style={{ ["--drawer-w" as string]: `${drawerWidth}px` }}
+        className="sb-dock-slot is-open hidden desktop:flex"
       >
         <div className="sb-dock-card">
-          {renderDrawerBody(dockMounted, true)}
+          {renderDrawerBody(visibleDocked, true)}
         </div>
-        <DrawerResizeGrip width={drawerWidth} onDrag={setDrawerDrag} onCommit={commitDrawerWidth} onReset={resetDrawerWidth} />
+        <DrawerResizeGrip
+          targetRef={dockSlotRef}
+          draggingRef={isDrawerDraggingRef}
+          width={drawerWidth}
+          maxWidth={maxDrawerWidth}
+          onLiveWidth={(w) => updateShellOffset(shownRef.current, w)}
+          onCommit={commitDrawerWidth}
+          onReset={resetDrawerWidth}
+        />
       </div>
     )}
 
     {/* Hover-peek drawer: floats cleanly BELOW the top tab bar and stays open until cursor actually leaves. */}
-    {peekMounted && !dockMounted &&
+    {peekMounted && peekMounted === roomDrawer && !visibleDocked &&
       createPortal(
         <div
           ref={peekRef}
           data-sidebar-flyout={peekMounted}
-          data-resizing={drawerDrag !== null || undefined}
-          style={{ left: Math.max(10, shown + 8), ["--drawer-w" as string]: `${shownDrawerW}px` }}
+          style={{ left: Math.max(10, shown + 8), ["--drawer-w" as string]: `${drawerWidth}px` }}
           className={cn("sb-flyout", peekVisible && "is-open")}
           onMouseEnter={cancelPeekClose}
         >
           {renderDrawerBody(peekMounted, false)}
-          <DrawerResizeGrip width={drawerWidth} onDrag={setDrawerDrag} onCommit={commitDrawerWidth} onReset={resetDrawerWidth} />
+          <DrawerResizeGrip
+            targetRef={peekRef}
+            draggingRef={isDrawerDraggingRef}
+            width={drawerWidth}
+            maxWidth={maxDrawerWidth}
+            onCommit={commitDrawerWidth}
+            onReset={resetDrawerWidth}
+          />
         </div>,
         document.body,
       )}
+    </>
+  );
+});
+
+function SidebarMore({ collapsed, path, hidden, showAll, go, closePeek }: {
+  collapsed: boolean;
+  path: string;
+  hidden: readonly SidebarRoute[];
+  showAll: boolean;
+  go(route: SidebarRoute): void;
+  closePeek(): void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const { tools, actions, invoker, help, dialog } = useMoreTools(hidden, go);
+  const overflowTools = tools.filter((item) => hidden.includes(item.id));
+  const label = t("shell.more.title");
+  const active = moreActive(path, hidden);
+  useEffect(() => setOpen(false), [path]);
+  return (
+    <>
+      <DropdownMenu open={open} onOpenChange={(next) => {
+        if (next) closePeek();
+        setOpen(next);
+      }}>
+        <Tip show={collapsed && !open} label={label}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button" ref={invoker} data-sidebar-more data-tour="more" data-track="nav.more" aria-label={label}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "sb-item sb-more flex size-9 shrink-0 items-center justify-center rounded-[8px] whitespace-nowrap outline-ring hover:bg-sidebar-accent/65 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1",
+                active || open ? "bg-sidebar-accent font-medium text-foreground" : "text-muted-foreground",
+              )}
+            >
+              <MoreIcon className="size-5 shrink-0" />
+              <span className="sb-fade sb-slide flex-1 text-left">{label}</span>
+              <ChevronRight aria-hidden className="sb-fade size-3.5 shrink-0" />
+            </button>
+          </DropdownMenuTrigger>
+        </Tip>
+        <DropdownMenuContent
+          className="more-popover" side="right" sideOffset={10} align="start" collisionPadding={12} loop
+          aria-label={label} onCloseAutoFocus={(e) => { if (help) e.preventDefault(); }}
+        >
+          {overflowTools.map(({ id, label, icon, hint, select }) => (
+            <DropdownMenuItem key={id} data-more-action={id} onSelect={select} textValue={label}
+              aria-label={label} aria-description={hint ?? undefined} aria-current={shellSection(path) === id ? "page" : undefined}>
+              {icon}<span>{label}{hint && <span className="block text-xs text-muted-foreground">{hint}</span>}</span>
+            </DropdownMenuItem>
+          ))}
+          {overflowTools.length > 0 && <DropdownMenuSeparator />}
+          {actions.map(({ id, label, icon, select }) => (
+            <DropdownMenuItem key={id} data-more-action={id} onSelect={select}>{icon}{label}</DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuCheckboxItem checked={showAll} onCheckedChange={(v) => setShowAllTools(v === true)}>
+            {t("shell.more.showAll")}
+          </DropdownMenuCheckboxItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {dialog}
+    </>
+  );
+}
+
+function CompactFooter({ collapsed, settingsOn }: { collapsed: boolean; settingsOn: boolean }) {
+  const { t } = useI18n();
+  const problem = useSyncProblem();
+  const label = t("shell.nav.settings");
+  const row = "sb-item flex size-9 shrink-0 items-center justify-center rounded-[8px] outline-ring hover:bg-sidebar-accent/65 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1";
+  return (
+    <>
+      {problem && (
+        <Tip show={collapsed} label={t(problem)}>
+          <button type="button" className={cn(row, "text-warning")} aria-label={t(problem)} onClick={() => navigate("/settings#sync", { top: true })}>
+            <CloudAlert className="size-5 shrink-0" />
+            <span role="status" className="sb-fade sb-slide">{t(problem)}</span>
+          </button>
+        </Tip>
+      )}
+      <Tip show={collapsed} label={label}>
+        <button type="button" aria-label={label} aria-current={settingsOn ? "page" : undefined}
+          className={cn(row, "whitespace-nowrap", settingsOn ? "bg-sidebar-accent font-medium text-foreground" : "text-muted-foreground")}
+          onPointerEnter={() => preloadRoute("/settings")} onFocus={() => preloadRoute("/settings")}
+          onClick={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.shiftKey && openScreen("/settings", "side")) return;
+            navigate("/settings", { top: true });
+          }}>
+          <SettingsIcon className="size-5 shrink-0" />
+          <span className="sb-fade sb-slide">{label}</span>
+        </button>
+      </Tip>
     </>
   );
 }
@@ -812,50 +1355,73 @@ function hideSidebarItemWithUndo(to: SidebarRoute, label: string) {
 }
 
 /** Multi-click checkbox list shared by the sidebar background context menu and per-item submenu. */
-function SidebarItemsMenuBody({ showHeader = true, showPresets = false }: { showHeader?: boolean; showPresets?: boolean }) {
+function SidebarItemsMenuBody({
+  showHeader = true,
+  showPresets = false,
+  onAddSpace,
+}: {
+  showHeader?: boolean;
+  showPresets?: boolean;
+  onAddSpace?: () => void;
+}) {
   const { t } = useI18n();
   const prefs = useSidebarPrefs();
+  const layout = useSidebarLayout();
   const hiddenSet = new Set<SidebarRoute>(prefs.hidden);
   const visibleCount = SIDEBAR_ROUTES.length - hiddenSet.size;
+  const layoutCustomized = !isDefaultSidebarLayout(layout);
+  const orderedItems = useMemo(() => {
+    const out: Item[] = [];
+    for (const entry of layout) {
+      if (entry.type === "route") {
+        const item = NAV_ITEM_BY_ROUTE[entry.route];
+        if (item) out.push(item);
+      }
+    }
+    return out;
+  }, [layout]);
   return (
     <>
-      {showHeader && <ContextMenuLabel>Sidebar items</ContextMenuLabel>}
-      {NAV_GROUPS.map((g, gi) => (
-        <Fragment key={g.label}>
-          {gi > 0 && <ContextMenuSeparator />}
-          {g.items.map((n) => {
-            const route = n.to as SidebarRoute;
-            const checked = !hiddenSet.has(route);
-            const locked = checked && visibleCount <= 1;
-            const label = n.labelKey ? t(n.labelKey) : n.label;
-            return (
-              <ContextMenuCheckboxItem
-                key={n.to}
-                checked={checked}
-                disabled={locked}
-                title={locked ? "Keep at least one sidebar item visible" : undefined}
-                onSelect={(e) => {
-                  // Keep menu open so multiple checkboxes can be toggled rapidly in one pass.
-                  e.preventDefault();
-                  if (!locked) toggleSidebarItem(route);
-                }}
-              >
-                <n.icon className="size-4 shrink-0 text-muted-foreground group-data-[state=checked]/cb:text-foreground/80" />
-                <span className="flex-1 truncate">{label}</span>
-                {locked && <span className="ml-auto text-[11px] text-muted-foreground">Last</span>}
-              </ContextMenuCheckboxItem>
-            );
-          })}
-        </Fragment>
-      ))}
+      {showHeader && <ContextMenuLabel>{t("settings.appearance.workspace.items")}</ContextMenuLabel>}
+      {orderedItems.map((n) => {
+        const route = n.to as SidebarRoute;
+        const checked = !hiddenSet.has(route);
+        const locked = checked && visibleCount <= 1;
+        const label = n.labelKey ? t(n.labelKey) : n.label;
+        return (
+          <ContextMenuCheckboxItem
+            key={n.to}
+            checked={checked}
+            disabled={locked}
+            title={locked ? t("settings.appearance.workspace.locked") : undefined}
+            onSelect={(e) => {
+              // Keep menu open so multiple checkboxes can be toggled rapidly in one pass.
+              e.preventDefault();
+              if (!locked) toggleSidebarItem(route);
+            }}
+          >
+            <n.icon className="size-4 shrink-0 text-muted-foreground group-data-[state=checked]/cb:text-foreground/80" />
+            <span className="flex-1 truncate">{label}</span>
+            {locked && <span className="ml-auto text-[11px] text-muted-foreground">{t("settings.appearance.workspace.last")}</span>}
+          </ContextMenuCheckboxItem>
+        );
+      })}
+      {onAddSpace && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem className="text-[13.5px]" onSelect={onAddSpace}>
+            {t("settings.appearance.workspace.divider")}
+          </ContextMenuItem>
+        </>
+      )}
       <ContextMenuSeparator />
       {showPresets && (
         <ContextMenuSub>
-          <ContextMenuSubTrigger className="text-[13.5px]">Workspace preset</ContextMenuSubTrigger>
+          <ContextMenuSubTrigger className="text-[13.5px]">{t("settings.appearance.workspace.preset")}</ContextMenuSubTrigger>
           <ContextMenuSubContent className="w-48">
             {WORKSPACE_PRESETS.map((preset) => (
               <ContextMenuItem key={preset.id} className="text-[13.5px]" onSelect={() => applyWorkspacePreset(preset.id)}>
-                <span className="flex-1 truncate">{preset.shortLabel}</span>
+                <span className="flex-1 truncate">{t(`settings.appearance.workspace.${preset.id}.name`)}</span>
                 {prefs.mode === preset.id && <Check className="size-3.5 shrink-0 text-foreground!" strokeWidth={2.5} />}
               </ContextMenuItem>
             ))}
@@ -864,24 +1430,36 @@ function SidebarItemsMenuBody({ showHeader = true, showPresets = false }: { show
       )}
       <ContextMenuItem
         className="text-[13.5px]"
-        disabled={prefs.hidden.length === 0}
+        disabled={prefs.hidden.length === 0 && !layoutCustomized}
         onSelect={(e) => {
           e.preventDefault();
           resetSidebarItems();
         }}
       >
-        Show all
+        {layoutCustomized ? t("settings.appearance.workspace.reset") : t("settings.appearance.workspace.showAll")}
       </ContextMenuItem>
     </>
   );
 }
 
-function SidebarItemVisibilityActions({ to, label }: { to: SidebarRoute; label: string }) {
+function SidebarItemVisibilityActions({
+  to,
+  label,
+  onAddSpaceAbove,
+}: {
+  to: SidebarRoute;
+  label: string;
+  onAddSpaceAbove(): void;
+}) {
   const prefs = useSidebarPrefs();
   const visibleCount = SIDEBAR_ROUTES.length - prefs.hidden.length;
   const locked = !prefs.hidden.includes(to) && visibleCount <= 1;
   return (
     <>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={onAddSpaceAbove}>
+        Add divider above
+      </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem
         disabled={locked}
@@ -900,161 +1478,137 @@ function SidebarItemVisibilityActions({ to, label }: { to: SidebarRoute; label: 
   );
 }
 
-/** Right-click a screen: where it opens, plus sidebar visibility controls. */
-function ScreenMenu({ to, label, onOpenMenu, children }: { to: SidebarRoute; label: string; onOpenMenu(): void; children: React.ReactElement }) {
-  const { t } = useI18n();
-  const go = (how: ScreenOpen) => void (openScreen(to, how) || navigate(to));
+/** Right-click a custom divider: remove it or reset layout. */
+function SpacerMenu({
+  id,
+  layoutCustomized,
+  onOpenMenu,
+  children,
+}: {
+  id: string;
+  layoutCustomized: boolean;
+  onOpenMenu(): void;
+  children: React.ReactElement;
+}) {
   return (
     <ContextMenu onOpenChange={(open) => open && onOpenMenu()}>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="w-60" onCloseAutoFocus={(e) => e.preventDefault()}>
-        <ContextMenuItem onSelect={() => go("new")}>{t("shell.sidebar.menu.openNewTab")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => go("here")}>{t("shell.sidebar.menu.openHere")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => go("side")}>
-          {t("shell.sidebar.menu.openToSide")} <span className="ml-auto text-[12px] text-muted-foreground">{mac ? t("shell.sidebar.menu.modShiftClickMac") : t("shell.sidebar.menu.modShiftClick")}</span>
-        </ContextMenuItem>
-        <SidebarItemVisibilityActions to={to} label={label} />
+      <ContextMenuContent className="w-52" onCloseAutoFocus={(e) => e.preventDefault()}>
+        <ContextMenuItem onSelect={() => void removeSidebarEntry(id)}>Remove divider</ContextMenuItem>
+        {layoutCustomized && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => resetSidebarLayout()}>Reset sidebar layout</ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
 }
 
-/** Right-click Notes: what used to be the buttons on its row. From another tab, Notes opens and then does it. */
-function NotesMenu({ pagesOpen, label, onOpenMenu, children }: { pagesOpen: boolean; label: string; onOpenMenu(): void; children: React.ReactElement }) {
+/** Right-click an App Room (or Agents): opt-in split in Workbench, plus sidebar visibility & grouping controls. */
+function ScreenMenu({
+  to,
+  label,
+  onOpenMenu,
+  onAddSpaceAbove,
+  children,
+}: {
+  to: SidebarRoute;
+  label: string;
+  onOpenMenu(): void;
+  onAddSpaceAbove(): void;
+  children: React.ReactElement;
+}) {
+  const { t } = useI18n();
+  const go = (how: ScreenOpen) => void (openScreen(to, how) || navigate(shellDestination(to), { top: true }));
+  return (
+    <ContextMenu onOpenChange={(open) => open && onOpenMenu()}>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="w-60" onCloseAutoFocus={(e) => e.preventDefault()}>
+        {to === "/agents" && (
+          <ContextMenuItem onSelect={() => go("new")}>
+            {t("agent.newChat")} <span className="ml-auto text-[12px] text-muted-foreground">{mac ? t("shell.sidebar.menu.modClickMac") : t("shell.sidebar.menu.modClick")}</span>
+          </ContextMenuItem>
+        )}
+        <ContextMenuItem onSelect={() => go("side")}>
+          {t("shell.sidebar.menu.openToSide")} <span className="ml-auto text-[12px] text-muted-foreground">{mac ? t("shell.sidebar.menu.modShiftClickMac") : t("shell.sidebar.menu.modShiftClick")}</span>
+        </ContextMenuItem>
+        <SidebarItemVisibilityActions
+          to={to}
+          label={label}
+          onAddSpaceAbove={onAddSpaceAbove}
+        />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+/** Right-click Notes: what used to be the buttons on its row. From another screen, Notes opens and then does it. */
+function NotesMenu({
+  docked,
+  onToggleDock,
+  label,
+  onOpenMenu,
+  onAddSpaceAbove,
+  children,
+}: {
+  docked: boolean;
+  onToggleDock(): void;
+  label: string;
+  onOpenMenu(): void;
+  onAddSpaceAbove(): void;
+  children: React.ReactElement;
+}) {
   const { t } = useI18n();
   const run = (a: NotesAction) => {
     if (!runNotesAction(a)) {
       setNotesPagesOpen(true);
-      navigate("/notes");
+      navigate("/notes", { top: true });
     }
   };
   return (
     <ContextMenu onOpenChange={(open) => open && onOpenMenu()}>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-60" onCloseAutoFocus={(e) => e.preventDefault()}>
-        <ContextMenuItem onSelect={() => run("new")}>
-          {t("shell.sidebar.notes.newPage")} <span className="ml-auto text-[12px] text-muted-foreground">{mac ? "⌘⌥N" : "Ctrl+Alt+N"}</span>
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => run("new-canvas")}>{t("shell.sidebar.notes.newCanvas")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => run("new-web")}>{t("shell.sidebar.notes.newWebFile")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => run("new-kanban")}>{t("shell.sidebar.notes.newKanban")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => run("new-file")}>{t("shell.sidebar.notes.newFile")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => run("new-folder")}>{t("shell.sidebar.notes.newFolder")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => run("add-pdf")}>{t("shell.sidebar.notes.addPdf")}</ContextMenuItem>
+        <NoteCreationItems run={run} context />
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => run("import-md")}>{t("shell.sidebar.notes.importMd")}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => run("import-vault")}>{t("shell.sidebar.notes.importVault")}</ContextMenuItem>
-        {!isLocal() && <ContextMenuItem onSelect={() => run("open-folder")}>{t("shell.sidebar.notes.openFolder")}</ContextMenuItem>}
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          onSelect={() => {
-            if (location.pathname.endsWith("/notes") || pagesOpen) setNotesPagesOpen(!pagesOpen);
-            else run("fold-all");
-          }}
-        >
-          {pagesOpen ? t("shell.sidebar.notes.hidePages") : t("shell.sidebar.notes.showPages")}
+        <ContextMenuItem onSelect={onToggleDock}>
+          {docked ? t("shell.sidebar.notes.hidePages") : t("shell.sidebar.notes.showPages")}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => run("fold-all")}>{t("shell.sidebar.notes.foldAll")}</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => openNoteGraph()}>{t("shell.sidebar.notes.viewGraph")}</ContextMenuItem>
         <ContextMenuItem onSelect={() => run("tutorial")}>{t("shell.sidebar.notes.tutorial")}</ContextMenuItem>
-        <SidebarItemVisibilityActions to="/notes" label={label} />
+        <SidebarItemVisibilityActions
+          to="/notes"
+          label={label}
+          onAddSpaceAbove={onAddSpaceAbove}
+        />
       </ContextMenuContent>
     </ContextMenu>
   );
 }
 
-/** The sidebar's right edge. Drag it to resize; past the fold point it becomes the rail. */
-function ResizeGrip({ collapsed, width, onToggle, onDrag }: { collapsed: boolean; width: number; onToggle(): void; onDrag(w: number | null): void }) {
-  const { t } = useI18n();
-  const [hot, setHot] = useState(false);
-  const live = useRef<number | null>(null);
-  const dragCleanup = useRef<(() => void) | null>(null);
-  useEffect(() => () => dragCleanup.current?.(), []);
-  const down = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    dragCleanup.current?.();
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    const x0 = e.clientX;
-    const w0 = collapsed ? SB_RAIL : width;
-    let moved = false;
-    setHot(true);
-    document.body.classList.add("sb-dragging");
-    const move = (ev: PointerEvent) => {
-      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
-      moved = true;
-      const w = Math.min(SB_MAX, w0 + ev.clientX - x0);
-      live.current = w;
-      onDrag(w < SB_FOLD ? SB_RAIL : Math.max(SB_MIN, w));
-    };
-    const cleanup = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", cancel);
-      document.body.classList.remove("sb-dragging");
-      live.current = null;
-      if (dragCleanup.current === cleanup) dragCleanup.current = null;
-    };
-    const up = () => {
-      const w = live.current;
-      cleanup();
-      setHot(false);
-      onDrag(null);
-      if (!moved || w === null) return;
-      if (w < SB_FOLD) {
-        if (!collapsed) onToggle();
-      } else {
-        setSidebarWidth(w);
-        if (collapsed) onToggle();
-      }
-    };
-    const cancel = () => {
-      cleanup();
-      setHot(false);
-      onDrag(null);
-    };
-    dragCleanup.current = cleanup;
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", cancel);
-  };
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t("shell.sidebar.resizeAria")}
-      aria-valuenow={collapsed ? SB_RAIL : width}
-      aria-valuemin={SB_MIN}
-      aria-valuemax={SB_MAX}
-      tabIndex={-1}
-      title={t("shell.sidebar.resizeTitle")}
-      data-on={hot || undefined}
-      onPointerDown={down}
-      onDoubleClick={() => {
-        setSidebarWidth(SB_DEFAULT);
-        if (collapsed) onToggle();
-      }}
-      className="sb-grip"
-    />
-  );
-}
-
-/** Right edge resize handle for the Notebook / Agents secondary drawer (docked and hover-peek). */
+/** Right edge resize handle for the Notebook / Agents secondary drawer (rAF DOM updates, commit once on release). */
 function DrawerResizeGrip({
+  targetRef,
+  draggingRef,
   width,
-  onDrag,
+  maxWidth,
+  onLiveWidth,
   onCommit,
   onReset,
 }: {
+  targetRef: React.RefObject<HTMLDivElement | null>;
+  draggingRef: React.MutableRefObject<boolean>;
   width: number;
-  onDrag(w: number | null): void;
+  maxWidth: number;
+  onLiveWidth?(w: number): void;
   onCommit(w: number): void;
   onReset(): void;
 }) {
   const [hot, setHot] = useState(false);
-  const live = useRef<number | null>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => dragCleanup.current?.(), []);
 
@@ -1063,50 +1617,54 @@ function DrawerResizeGrip({
     e.preventDefault();
     e.stopPropagation();
     dragCleanup.current?.();
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    const x0 = e.clientX;
+    const host = targetRef.current;
+    if (!host) return;
     const w0 = width;
-    const maxW = Math.min(DRAWER_MAX, Math.max(DRAWER_MIN + 40, window.innerWidth - 360));
+    const isRight = document.documentElement.getAttribute("data-etude-ui-sidebar") === "right";
     let moved = false;
     setHot(true);
+    draggingRef.current = true;
     document.body.classList.add("sb-dragging");
+    host.setAttribute("data-resizing", "true");
 
-    const move = (ev: PointerEvent) => {
-      if (!moved && Math.abs(ev.clientX - x0) < 2) return;
-      moved = true;
-      const next = Math.round(Math.max(DRAWER_MIN, Math.min(maxW, w0 + (ev.clientX - x0))));
-      live.current = next;
-      onDrag(next);
-    };
-
-    const cleanup = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", cancel);
+    const finishDom = () => {
+      draggingRef.current = false;
+      host.removeAttribute("data-resizing");
       document.body.classList.remove("sb-dragging");
-      live.current = null;
-      if (dragCleanup.current === cleanup) dragCleanup.current = null;
-    };
-
-    const up = () => {
-      const next = live.current;
-      cleanup();
       setHot(false);
-      onDrag(null);
-      if (moved && next !== null) onCommit(next);
     };
 
-    const cancel = () => {
-      cleanup();
-      setHot(false);
-      onDrag(null);
-    };
-
-    dragCleanup.current = cleanup;
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", cancel);
+    dragCleanup.current = startDragResize({
+      pointerId: e.pointerId,
+      startCoord: e.clientX,
+      startSize: w0,
+      direction: isRight ? -1 : 1,
+      cursor: "col-resize",
+      clamp: (raw) => Math.round(Math.max(DRAWER_MIN, Math.min(maxWidth, raw))),
+      onFrame: (next) => {
+        if (!moved && Math.abs(next - w0) < 2) return;
+        moved = true;
+        host.style.setProperty("--drawer-w", `${next}px`);
+        onLiveWidth?.(next);
+      },
+      onCommit: (next) => {
+        dragCleanup.current = null;
+        finishDom();
+        if (moved) onCommit(next);
+      },
+      onCancel: (startSize) => {
+        dragCleanup.current = null;
+        finishDom();
+        host.style.setProperty("--drawer-w", `${startSize}px`);
+        onLiveWidth?.(startSize);
+      },
+      onCleanup: () => {
+        dragCleanup.current = null;
+        draggingRef.current = false;
+        host.removeAttribute("data-resizing");
+        document.body.classList.remove("sb-dragging");
+      },
+    });
   };
 
   return (
@@ -1116,7 +1674,7 @@ function DrawerResizeGrip({
       aria-label="Resize panel"
       aria-valuenow={width}
       aria-valuemin={DRAWER_MIN}
-      aria-valuemax={DRAWER_MAX}
+      aria-valuemax={maxWidth}
       tabIndex={-1}
       title="Drag to resize · Double-click to reset"
       data-drawer-resize-grip
@@ -1168,11 +1726,13 @@ function useWho() {
   const [name, setName] = useState<string | null>(() => localStorage.getItem(NAME_KEY));
   useEffect(() => {
     let live = true;
-    const load = () =>
-      etudeFetch("/api/sync/status")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((s: SyncState | null) => live && s && setSync((prev) => (sameSync(prev, s) ? prev : s)))
-        .catch(() => {});
+    const apply = (s: SyncState | null) => {
+      if (live && s && typeof s.configured === "boolean") {
+        setSync((prev) => (sameSync(prev, s) ? prev : s));
+      }
+    };
+    const load = (fresh = false) => void syncStatus(fresh).then((s) => apply(s as SyncState | null));
+    const receive = (ev: Event) => apply((ev as CustomEvent).detail as SyncState | null);
     const named = () =>
       account
         .status()
@@ -1184,19 +1744,21 @@ function useWho() {
           setName(n);
         })
         .catch(() => {});
-    void load();
-    const t = setInterval(() => document.visibilityState === "visible" && void load(), 15_000);
+    load();
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 15_000);
     const onAccount = () => {
-      void load();
+      load(true);
       void named();
     };
+    const offWake = onWindowWake(() => load(), { cooldownMs: 1500 });
     window.addEventListener(ACCOUNT_EVENT, onAccount);
-    window.addEventListener("focus", load);
+    window.addEventListener(STATUS_EVENT, receive);
     return () => {
       live = false;
       clearInterval(t);
+      offWake();
       window.removeEventListener(ACCOUNT_EVENT, onAccount);
-      window.removeEventListener("focus", load);
+      window.removeEventListener(STATUS_EVENT, receive);
     };
   }, []);
   // Signed in but no name remembered yet: ask the account once.
@@ -1257,40 +1819,41 @@ function ProfileRow({ collapsed, settingsOn }: { collapsed: boolean; settingsOn:
   const { sync, name } = useWho();
   const mine = useMyName();
   const d = describe(sync, mine || name);
-  const label = d.line ? `${d.who} · ${d.line}` : d.who;
-  const settingsLabel = t("shell.sidebar.settingsProfile", { label });
-  // The whole row is one button to Settings: picture, name with Sync's state, and the gear light up together on
-  // hover (the gear turns a little). Being on Settings doesn't keep it lit; only the mouse does. One box for both
-  // shapes: open, picture · name · gear on one row; rail, only the picture. The picture keeps its place and the name
-  // and gear fade, all on the sidebar's timing (index.css .sb-profile).
+  const settingsTitle = t("shell.nav.settings");
+  const label = d.tone === "warn" && d.line ? `${settingsTitle} · ${d.line}` : settingsTitle;
+  const openSettings = (e: React.MouseEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey) {
+      if (!openScreen("/settings", "side")) navigate("/settings", { top: true });
+      return;
+    }
+    navigate("/settings", { top: true });
+  };
   return (
-    <div data-shell-profile className="sb-profile relative shrink-0">
-      <Tip show={collapsed} label={settingsLabel}>
+    <div data-shell-profile className="flex shrink-0 flex-col items-center">
+      <Tip show={collapsed} label={label}>
         <button
-          onClick={(e) => {
-            const how: ScreenOpen = (e.metaKey || e.ctrlKey) && e.shiftKey ? "side" : "new";
-            if (!openScreen("/settings", how)) navigate("/settings");
-          }}
+          type="button"
+          onPointerEnter={() => preloadRoute("/settings")}
+          onFocus={() => preloadRoute("/settings")}
+          onClick={openSettings}
           onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-          onAuxClick={(e) => e.button === 1 && void (openScreen("/settings", "new") || navigate("/settings"))}
-          aria-label={settingsLabel}
+          onAuxClick={(e) => e.button === 1 && navigate("/settings", { top: true })}
+          aria-label={label}
           aria-current={settingsOn ? "page" : undefined}
-          title={collapsed ? undefined : [d.email, d.when].filter(Boolean).join(" · ") || undefined}
+          data-shell-settings-button
           data-shell-profile-button
-          className="group/prof absolute inset-0 rounded-[14px] text-left transition-colors duration-150 outline-ring hover:bg-sidebar-accent focus-visible:outline-2 motion-reduce:transition-none"
+          className={cn(
+            "group/prof relative flex size-10 shrink-0 items-center justify-center rounded-full transition-colors duration-150 outline-ring hover:bg-sidebar-accent/65 focus-visible:outline-2 focus-visible:outline-offset-1 motion-reduce:transition-none",
+            settingsOn && "bg-sidebar-accent",
+          )}
         >
-          <span className="sb-avatar absolute top-0 left-1.5 flex">
-            <MyAvatar size={40} initial={d.initial} />
-            {d.tone === "warn" && <span aria-hidden className="sb-rail-only absolute -right-0.5 -bottom-0.5 size-3 rounded-full bg-warning ring-2 ring-sidebar" />}
-          </span>
-          <span aria-hidden={collapsed || undefined} className="sb-fade sb-slide sb-who absolute top-2 left-14 flex h-10 min-w-0 items-center whitespace-nowrap">
-            <span className="min-w-0 flex-1">
-              <b className="block truncate text-[14px] font-semibold text-foreground">{d.who}</b>
-              <small className={cn("block truncate text-[12px]", d.tone === "warn" ? "text-warning" : "text-muted-foreground")}>{d.line || "\u00a0"}</small>
-            </span>
-          </span>
-          <span aria-hidden className="sb-gear absolute top-0 left-0 flex size-9 items-center justify-center text-muted-foreground transition-colors duration-150 group-hover/prof:text-foreground">
-            <SettingsIcon className="size-[18px] will-change-transform transition-transform duration-[280ms] ease-[cubic-bezier(.34,1.4,.64,1)] group-hover/prof:rotate-45 motion-reduce:transition-none" />
+          <span className="relative flex">
+            <MyAvatar
+              size={33}
+              initial={d.initial}
+              className="ring-1 ring-inset ring-foreground/12 opacity-90 transition-opacity duration-150 group-hover/prof:opacity-100"
+            />
+            {d.tone === "warn" && <span aria-hidden className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-warning ring-[1.5px] ring-sidebar" />}
           </span>
         </button>
       </Tip>

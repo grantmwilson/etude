@@ -178,9 +178,12 @@ const touch = (e: El) => {
 function route(s: CanvasScene, el: El, spec: ElementSpec) {
   if (spec.from || spec.to) {
     const A = spec.from ? byId(s, spec.from) : null, B = spec.to ? byId(s, spec.to) : null;
-    const target = (E: El | null, fallback: [number, number]) => (E ? centre(E) : fallback);
-    const start = A ? edgePoint(A, ...target(B, [spec.x ?? 0, spec.y ?? 0])) : [spec.x ?? 0, spec.y ?? 0];
-    const end = B ? edgePoint(B, ...target(A, start as [number, number])) : [start[0] + (spec.width ?? 200), start[1] + (spec.height ?? 0)];
+    // When a bound shape moves, the other free end stays where it was drawn.
+    const last = el.points?.at(-1);
+    const freeEnd: [number, number] | null = last ? [el.x + last[0], el.y + last[1]] : null;
+    const origin: [number, number] = [spec.x ?? el.x, spec.y ?? el.y];
+    const start = A ? edgePoint(A, ...(B ? centre(B) : freeEnd ?? origin)) : origin;
+    const end = B ? edgePoint(B, ...(A ? centre(A) : start)) : freeEnd ?? [start[0] + (spec.width ?? 200), start[1] + (spec.height ?? 0)];
     el.x = start[0];
     el.y = start[1];
     el.points = [[0, 0], [end[0] - start[0], end[1] - start[1]]];
@@ -227,6 +230,7 @@ export function addElement(scene: CanvasScene, type: string, spec: ElementSpec):
   let label: string | undefined;
   if (spec.text && type !== "image" && type !== "frame") {
     const t = textEl(s, { text: spec.text, fontSize: spec.fontSize, font: spec.font, color: spec.color, align: spec.align }, el);
+    t.frameId = el.frameId;
     s.elements.push(t);
     bind(el, t.id, "text");
     el.version = 1;
@@ -251,12 +255,33 @@ export function editElement(scene: CanvasScene, id: string, patch: ElementPatch)
   // The label of a shape is edited through the shape, and the other way round.
   const label = () => live(s).find((e) => e.type === "text" && e.containerId === el.id);
   if (el.type === "text" && el.containerId && (patch.x !== undefined || patch.y !== undefined || patch.dx !== undefined || patch.dy !== undefined || patch.width !== undefined || patch.height !== undefined)) el = byId(s, el.containerId);
+  const movedShapes = new Set<El>();
   const moveBy = (dx: number, dy: number) => {
+    movedShapes.add(el);
     el.x += dx;
     el.y += dy;
     const t = label();
     if (t) (t.x += dx), (t.y += dy), touch(t);
-    if (el.type === "frame") for (const c of live(s).filter((e) => e.frameId === el.id)) (c.x += dx), (c.y += dy), touch(c);
+    if (el.type === "frame") {
+      const moved = new Set<string>([el.id]);
+      const kids = live(s).filter((e) => e.frameId === el.id);
+      for (const c of kids) {
+        c.x += dx;
+        c.y += dy;
+        touch(c);
+        moved.add(c.id);
+        movedShapes.add(c);
+      }
+      // Move bound labels of contained shapes even if they lack frameId (e.g. older scenes).
+      for (const c of kids) {
+        for (const lt of live(s).filter((e) => e.type === "text" && e.containerId === c.id && !moved.has(e.id))) {
+          lt.x += dx;
+          lt.y += dy;
+          touch(lt);
+          moved.add(lt.id);
+        }
+      }
+    }
   };
   if (patch.x !== undefined || patch.y !== undefined) moveBy((patch.x ?? el.x) - el.x, (patch.y ?? el.y) - el.y);
   if (patch.dx || patch.dy) moveBy(patch.dx ?? 0, patch.dy ?? 0);
@@ -266,14 +291,34 @@ export function editElement(scene: CanvasScene, id: string, patch: ElementPatch)
   if (patch.background !== undefined) el.backgroundColor = color(patch.background, true);
   for (const k of ["fill", "strokeWidth", "strokeStyle", "roughness", "opacity", "link"] as const) if (patch[k] !== undefined) el[k === "fill" ? "fillStyle" : k] = patch[k];
   if (patch.rounded !== undefined && (el.type === "rectangle" || el.type === "diamond")) el.roundness = patch.rounded ? { type: 3 } : null;
-  if (patch.frame !== undefined) el.frameId = patch.frame ? byId(s, patch.frame).id : null;
+  if (patch.frame !== undefined) {
+    el.frameId = patch.frame ? byId(s, patch.frame).id : null;
+    const t = label();
+    if (t) (t.frameId = el.frameId), touch(t);
+  }
   if ((el.type === "arrow" || el.type === "line") && (patch.from !== undefined || patch.to !== undefined || patch.points)) {
     // Unbind the old ends before routing to the new ones.
     for (const end of [el.startBinding, el.endBinding]) {
       const other = end && live(s).find((e) => e.id === end.elementId);
       if (other) (other.boundElements = (other.boundElements ?? []).filter((b: any) => b.id !== el.id)), touch(other);
     }
-    route(s, el, { from: patch.from ?? el.startBinding?.elementId, to: patch.to ?? el.endBinding?.elementId, points: patch.points, x: el.x, y: el.y });
+    const from = patch.from ?? el.startBinding?.elementId;
+    const to = patch.to ?? el.endBinding?.elementId;
+    if ((!from && !to) || (patch.points && patch.from === undefined && patch.to === undefined)) {
+      el.startBinding = null;
+      el.endBinding = null;
+      route(s, el, { points: patch.points, x: el.x, y: el.y });
+    } else {
+      route(s, el, {
+        from,
+        to,
+        points: patch.points,
+        x: el.x,
+        y: el.y,
+      });
+    }
+    const t = label();
+    if (t) placeLabel(t, el), touch(t);
   }
   if (patch.head !== undefined && el.type === "arrow") el.endArrowhead = patch.head === "none" ? null : patch.head;
   if (patch.text !== undefined) {
@@ -288,6 +333,7 @@ export function editElement(scene: CanvasScene, id: string, patch: ElementPatch)
       if (t) (t.text = t.originalText = patch.text), placeLabel(t, el), touch(t);
       else if (patch.text) {
         const nt = textEl(s, { text: patch.text, color: el.strokeColor }, el);
+        nt.frameId = el.frameId;
         s.elements.push(nt);
         bind(el, nt.id, "text");
       }
@@ -299,19 +345,26 @@ export function editElement(scene: CanvasScene, id: string, patch: ElementPatch)
     if (patch.align !== undefined) el.textAlign = patch.align;
     const m = measure(el.text, el.fontSize);
     if (!el.containerId) (el.width = m.width), (el.height = m.height);
+    else placeLabel(el, byId(s, el.containerId));
   }
   if (patch.width !== undefined || patch.height !== undefined) {
+    movedShapes.add(el);
     const t = label();
     if (t) placeLabel(t, el), touch(t);
   }
-  // Arrows bound to it follow it.
-  for (const b of el.boundElements ?? []) {
-    const a = b.type === "arrow" && live(s).find((e) => e.id === b.id);
-    if (!a) continue;
-    route(s, a, { from: a.startBinding?.elementId, to: a.endBinding?.elementId });
-    touch(a);
-    const t = live(s).find((e) => e.type === "text" && e.containerId === a.id);
-    if (t) placeLabel(t, a), touch(t);
+  // Arrows bound to moved elements (including shapes inside a moved frame) follow them.
+  const rerouted = new Set<string>();
+  for (const m of movedShapes) {
+    for (const b of m.boundElements ?? []) {
+      if (b.type !== "arrow" || rerouted.has(b.id)) continue;
+      const a = live(s).find((e) => e.id === b.id);
+      if (!a) continue;
+      rerouted.add(a.id);
+      route(s, a, { from: a.startBinding?.elementId, to: a.endBinding?.elementId });
+      touch(a);
+      const t = live(s).find((e) => e.type === "text" && e.containerId === a.id);
+      if (t) placeLabel(t, a), touch(t);
+    }
   }
   if (patch.order) {
     const group = [el, ...live(s).filter((e) => e.containerId === el.id)];

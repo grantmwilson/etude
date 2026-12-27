@@ -2,17 +2,18 @@
 // shims in ./shims, plus the web app wired to it (index.html). `npm run build:browser` writes
 // dist-browser/: the whole app as static files, and harness.html, a test page for the core alone.
 import { build, defineConfig } from "vite";
+import { appChunkGroups } from "../../web/vite.config.ts";
 import react from "@vitejs/plugin-react";
 import { excalidrawLocalFonts } from "../../web/vite-excalidraw.ts";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const unavailable = here("./shims/unavailable.ts");
 // The web edition on the site is served from a path (VITE_APP_BASE=/app → etude.study/app/); the
-// phone apps load the same build from the bundle root, with relative asset URLs.
+// phone apps load it from the bundle root. Relative URLs break reloads on /types/:id and /plugin/:id.
 const webBase = (process.env.VITE_APP_BASE ?? "").replace(/\/+$/, "");
 
 // Tailwind scans for class names from the Vite root (src/browser here). Point the app's stylesheet
@@ -25,8 +26,136 @@ const scanWebApp = {
   },
 };
 
+const omitTerminal = {
+  name: "etude-omit-terminal",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    // Inline the null browser shim so the palette's memoized commands can be folded away.
+    if (id.endsWith("/web/src/components/deck-finder.tsx")) return code.replaceAll("useTerminal()", "null");
+    if (!/\/i18n\/locales\/[\w-]+\.json$/.test(id)) return;
+    const catalog = JSON.parse(code) as Record<string, unknown>;
+    for (const key of Object.keys(catalog)) {
+      if (key === "terminal" || key.startsWith("terminal.")) delete catalog[key];
+    }
+    return JSON.stringify(catalog);
+  },
+};
+
+type BundleItem = {
+  type?: string;
+  fileName?: string;
+  originalFileNames?: string[];
+  isEntry?: boolean;
+  facadeModuleId?: string | null;
+  imports?: string[];
+  dynamicImports?: string[];
+  viteMetadata?: { importedCss?: Set<string>; importedAssets?: Set<string> };
+  source?: string | Uint8Array;
+};
+
+/** Collects the core boot assets (entry JS/CSS, main app chunk, worker JS, SQLite WASM) to precache in sw.js. */
+export function collectPrecacheAssets(bundle: Record<string, BundleItem>, base: string): string[] {
+  const prefix = base.replace(/\/+$/, "");
+  const files = new Set<string>();
+  const addChunk = (fileName: string) => {
+    if (files.has(fileName)) return;
+    const item = bundle[fileName];
+    if (!item || item.type !== "chunk") return;
+    files.add(fileName);
+    for (const imp of item.imports ?? []) addChunk(imp);
+    for (const css of item.viteMetadata?.importedCss ?? []) files.add(css);
+    for (const asset of item.viteMetadata?.importedAssets ?? []) {
+      if (/\.(css|wasm|mp3)$|\/(?:KaTeX_|Assistant-).*\.woff2$|\/pdf\.worker\..*\.mjs$/i.test(asset)) files.add(asset);
+    }
+  };
+  for (const [name, item] of Object.entries(bundle)) {
+    // The first page load can finish before the worker takes control. Keep everyday
+    // destinations available offline even if their lazy imports escaped that first fetch.
+    const source = item.facadeModuleId?.replaceAll("\\", "/") ?? "";
+    const core = /\/web\/src\/(?:main|components\/(?:home-shelf|card-composer|agent-panel|winter-greeting|item-editor|lecture)|editor\/note-editor|pages\/(?:notes|study|embed|deck|deck-home|browse|more|types|stats|agenda|watch|settings|market|etudex|course|plugin-screen))\.tsx$/.test(source);
+    // A local note can be opened for the first time without a connection.
+    // Include the viewers and syntax parsers, but keep diagram tools and translations lazy.
+    const viewer = source.endsWith("/web/src/editor/canvas-excalidraw.tsx")
+      || /\/@excalidraw\/excalidraw\/dist\/prod\/(?:index\.(js|css)|locales\/en-\w+\.js)$/.test(source)
+      || /\/(?:browser-fs-access\/dist\/(?:directory-open|file-open|file-save)-|canvas-roundrect-polyfill\/)/.test(source)
+      || /\/pdfjs-dist\/build\/pdf(?:\.worker\.min)?\.mjs(?:\?url)?$/.test(source)
+      || source.includes("/@codemirror/lang-");
+    if (item.type === "chunk" && (item.isEntry || core || viewer)) addChunk(name);
+  }
+  const workerQueue: string[] = [];
+  for (const [name, item] of Object.entries(bundle)) {
+    if (item.type !== "asset") continue;
+    // A populated library can show any of the built-in covers and icons on its first visit.
+    if (item.originalFileNames?.some((path) => /(?:^|\/)assets\/(?:deck-(?:skins|icons)|winter)\/[^/]+\.webp$/.test(path.replaceAll("\\", "/")))) files.add(name);
+    if (/(^|\/)sqlite3[^/]*\.wasm$/i.test(name)) files.add(name);
+    if (/(^|\/)worker(?:-[^/]*)?\.js$/i.test(name)) workerQueue.push(name);
+  }
+  const seenAssets = new Set<string>();
+  while (workerQueue.length) {
+    const cur = workerQueue.shift()!;
+    if (seenAssets.has(cur)) continue;
+    seenAssets.add(cur);
+    const item = bundle[cur];
+    if (!item) continue;
+    if (item.type === "chunk") {
+      addChunk(cur);
+      continue;
+    }
+    files.add(cur);
+    if (!cur.endsWith(".js")) continue;
+    const text = typeof item.source === "string" ? item.source : item.source ? new TextDecoder().decode(item.source) : "";
+    const dir = cur.includes("/") ? cur.slice(0, cur.lastIndexOf("/") + 1) : "";
+    for (const m of text.matchAll(/(["'`])(\.?\/[^"'`\s]+\.(?:js|wasm|css))\1/g)) {
+      const ref = m[2];
+      if (!ref.startsWith("./") && !ref.startsWith(prefix + "/")) continue;
+      const target = ref.startsWith("./") ? dir + ref.slice(2) : ref.slice(prefix.length + 1);
+      if (bundle[target] && !seenAssets.has(target)) workerQueue.push(target);
+    }
+  }
+  return [...files].sort().map((f) => `${prefix}/${f.replace(/^\/+/, "")}`);
+}
+
+export function renderServiceWorker(template: string, base: string, bundle: Record<string, BundleItem>): string {
+  const precache = collectPrecacheAssets(bundle, base);
+  // Canvas text uses local public files outside Vite's import graph.
+  const fonts = readdirSync(here("../../web/public/excalidraw/fonts"), { recursive: true, encoding: "utf8" });
+  for (const font of fonts.sort()) {
+    if (font.endsWith(".woff2")) precache.push(`${base}/excalidraw/fonts/${font.replaceAll("\\", "/")}`);
+  }
+  // A change confined to the HTML or an unversioned boot file needs a new worker too.
+  const buildId = createHash("sha256")
+    .update(template)
+    .update(bundle["index.html"]?.source ?? readFileSync(here("./index.html")))
+    .update(readFileSync(here("./csp-boot.js")))
+    .update(readFileSync(here("../../web/public/theme-boot.js")))
+    .update(readFileSync(here("../../web/public/etude-logo-fold.js")))
+    .update([...Object.keys(bundle).sort(), ...precache].join("\n"))
+    .digest("hex").slice(0, 12);
+  const entry = Object.keys(bundle).find((file) => bundle[file].isEntry && bundle[file].facadeModuleId?.replaceAll("\\", "/").endsWith("/index.html"));
+  if (!entry) throw new Error("Missing browser entry for index.html");
+  const catalogs: Record<string, string[]> = {};
+  for (const [name, item] of Object.entries(bundle)) {
+    if (item.type !== "chunk") continue;
+    const source = item.facadeModuleId?.replaceAll("\\", "/") ?? "";
+    const locale = source.match(/\/i18n\/locales\/([\w-]+)\.json$/)?.[1];
+    const board = source.match(/\/@excalidraw\/excalidraw\/dist\/prod\/locales\/([a-z]{2}-[A-Z]{2})-\w+\.js$/)?.[1];
+    if (locale) (catalogs[locale] ??= []).push(`${base}/${name}`);
+    if (board) {
+      // Match both the full regional tag (pt-BR) and a base language (ja → ja-JP).
+      (catalogs[board] ??= []).push(`${base}/${name}`);
+      (catalogs[board.split("-")[0]] ??= []).push(`${base}/${name}`);
+    }
+  }
+  return template
+    .replace(/__BASE__/g, base)
+    .replace(/__ENTRY__/g, `${base}/${entry}`)
+    .replace(/__BUILD__/g, buildId)
+    .replace("const CATALOGS = /*__CATALOGS__*/ {};", () => `const CATALOGS = ${JSON.stringify(catalogs)};`)
+    .replace("const PRECACHE = /*__PRECACHE__*/ [];", () => `const PRECACHE = ${JSON.stringify(precache)};`);
+}
+
 // The web edition is also an installable app (Add to Home Screen) that opens offline: a manifest
-// scoped to its path, and the service worker in ./sw.js, stamped with this build's id.
+// scoped to its path, and the service worker in ./sw.js, stamped with this build's id and core precache list.
 const webEdition = {
   name: "etude-web-edition",
   apply: "build" as const,
@@ -35,27 +164,31 @@ const webEdition = {
     const links = `<link rel="manifest" href="${webBase}/app.webmanifest" />\n    <link rel="apple-touch-icon" href="${webBase}/apple-touch-icon.png" />\n  </head>`;
     return html.replace("</head>", () => links);
   },
-  generateBundle(_: unknown, bundle: Record<string, unknown>) {
-    if (!webBase) return;
-    const build = createHash("sha256").update(Object.keys(bundle).sort().join("\n")).digest("hex").slice(0, 12);
-    const sw = readFileSync(here("./sw.js"), "utf8").replace(/__BASE__/g, webBase).replace(/__BUILD__/g, build);
-    (this as any).emitFile({ type: "asset", fileName: "sw.js", source: sw });
-    const manifest = {
-      name: "Etude",
-      short_name: "Etude",
-      description: "Practice anything: flashcards that check your answers.",
-      id: `${webBase}/`,
-      start_url: `${webBase}/`,
-      scope: `${webBase}/`,
-      display: "standalone",
-      background_color: "#000000",
-      theme_color: "#000000",
-      icons: [
-        { src: `${webBase}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" },
-        { src: `${webBase}/icon-512.png`, sizes: "512x512", type: "image/png", purpose: "any" },
-      ],
-    };
-    (this as any).emitFile({ type: "asset", fileName: "app.webmanifest", source: JSON.stringify(manifest, null, 2) + "\n" });
+  // Vite removes empty CSS proxy chunks during generateBundle. A single missing URL
+  // rejects the entire offline install, so collect the final bundle after that pass.
+  generateBundle: {
+    order: "post" as const,
+    handler(_: unknown, bundle: Record<string, unknown>) {
+      if (!webBase) return;
+      const sw = renderServiceWorker(readFileSync(here("./sw.js"), "utf8"), webBase, bundle as Record<string, BundleItem>);
+      (this as any).emitFile({ type: "asset", fileName: "sw.js", source: sw });
+      const manifest = {
+        name: "Etude",
+        short_name: "Etude",
+        description: "Practice anything: flashcards that check your answers.",
+        id: `${webBase}/`,
+        start_url: `${webBase}/`,
+        scope: `${webBase}/`,
+        display: "standalone",
+        background_color: "#000000",
+        theme_color: "#000000",
+        icons: [
+          { src: `${webBase}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" },
+          { src: `${webBase}/icon-512.png`, sizes: "512x512", type: "image/png", purpose: "any" },
+        ],
+      };
+      (this as any).emitFile({ type: "asset", fileName: "app.webmanifest", source: JSON.stringify(manifest, null, 2) + "\n" });
+    },
   },
 };
 
@@ -67,7 +200,7 @@ const appCsp = {
   apply: "build" as const,
   transformIndexHtml(html: string, ctx: { filename: string }) {
     if (!/[\\/]index\.html$/.test(ctx.filename)) return html;
-    const src = webBase ? `${webBase}/csp-boot.js` : "./csp-boot.js";
+    const src = `${webBase}/csp-boot.js`;
     return html.replace(/<meta charset="UTF-8" \/>\n/, (m) => `${m}    <script src="${src}"></script>\n`);
   },
   generateBundle() {
@@ -89,11 +222,12 @@ const editorKit = {
 
 export default defineConfig({
   root: here("."),
-  base: webBase ? `${webBase}/` : "./",
-  plugins: [excalidrawLocalFonts(), scanWebApp, react(), tailwindcss(), webEdition, appCsp, editorKit],
+  base: `${webBase}/`,
+  plugins: [excalidrawLocalFonts(), scanWebApp, omitTerminal, react(), tailwindcss(), webEdition, appCsp, editorKit],
   publicDir: here("../../web/public"),
   resolve: {
     alias: [
+      { find: /^(?:@\/components\/terminal-host|\.\/(?:routes-)?terminal\.ts)$/, replacement: here("./shims/terminal.ts") },
       { find: /^@\//, replacement: here("../../web/src") + "/" },
       { find: /^node:fs$/, replacement: here("./shims/fs.ts") },
       { find: /^node:fs\/promises$/, replacement: here("./shims/fs-promises.ts") },
@@ -110,7 +244,7 @@ export default defineConfig({
   },
   // Vite swaps a bare `process.env` for `{}`, so the core's `process.env[name]` (API keys, see
   // worker-core.ts) would always be empty. Point it at the object shims/globals.ts creates instead.
-  define: { "process.env": "globalThis.process.env", "process.env.NODE_ENV": JSON.stringify("production"), "import.meta.env.VITE_APP_BASE": JSON.stringify(webBase) },
+  define: { __ETUDE_BROWSER__: "true", "process.env": "globalThis.process.env", "process.env.NODE_ENV": JSON.stringify("production"), "import.meta.env.VITE_APP_BASE": JSON.stringify(webBase) },
   worker: { format: "es" },
   optimizeDeps: { exclude: ["@sqlite.org/sqlite-wasm"] },
   server: { fs: { allow: [here("../..")] }, headers: { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" } },
@@ -119,6 +253,27 @@ export default defineConfig({
     emptyOutDir: true,
     target: "es2022",
     chunkSizeWarningLimit: 4000,
-    rollupOptions: { input: webBase ? { index: here("./index.html") } : { index: here("./index.html"), harness: here("./harness.html") } },
+    rolldownOptions: {
+      // Make the dynamic app entry eligible for $initial grouping without importing it before storage is ready.
+      input: {
+        index: here("./index.html"),
+        main: here("../../web/src/main.tsx"),
+        ...(!webBase && { harness: here("./harness.html") }),
+      },
+      output: {
+        codeSplitting: {
+          groups: [
+            // Capture the bootstrap's static dependencies (Capacitor, transport and preload helper) first.
+            {
+              name: "bootstrap",
+              tags: ["$initial"],
+              test: /[\\/]src[\\/]browser[\\/](?:client|android-documents|native-shell|storage-check)\.ts$|vite[\\/](?:preload-helper|modulepreload-polyfill)/,
+              priority: 50,
+            },
+            ...appChunkGroups,
+          ],
+        },
+      },
+    },
   },
 });

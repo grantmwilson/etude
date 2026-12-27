@@ -1,12 +1,13 @@
+import { Action, ChoiceContent, ChoiceTrigger, SearchField, PageTitle } from "@/components/ui/workspace";
 import { currentLocale, fmtHour, fmtPercent, t as tr, useI18n } from "@/lib/i18n";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Bug, ChevronLeft, ChevronRight, Clock, Database, Globe, Info, Keyboard, Lightbulb, Loader2, Mail, MessageSquareCheck, Palette, Puzzle, RotateCcw, Save, Search, Shield, UserRound, X } from "lucide-react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { BookOpen, Bug, ChevronLeft, ChevronRight, Clock, Cloud, Database, Globe, Info, Keyboard, Lightbulb, Loader2, Mail, MessageSquareCheck, Palette, Puzzle, RotateCcw, Save, Shield } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectItem, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { StepsInput } from "@/components/deck-steps-input";
-import { MyAvatar } from "@/components/avatar";
+import "./settings.css";
 import { ProfileHeader } from "@/components/profile-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, peekSettings } from "@/lib/api";
@@ -15,41 +16,41 @@ import { UpdateSettingsRow } from "@/components/update-bar";
 import { Logo, Wordmark } from "@/components/logo";
 import { cn } from "@/lib/utils";
 import { serverless } from "@/lib/native";
-import { ONBOARDING_EVENT } from "@/components/onboarding";
+import { settingsChanges } from "@/components/settings-changes";
 import { AiSection } from "@/components/settings-ai";
 import { AppearanceSection } from "@/components/settings-appearance";
 import { DataSection } from "@/components/settings-data";
 import { CleanupSection } from "@/components/settings-cleanup";
 import { ShortcutsSection } from "@/components/settings-shortcuts";
 import { SyncSection } from "@/components/settings-sync";
-import { ACCOUNT_EVENT, AccountSection } from "@/components/settings-account";
+import { ACCOUNT_EVENT } from "@/components/settings-account";
 import { STOREKIT_EVENT } from "@/lib/storekit";
 import { DesktopSection } from "@/components/settings-desktop";
 import { ActivitySection, HiddenAuthorsSection, PrivacySection } from "@/components/settings-privacy";
 import { PluginsSection } from "@/components/settings-plugins";
 import { canShowPurchases, desktopApp, isNativeApp } from "@/lib/platform";
 import { isPhone, usePhone } from "@/lib/device";
-import { useLocation } from "@/lib/router";
+import { useLocation, ReplaceRouteContext } from "@/lib/router";
 import { account, openMail, peekAccountStatus, type AccountStatus } from "@/lib/account";
 import { CONTACT_EMAIL, contactMail } from "@/lib/contact";
 import { openFeedback } from "@/components/feedback-dialog";
 import { currentTheme, THEME_EVENT } from "@/lib/theme";
 import { themeLabel } from "@/lib/theme-label";
-import { BigSwitch, Block, Disclosure, Group, NumberField, REVEAL_EVENT, SettingsPageContext, rich, translateSettingsError } from "@/components/settings-ui";
-import { draftOf, matchPreset, normalize, validate, type SettingsDraft, type SettingsResponse } from "@/components/settings-model";
+import { BigSwitch, Block, Card, Disclosure, Group, NumberField, REVEAL_EVENT, SettingsPageContext, rich, translateSettingsError } from "@/components/settings-ui";
+import { draftOf, matchPreset, type SettingsDraft, type SettingsResponse } from "@/components/settings-model";
 
 // Desktop shows every section on one scrolling page with a table of contents; iPad (or a narrow window) shows
 // a section list beside one section; a phone shows the list, and a tap opens the section on its own page.
 type Mode = "page" | "split" | "phone";
 
 const ALL_GROUPS = [
-  { id: "account", label: "Account & Sync", icon: UserRound },
   { id: "study", label: "Study", icon: Clock },
-  { id: "ai", label: "AI grading", icon: MessageSquareCheck },
   { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "account", label: "Account & Sync", icon: Cloud },
+  { id: "privacy", label: "Privacy", icon: Shield },
+  { id: "ai", label: "AI tools", icon: MessageSquareCheck },
   { id: "plugins", label: "Plugins", icon: Puzzle },
   { id: "data", label: "Data", icon: Database },
-  { id: "privacy", label: "Privacy", icon: Shield },
   { id: "keys", label: "Keyboard", icon: Keyboard },
   { id: "about", label: "About", icon: Info },
 ] as const;
@@ -57,16 +58,22 @@ const GROUPS = ALL_GROUPS.filter((g) => g.id !== "plugins" || !isNativeApp());
 type GroupId = (typeof ALL_GROUPS)[number]["id"];
 const isGroup = (id: string): id is GroupId => GROUPS.some((g) => g.id === id);
 const groupLabel = (id: GroupId) => tr(`settings.section.${id}`);
+const groupIndex = (id: GroupId) => GROUPS.findIndex((g) => g.id === id);
 
-/** Old anchors (/settings#sync from first-run setup) and the inner sections they point at. */
-const ANCHOR_GROUP: Record<string, GroupId> = { sync: "account", account: "account", "ai-agents": "ai", cleanup: "data", desktop: "about" };
+// Approximate desktop body heights, only while offscreen. Keep all headings in
+// the document so the scroll spy and scrollbar still span the whole page.
+const DEFERRED_HEIGHT: Partial<Record<GroupId, string>> = { appearance: "160rem", ai: "90rem", keys: "155rem" };
+
+/** Deep links to controls inside a section. */
+const ANCHOR_GROUP: Record<string, GroupId> = { profile: "account", sync: "account", navigation: "appearance", "ai-agents": "ai", cleanup: "data", desktop: "about" };
 
 /** What search knows: [section, row title as shown, extra words]. A row inside a fold names the fold. */
 const INDEX: { g: GroupId; label: string; words: string; fold?: string }[] = [
-  { g: "account", label: "Sync", words: "sync now synced encrypted devices storage plan subscription billing server folder" },
+  { g: "account", label: "Sync", words: "sync now synced encrypted devices storage plan subscription billing", fold: "signin" },
+  { g: "account", label: "Other sync options", words: "sync folder server self-hosted", fold: "other-sync" },
   { g: "account", label: "Your picture", words: "picture avatar photo profile emoji character face initial name" },
   { g: "account", label: "Banner", words: "banner cover header background profile image" },
-  { g: "account", label: "Sign in or create an account", words: "account email login sign in code" },
+  { g: "account", label: "Sign in or create an account", words: "account email login sign in code recovery", fold: "signin" },
   { g: "account", label: "Passkeys", words: "passkey fingerprint face touch id login" },
   { g: "account", label: "Devices", words: "device iphone mac sign out" },
   { g: "account", label: "Your data", words: "download export delete account gdpr" },
@@ -104,6 +111,7 @@ const INDEX: { g: GroupId; label: string; words: string; fold?: string }[] = [
   { g: "ai", label: "Decision model", words: "decision verdict model url timeout endpoint advanced", fold: "ai-endpoints" },
   { g: "ai", label: "Feedback model", words: "feedback model url timeout temperature endpoint advanced", fold: "ai-endpoints" },
   { g: "ai", label: "Vision model", words: "vision drawings images endpoint advanced", fold: "ai-endpoints" },
+  { g: "appearance", label: "Customize navigation", words: "compact menu sidebar workspace layout home more" },
   { g: "appearance", label: "Theme", words: "theme dark light mode system night snow paper midnight colour color" },
   { g: "appearance", label: "Accent color", words: "accent color colour highlight primary button tint brand" },
   { g: "appearance", label: "Sounds", words: "sound audio pop chime todo to-do tick check mute quiet" },
@@ -128,7 +136,6 @@ const INDEX: { g: GroupId; label: string; words: string; fold?: string }[] = [
   { g: "keys", label: "Anywhere", words: "shortcuts keyboard ask search sidebar keys" },
   { g: "about", label: "Etude", words: "version update check new about" },
   { g: "about", label: "Contact us", words: "contact email support help hello problem question feedback report" },
-  { g: "about", label: "First-run setup", words: "setup onboarding first run again" },
   { g: "about", label: "The etude command", words: "cli terminal command line agents" },
   { g: "about", label: "Use with an AI agent", words: "mcp claude code codex cursor agent ai assistant notes" },
   { g: "about", label: "Logs", words: "logs debug problem report" },
@@ -136,8 +143,10 @@ const INDEX: { g: GroupId; label: string; words: string; fold?: string }[] = [
 
 const SEARCH_LABEL_KEYS: Record<string, string> = {
   "Sync": "settings.search.8d261a372f",
-  "Your picture": "settings.search.11baa9014b",
-  "Banner": "settings.search.b7f4d98f98",
+  "Other sync options": "settings.page.otherSync",
+  "Customize navigation": "settings.page.navigation",
+  "Your picture": "settings.profile.avatar.dialogTitle",
+  "Banner": "settings.profile.changeBanner",
   "Sign in or create an account": "settings.search.f2fe3e7a3a",
   "Passkeys": "settings.search.c87ccdb428",
   "Devices": "settings.search.4ba5121d4d",
@@ -200,7 +209,6 @@ const SEARCH_LABEL_KEYS: Record<string, string> = {
   "Anywhere": "settings.search.911b14a9b9",
   "Etude": "settings.search.6ae937e431",
   "Contact us": "settings.search.47aaf31b83",
-  "First-run setup": "settings.search.10135ebf30",
   "The etude command": "settings.search.2a4a8d31bc",
   "Use with an AI agent": "settings.search.9652df5511",
   "Logs": "settings.search.ea2100dc89",
@@ -211,8 +219,7 @@ function searchHits(q: string) {
   const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!w.length) return [];
   return INDEX.filter((e) => desktopApp() || !["The etude command", "Use with an AI agent", "Logs"].includes(e.label))
-    // Notes isn't on phones yet, nor its file editor's keys or desktop sidebar shortcuts. Plugins are desktop and web only.
-    .filter((e) => !isPhone() || (e.label !== "Vim keys" && e.label !== "Notes files" && e.label !== "Anywhere"))
+    .filter((e) => !isPhone() || !["Vim keys", "Notes files", "Anywhere", "Customize navigation"].includes(e.label))
     .filter((e) => !isNativeApp() || e.g !== "plugins")
     .filter((e) => canShowPurchases() || e.label !== "Selling decks")
     .filter((e) => {
@@ -245,7 +252,7 @@ const ABOUT_LINKS = [
 ];
 
 const hour12 = (h: number) => h === 0 ? tr("settings.page.midnight") : h === 12 ? tr("settings.page.noon") : currentLocale() === "en" ? `${h < 12 ? h : h - 12} ${h < 12 ? "am" : "pm"}` : fmtHour(h);
-const PRESET_NAME = { etude: "Etude AI", openrouter: "OpenRouter", openai: "OpenAI", chatgpt: "your ChatGPT plan", local: "a model on this computer" } as const;
+
 
 function useMode(ref: React.RefObject<HTMLElement | null>): Mode {
   // A phone gets the list → section flow; a desktop at any width gets the split or, with room, the one page.
@@ -273,21 +280,33 @@ function land(el: Element | null, smooth = true) {
   row.classList.add("settings-flash");
 }
 
+
 /** Search hits that live in the profile header rather than in a section. */
 const PROFILE_HITS = new Set(["Your picture", "Banner"]);
 
-function findRow(g: GroupId, label: string): Element | null {
-  const root = document.querySelector(`[data-group="${g}"]`);
+function findRow(page: HTMLElement | null, g: GroupId, label: string): Element | null {
+  const root = page?.querySelector(`[data-group="${g}"]`);
   if (!root) return null;
+  if (g === "appearance" && label === searchLabel("Customize navigation")) return root.querySelector("#navigation") ?? root;
   const want = label.toLowerCase();
-  // The picture and banner rows live in the profile header at the top of the page.
-  const head = g === "account" ? [...document.querySelectorAll("[data-profile-header] [data-settings-title]")] : [];
-  const titles = [...head, ...root.querySelectorAll("[data-settings-title], [data-settings-section]")];
+  const titles = [...root.querySelectorAll("[data-settings-title], [data-settings-section]")];
   return (
     titles.find((t) => (t.getAttribute("aria-label") ?? t.textContent ?? "").trim().toLowerCase() === want) ??
     titles.find((t) => (t.getAttribute("aria-label") ?? t.textContent ?? "").trim().toLowerCase().startsWith(want)) ??
     root
   );
+}
+
+// Keep edits made while waiting for a read or save, but take untouched fields from the server.
+function mergeSettingsDraft(fresh: SettingsResponse, baseline: SettingsDraft | null, current: SettingsDraft | null) {
+  const next = draftOf(fresh);
+  if (!current || !baseline) return next;
+  for (const key of Object.keys(next) as (keyof SettingsDraft)[]) {
+    if (JSON.stringify(current[key]) !== JSON.stringify(baseline[key])) {
+      Object.assign(next, { [key]: current[key] });
+    }
+  }
+  return next;
 }
 
 export function SettingsPage() {
@@ -302,26 +321,56 @@ export function SettingsPage() {
   const themeName = themeLabel(theme, tr);
   const rootRef = useRef<HTMLDivElement>(null);
   const mode = useMode(rootRef);
-  const { hash } = useLocation();
+  const { hash, params } = useLocation();
+  const replaceInPane = useContext(ReplaceRouteContext);
   const initial = safeDecodeURIComponent(hash.slice(1));
-  const initialGroup: GroupId | null = isGroup(initial) ? initial : ANCHOR_GROUP[initial] ?? null;
+  const initialGroup: GroupId | null = isGroup(initial) ? initial : Object.hasOwn(ANCHOR_GROUP, initial) ? ANCHOR_GROUP[initial] : null;
+  const localJump = useRef<GroupId | null>(null);
+  // Opening Account in the list is exploratory; a sign-in link is an explicit request.
+  const directAccount = initialGroup === "account" && (replaceInPane ? localJump.current !== "account" : history.state?.settings !== "account");
   // The section shown in split and phone mode (null on a phone: the list), and the one under the TOC on desktop.
   const [active, setActive] = useState<GroupId | null>(initialGroup);
-  const [spy, setSpy] = useState<GroupId>(initialGroup ?? "account");
+  const [spy, setSpy] = useState<GroupId>(initialGroup ?? "study");
   const [q, setQ] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const dirtyRef = useRef(false);
+  const loadVersion = useRef(0);
+
+  // Mount through the destination, never back out: earlier sections must have
+  // their real heights before a jump, and visited editors keep their drafts.
+  const [through, setThrough] = useState(() => groupIndex(initialGroup ?? "study"));
+  const defer = mode === "page" && typeof IntersectionObserver !== "undefined";
+  const ready = !!saved && !!draft;
+  useEffect(() => {
+    if (!ready || !defer) return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const id = entry.target.getAttribute("data-group");
+        if (id && isGroup(id)) setThrough((prev) => Math.max(prev, groupIndex(id)));
+      }
+    }, { rootMargin: "320px 0px" });
+    rootRef.current?.querySelectorAll("[data-deferred]").forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [ready, defer, through]);
+
+  // Native focus traversal, scrollIntoView and fold listeners need the DOM
+  // before the initiating event returns, not on the next observer delivery.
+  const mountThrough = (index: number) => {
+    if (defer && through < index) flushSync(() => setThrough((prev) => Math.max(prev, index)));
+  };
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
       const s = (await api.settings({ fresh: true })) as SettingsResponse;
+      if (version !== loadVersion.current) return;
       setSaved(s);
-      if (!dirtyRef.current) setDraft(draftOf(s));
+      setDraft((current) => mergeSettingsDraft(s, initialSettings && draftOf(initialSettings), current));
       setLoadError(null);
     } catch (e) {
-      if (!peekSettings()) setLoadError((e as Error).message);
+      if (version === loadVersion.current && !initialSettings) setLoadError((e as Error).message);
     }
-  }, []);
+  }, [initialSettings]);
   useEffect(() => {
     load();
   }, [load]);
@@ -344,31 +393,31 @@ export function SettingsPage() {
     return () => window.removeEventListener(THEME_EVENT, h);
   }, []);
 
-  const errors = useMemo(() => (draft ? validate(draft) : {}), [draft]);
-  const dirty = !!saved && !!draft && JSON.stringify(normalize(draft)) !== JSON.stringify(normalize(draftOf(saved)));
-  dirtyRef.current = dirty;
-  const invalid = Object.keys(errors).length > 0;
+  const changes = useMemo(() => saved && draft ? settingsChanges(saved, draft) : null, [saved, draft]);
+  const { dirty = false, invalid = false, studyOnly = false, errors = {} } = changes ?? {};
 
   const save = useCallback(async () => {
-    if (!draft || !dirty) return;
+    if (!changes || !saved || !draft || !dirty || saving) return;
     if (invalid) {
       toast.error(tr("settings.page.fixHighlighted"));
       return;
     }
+    ++loadVersion.current;
     setSaving(true);
     try {
-      await api.saveSettings(normalize(draft));
+      await api.saveSettings(changes.patch);
       // Reload so key status covers any new variable names.
       const s = (await api.settings()) as SettingsResponse;
       setSaved(s);
-      setDraft(draftOf(s));
-      toast.success(tr("settings.page.saved"));
+      const submitted = studyOnly ? { ...draftOf(saved), ...changes.patch } : draft;
+      setDraft((current) => mergeSettingsDraft(s, submitted, current));
+      toast.success(tr("settings.page.saved"), studyOnly ? { description: tr("settings.page.aiUnsaved") } : undefined);
     } catch (e) {
       toast.error(tr("settings.common.couldNotSave"), { description: (e as Error).message });
     } finally {
       setSaving(false);
     }
-  }, [draft, dirty, invalid]);
+  }, [changes, saved, draft, dirty, invalid, saving, studyOnly]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -384,14 +433,16 @@ export function SettingsPage() {
 
   // A phone opens a section as a new history entry, so the system back gesture returns to the list.
   useEffect(() => {
+    if (replaceInPane) return;
     const h = () => {
       const id = safeDecodeURIComponent(location.hash.slice(1));
-      const g = isGroup(id) ? id : ANCHOR_GROUP[id] ?? null;
+      const g = isGroup(id) ? id : Object.hasOwn(ANCHOR_GROUP, id) ? ANCHOR_GROUP[id] : null;
+      localJump.current = null;
       setActive((cur) => (mode === "phone" ? g : g ?? cur));
     };
     window.addEventListener("popstate", h);
     return () => window.removeEventListener("popstate", h);
-  }, [mode]);
+  }, [mode, replaceInPane]);
 
   // Only step back through history when this page added the entry; a deep link just returns to the list.
   const pushed = useRef(false);
@@ -400,7 +451,10 @@ export function SettingsPage() {
     pushed.current = true;
   };
   const backToList = () => {
-    if (pushed.current && history.state?.settings) {
+    if (replaceInPane) {
+      replaceInPane(`/settings${params.size ? `?${params}` : ""}`);
+      setActive(null);
+    } else if (pushed.current && history.state?.settings) {
       pushed.current = false;
       history.back();
     } else {
@@ -411,13 +465,19 @@ export function SettingsPage() {
 
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandlerRef.current = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || rootRef.current?.closest("[inert], .notes-split.is-multi .note-pane:not(.is-focus)")) return;
+    if (document.querySelector("[role=dialog], [role=alertdialog], [role=menu], dialog[open]")) return;
+    const target = e.target instanceof Element ? e.target : document.activeElement;
+    const typing = !!target?.closest("input, textarea, select, [contenteditable=true], [role=textbox], .cm-editor, iframe");
+    if (typing && !rootRef.current?.contains(target)) return;
+    if (e.key === "Tab" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f")) {
+      mountThrough(GROUPS.length - 1);
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       void save();
       return;
     }
-    const t = e.target as HTMLElement | null;
-    const typing = !!t?.closest?.("input, textarea, select, [contenteditable=true], [role=dialog]");
     if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       searchRef.current?.focus();
@@ -431,17 +491,22 @@ export function SettingsPage() {
     return () => window.removeEventListener("keydown", h);
   }, []);
 
+  const remember = (g: GroupId) => {
+    localJump.current = g;
+    if (replaceInPane) replaceInPane(`/settings${params.size ? `?${params}` : ""}#${g}`);
+    else if (mode === "phone") push(g);
+    else history.replaceState({ settings: g }, "", `#${g}`);
+    mountThrough(groupIndex(g));
+  };
   const open = (g: GroupId) => {
     setQ("");
+    remember(g);
     if (mode === "page") {
       setSpy(g);
-      history.replaceState(null, "", `#${g}`);
       jumping.current = window.setTimeout(() => (jumping.current = null), 900);
-      document.querySelector(`[data-group="${g}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      rootRef.current?.querySelector(`[data-group="${g}"]`)?.scrollIntoView({ block: "start" });
       return;
     }
-    if (mode === "phone") push(g);
-    else history.replaceState(null, "", `#${g}`);
     setActive(g);
     setSpy(g);
     window.scrollTo(0, 0);
@@ -451,19 +516,24 @@ export function SettingsPage() {
   const goHit = (h: Hit) => {
     setQ("");
     searchRef.current?.blur();
+    if (PROFILE_HITS.has(h.label)) {
+      if (mode === "phone") setActive(null);
+      requestAnimationFrame(() => land(rootRef.current?.querySelector("[data-profile-header]") ?? null));
+      return;
+    }
+    remember(h.g);
     if (h.fold) window.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: h.fold }));
     if (mode === "page") {
       setSpy(h.g);
       jumping.current = window.setTimeout(() => (jumping.current = null), 900);
-      requestAnimationFrame(() => land(findRow(h.g, searchLabel(h.label))));
+      requestAnimationFrame(() => land(findRow(rootRef.current, h.g, searchLabel(h.label))));
       return;
     }
-    if (mode === "phone" && h.g === "account" && PROFILE_HITS.has(h.label)) {
-      if (active) backToList();
-      window.setTimeout(() => land(findRow(h.g, searchLabel(h.label)), false), 80);
+
+    if (active === h.g) {
+      requestAnimationFrame(() => land(findRow(rootRef.current, h.g, searchLabel(h.label)), false));
       return;
     }
-    if (mode === "phone" && active !== h.g) push(h.g);
     pending.current = h;
     setActive(h.g);
     setSpy(h.g);
@@ -474,7 +544,7 @@ export function SettingsPage() {
     if (!h || active !== h.g) return;
     pending.current = null;
     if (h.fold) window.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: h.fold }));
-    const t = window.setTimeout(() => land(findRow(h.g, searchLabel(h.label)), false), 60);
+    const t = window.setTimeout(() => land(findRow(rootRef.current, h.g, searchLabel(h.label)), false), 60);
     return () => window.clearTimeout(t);
   }, [active]);
 
@@ -486,7 +556,7 @@ export function SettingsPage() {
       if (jumping.current) return;
       let cur: GroupId = GROUPS[0].id;
       for (const g of GROUPS) {
-        const el = document.querySelector(`[data-group="${g.id}"]`);
+        const el = rootRef.current?.querySelector(`[data-group="${g.id}"]`);
         if (el && el.getBoundingClientRect().top <= 180) cur = g.id;
       }
       if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = GROUPS[GROUPS.length - 1].id;
@@ -500,42 +570,50 @@ export function SettingsPage() {
   // /settings#sync or /settings#ai-agents: open that section and scroll to it once rendered. Sections above it load on
   // their own and push it down, so follow it until the page settles or the user scrolls.
   useEffect(() => {
-    if (!initial) return;
-    if (initialGroup) {
-      setActive(initialGroup);
-      setSpy(initialGroup);
-    }
+    // A click/search already positions the row. A reload of the same URL still
+    // needs to restore the section, even when history.state survived the reload.
+    if (!initialGroup || localJump.current === initial) return;
+    localJump.current = null;
+    setActive(initialGroup);
+    setSpy(initialGroup);
+    if (mode === "page") setThrough((prev) => Math.max(prev, groupIndex(initialGroup)));
     if (!saved) return;
     let userScrolled = false;
     const stop = () => (userScrolled = true);
+    window.addEventListener("pointerdown", stop, { passive: true, once: true });
+    window.addEventListener("keydown", stop, { once: true });
     window.addEventListener("wheel", stop, { passive: true, once: true });
     window.addEventListener("touchmove", stop, { passive: true, once: true });
     const go = () => {
       if (userScrolled) return;
-      const el = isGroup(initial) ? document.querySelector(`[data-group="${initial}"]`) : document.getElementById(initial);
-      if (!el) return;
-      if (mode === "page" || !isGroup(initial)) el.scrollIntoView({ block: "start" });
+      const group = rootRef.current?.querySelector(`[data-group="${initialGroup}"]`);
+      // When the assistant is off its agent editor is absent. Land on the AI
+      // switches instead, without implicitly enabling anything.
+      const el = isGroup(initial) ? group : group?.querySelector(`#${CSS.escape(initial)}`) ?? group;
+      if (mode === "page" || !isGroup(initial)) el?.scrollIntoView({ block: "start" });
     };
     const timers = [0, 250, 600, 1200, 2000].map((ms) => window.setTimeout(go, ms));
     return () => {
       timers.forEach(clearTimeout);
+      window.removeEventListener("pointerdown", stop);
+      window.removeEventListener("keydown", stop);
       window.removeEventListener("wheel", stop);
       window.removeEventListener("touchmove", stop);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved, initial]);
+  }, [!!saved, initial, mode]);
 
-  // Saved settings can't be invalid, so errors only show once something was edited.
+  // Older providers can be incomplete. Only flag errors in edits being saved.
   const shown = dirty ? errors : {};
 
   if (!saved || !draft) {
     return (
-      <div ref={rootRef} className="mx-auto w-full max-w-[1140px] px-5 py-10 phone:pt-[calc(1.25rem+env(safe-area-inset-top))] sm:px-8 lg:px-12">
-        <h1 className="score-serif score-display mb-6 text-[2rem] leading-[1.1] text-foreground">{tr("settings.page.settings_74a883")}</h1>
+      <div ref={rootRef} className="mx-auto w-full max-w-[1140px] px-5 pb-10 ui-page sm:px-8 lg:px-12">
+        <PageTitle className="mb-6">{tr("settings.page.settings_74a883")}</PageTitle>
         {loadError ? (
           <div className="rounded-[14px] p-6 text-sm ring-1 ring-destructive/40 ring-inset">
             <p className="text-destructive">{tr("settings.page.loadError", { error: loadError })}</p>
-            <Button variant="outline" size="sm" className="mt-4" onClick={load}>{tr("settings.page.try_again_d8b839")}</Button>
+            <Action variant="outline" className="mt-4" onClick={load}>{tr("settings.page.try_again_d8b839")}</Action>
           </div>
         ) : (
           <div className="flex flex-col gap-4">
@@ -551,13 +629,14 @@ export function SettingsPage() {
   const signedIn = !!acct?.signedIn && !!acct.me;
   const email = acct?.me?.email ?? acct?.email ?? null;
   const preset = matchPreset(draft.ai, saved.defaults?.ai);
+  const gradingOff = draft.ai.gradingEnabled === false || !draft.ai.feedback;
   const day = draft.dayStartHour;
   const dayOk = typeof day === "number" && Number.isInteger(day) && day >= 0 && day <= 23;
 
   const intro: Record<GroupId, React.ReactNode> = {
-    account: signedIn ? tr("settings.page.introAccountSignedIn") : rich(tr("settings.page.introAccountSignedOut")),
+    account: null,
     study: dayOk ? rich(tr(day > 0 && day < 7 ? "settings.page.introStudyEarly" : "settings.page.introStudy", { hour: hour12(day) })) : tr("settings.page.introStudyDefault"),
-    ai: !draft.ai.feedback ? rich(tr("settings.page.introAiOff")) : preset ? rich(tr("settings.page.introAiPreset", { provider: tr(`settings.page.provider.${preset}`) })) : tr("settings.page.introAiCustom"),
+    ai: gradingOff ? rich(tr("settings.page.introAiOff")) : preset ? rich(tr("settings.page.introAiPreset", { provider: tr(`settings.page.provider.${preset}`) })) : tr("settings.page.introAiCustom"),
     appearance: rich(tr("settings.page.introAppearance", { theme: themeName })),
     plugins: tr("settings.page.introPlugins"),
     data: tr(serverless() ? "settings.page.introDataBrowser" : "settings.page.introDataLocal"),
@@ -567,9 +646,9 @@ export function SettingsPage() {
   };
 
   const summary: Record<GroupId, string> = {
-    account: signedIn ? email ?? tr("settings.page.signedIn") : tr("settings.page.notSignedIn"),
+    account: signedIn ? email ?? tr("settings.page.signedIn") : tr("settings.page.accountSummary"),
     study: dayOk ? tr("settings.page.dayStarts", { hour: hour12(day) }) : tr("settings.page.dayStartSummary"),
-    ai: !draft.ai.feedback ? tr("settings.common.off") : preset ? tr(`settings.page.providerSummary.${preset}`) : tr("settings.page.customSetup"),
+    ai: gradingOff ? tr(draft.ai.assistantEnabled !== false ? "shell.nav.agents" : "settings.common.off") : preset ? tr(`settings.page.providerSummary.${preset}`) : tr("settings.page.customSetup"),
     appearance: themeName,
     plugins: tr("settings.page.pluginsSummary"),
     data: tr("settings.page.dataSummary"),
@@ -578,14 +657,13 @@ export function SettingsPage() {
     about: tr("settings.page.version", { version: saved.version ?? "" }).trim(),
   };
 
-  const body = (g: GroupId) => {
+  const body = (g: GroupId, deferred: boolean) => {
+    if (deferred && g !== "appearance") return null;
     switch (g) {
       case "account":
         return (
           <SettingsPageContext.Provider value="account-sync">
-            {signedIn
-              ? [<SyncSection key="sync" />, <AccountSection key="account" />]
-              : [<AccountSection key="account" />, <SyncSection key="sync" />]}
+            <SyncSection direct={directAccount} />
           </SettingsPageContext.Provider>
         );
       case "study":
@@ -720,7 +798,7 @@ export function SettingsPage() {
                 }
               />
             </Group>
-            <Disclosure id="study-defaults" title={tr("settings.page.studyDefaultsDisclosure")}>
+            <Disclosure id="study-defaults" open={!!(shown.desiredRetention || shown.leechThreshold || shown.maxAnswerSeconds)} title={tr("settings.page.studyDefaultsDisclosure")}>
               <Group title={tr("settings.page.studyDefaultsFsrsGroup")} note={tr("settings.page.studyDefaultsNote")}>
                 <Block
                   title={tr("decks.options.label.desiredRetention")}
@@ -773,13 +851,13 @@ export function SettingsPage() {
                   stackAside
                   aside={
                     <Select value={draft.newOrder} onValueChange={(v) => setDraft({ ...draft, newOrder: v as SettingsDraft["newOrder"] })}>
-                      <SelectTrigger className="phone:h-10 h-9 w-full sm:w-56" aria-label={tr("decks.options.label.newOrder")}><SelectValue /></SelectTrigger>
-                      <SelectContent align="end">
+                      <ChoiceTrigger className="w-full sm:w-56" aria-label={tr("decks.options.label.newOrder")}><SelectValue /></ChoiceTrigger>
+                      <ChoiceContent align="end">
                         <SelectItem value="added">{tr("decks.options.newOrderAdded")}</SelectItem>
                         <SelectItem value="added-desc">{tr("decks.options.newOrderNewest")}</SelectItem>
                         <SelectItem value="deck">{tr("decks.options.newOrderDeck")}</SelectItem>
                         <SelectItem value="random">{tr("decks.options.orderRandom")}</SelectItem>
-                      </SelectContent>
+                      </ChoiceContent>
                     </Select>
                   }
                 />
@@ -789,13 +867,13 @@ export function SettingsPage() {
                   stackAside
                   aside={
                     <Select value={draft.reviewOrder} onValueChange={(v) => setDraft({ ...draft, reviewOrder: v as SettingsDraft["reviewOrder"] })}>
-                      <SelectTrigger className="phone:h-10 h-9 w-full sm:w-56" aria-label={tr("decks.options.label.reviewOrder")}><SelectValue /></SelectTrigger>
-                      <SelectContent align="end">
+                      <ChoiceTrigger className="w-full sm:w-56" aria-label={tr("decks.options.label.reviewOrder")}><SelectValue /></ChoiceTrigger>
+                      <ChoiceContent align="end">
                         <SelectItem value="due">{tr("decks.options.reviewOrderDue")}</SelectItem>
                         <SelectItem value="retrievability">{tr("decks.options.reviewOrderWeakest")}</SelectItem>
                         <SelectItem value="retrievability-desc">{tr("decks.options.reviewOrderStrongest")}</SelectItem>
                         <SelectItem value="random">{tr("decks.options.orderRandom")}</SelectItem>
-                      </SelectContent>
+                      </ChoiceContent>
                     </Select>
                   }
                 />
@@ -805,12 +883,12 @@ export function SettingsPage() {
                   stackAside
                   aside={
                     <Select value={draft.newMix} onValueChange={(v) => setDraft({ ...draft, newMix: v as SettingsDraft["newMix"] })}>
-                      <SelectTrigger className="phone:h-10 h-9 w-full sm:w-56" aria-label={tr("decks.options.label.newMix")}><SelectValue /></SelectTrigger>
-                      <SelectContent align="end">
+                      <ChoiceTrigger className="w-full sm:w-56" aria-label={tr("decks.options.label.newMix")}><SelectValue /></ChoiceTrigger>
+                      <ChoiceContent align="end">
                         <SelectItem value="mix">{tr("decks.options.newMixSpread")}</SelectItem>
                         <SelectItem value="first">{tr("decks.options.newMixFirst")}</SelectItem>
                         <SelectItem value="last">{tr("decks.options.newMixLast")}</SelectItem>
-                      </SelectContent>
+                      </ChoiceContent>
                     </Select>
                   }
                 />
@@ -861,11 +939,11 @@ export function SettingsPage() {
                   stackAside
                   aside={
                     <Select value={draft.leechAction} onValueChange={(v) => setDraft({ ...draft, leechAction: v as SettingsDraft["leechAction"] })}>
-                      <SelectTrigger className="phone:h-10 h-9 w-full sm:w-56" aria-label={tr("decks.options.label.leechAction")}><SelectValue /></SelectTrigger>
-                      <SelectContent align="end">
+                      <ChoiceTrigger className="w-full sm:w-56" aria-label={tr("decks.options.label.leechAction")}><SelectValue /></ChoiceTrigger>
+                      <ChoiceContent align="end">
                         <SelectItem value="tag">{tr("decks.options.leechActionTag")}</SelectItem>
                         <SelectItem value="suspend">{tr("decks.options.leechActionSuspend")}</SelectItem>
-                      </SelectContent>
+                      </ChoiceContent>
                     </Select>
                   }
                 />
@@ -908,10 +986,15 @@ export function SettingsPage() {
             saved={saved}
             errors={shown}
             onChange={(ai) => setDraft({ ...draft, ai })}
+            onConnected={() => {
+              // The connection is already saved. Keep unsaved grading and study edits in the draft.
+              setSaved((s) => s && { ...s, ai: { ...s.ai, assistantEnabled: true } });
+              setDraft((d) => d && { ...d, ai: { ...d.ai, assistantEnabled: true } });
+            }}
           />
         );
       case "appearance":
-        return <AppearanceSection />;
+        return <AppearanceSection deferred={deferred} />;
       case "plugins":
         return <PluginsSection />;
       case "data":
@@ -975,28 +1058,18 @@ export function SettingsPage() {
                 stackAside
                 aside={
                   <div className="flex gap-2" data-feedback-buttons>
-                    <Button variant="outline" size="sm" className="phone:h-10 h-8 gap-1.5" onClick={() => openFeedback({ kind: "bug", screen: "settings" })}>
+                    <Action variant="outline" onClick={() => openFeedback({ kind: "bug", screen: "settings" })}>
                       <Bug className="size-4" />
                       {tr("feedback.reportBug")}
-                    </Button>
-                    <Button variant="outline" size="sm" className="phone:h-10 h-8 gap-1.5" onClick={() => openFeedback({ kind: "idea", screen: "settings" })}>
+                    </Action>
+                    <Action variant="outline" onClick={() => openFeedback({ kind: "idea", screen: "settings" })}>
                       <Lightbulb className="size-4" />
                       {tr("feedback.suggestIdea")}
-                    </Button>
+                    </Action>
                   </div>
                 }
               />
-              <Block
-                title={tr("settings.page.first_run_setup_10135e")}
-                description={tr("settings.page.firstRunDescription")}
-                stackAside
-                aside={
-                  <Button variant="outline" size="sm" className="phone:h-10 gap-1.5 h-8" onClick={() => window.dispatchEvent(new Event(ONBOARDING_EVENT))}>
-                    <RotateCcw className="size-4" />
-                    {tr("settings.page.runSetupAgain")}
-                  </Button>
-                }
-              />
+
             </Group>
             <DesktopSection />
           </>
@@ -1005,52 +1078,48 @@ export function SettingsPage() {
   };
 
   const sectionView = (g: GroupId, headingLevel: "h1" | "h2" = "h2") => {
-    const H = headingLevel;
+    const H = headingLevel === "h1" ? PageTitle : "h2";
+    const height = defer && groupIndex(g) > through ? DEFERRED_HEIGHT[g] : undefined;
     return (
-      <section key={g} data-group={g} aria-labelledby={`settings-h-${g}`} className="scroll-mt-6">
-        <H id={`settings-h-${g}`} className={cn("score-serif score-display text-foreground", H === "h1" ? "text-[2rem] leading-[1.1]" : "text-[1.625rem] leading-[1.15] max-lg:text-[1.5rem]")}>
+      <section key={g} data-group={g} data-deferred={height ? "" : undefined} aria-labelledby={`settings-h-${g}`} className="scroll-mt-6">
+        <H id={`settings-h-${g}`} className={headingLevel === "h2" ? "score-serif score-display text-foreground text-[1.625rem] leading-[1.15] max-lg:text-[1.5rem]" : undefined}>
           {groupLabel(g)}
         </H>
-        <p data-settings-intro className="mt-2 mb-6 max-w-[600px] text-[15px] leading-normal text-pretty text-muted-foreground [&_b]:font-semibold [&_b]:text-foreground">
-          {intro[g]}
-        </p>
+        {intro[g] && (
+          <p data-settings-intro className="mt-2 mb-6 max-w-[600px] text-[15px] leading-normal text-pretty text-muted-foreground [&_b]:font-semibold [&_b]:text-foreground">
+            {intro[g]}
+          </p>
+        )}
         <SettingsPageContext.Provider value={g}>
-          <div className="flex flex-col gap-7">{body(g)}</div>
+          <div className="flex flex-col gap-7" style={height ? { height } : undefined}>{body(g, !!height)}</div>
         </SettingsPageContext.Provider>
       </section>
     );
   };
 
   const hits = searchHits(q);
-  const searchBox = (placeholder: string, className?: string, big = false) => (
-    <div className={cn("relative", className)}>
-      <Search className={cn("pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground", big ? "left-4 size-[18px]" : "left-3 size-4")} />
-      <input
-        ref={searchRef}
-        type="search"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && hits[0]) {
-            e.preventDefault();
-            goHit(hits[0]);
-          } else if (e.key === "Escape") {
-            setQ("");
-            (e.target as HTMLInputElement).blur();
-          }
-        }}
-        placeholder={placeholder}
-        aria-label={tr("settings.page.search_settings_255b07")}
-        autoComplete="off"
-        spellCheck={false}
-        className={cn("w-full rounded-full border border-[var(--et-tile-border)] bg-[var(--et-input-bg)] pr-10 pl-10 text-[14.5px] phone:text-[16px] text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-primary/60 [&::-webkit-search-cancel-button]:hidden", big ? "h-12 pl-11 pr-12 text-[15.5px]" : "h-10")}
-      />
-      {q && (
-        <button type="button" aria-label={tr("settings.page.clear_search_3b7ea5")} onClick={() => setQ("")} className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
-          <X className="size-4" />
-        </button>
-      )}
-    </div>
+  const searchBox = (placeholder: string, containerClassName?: string, size?: "roomy") => (
+    <SearchField
+      size={size}
+      containerClassName={containerClassName}
+      ref={searchRef}
+      value={q}
+      onChange={(e) => setQ(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && hits[0]) {
+          e.preventDefault();
+          goHit(hits[0]);
+        } else if (e.key === "Escape") {
+          setQ("");
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      placeholder={placeholder}
+      aria-label={tr("settings.page.search_settings_255b07")}
+      autoComplete="off"
+      spellCheck={false}
+      clear={q ? { label: tr("settings.page.clear_search_3b7ea5"), run: () => setQ("") } : undefined}
+    />
   );
   const results = (
     <div role="listbox" aria-label={tr("settings.page.search_results_e978b0")} data-settings-results className="flex flex-col gap-0.5">
@@ -1084,20 +1153,22 @@ export function SettingsPage() {
     >
       <span className="min-w-0 truncate text-sm">{invalid ? <span className="text-destructive">{tr("settings.page.some_fields_need_fixing_ecc2a1")}</span> : <span className="text-muted-foreground">{tr("settings.page.unsaved_changes_a710c2")}</span>}</span>
       <div className="flex-1" />
-      <Button variant="ghost" size="sm" className="phone:h-10 gap-1.5 h-8" onClick={() => setDraft(draftOf(saved))} tabIndex={dirty ? 0 : -1}>
+      <Action variant="ghost" disabled={saving} onClick={() => setDraft(draftOf(saved))} tabIndex={dirty ? 0 : -1}>
         <RotateCcw className="size-4" />{tr("settings.page.discard")}
-      </Button>
-      <Button size="sm" className="phone:h-10 gap-1.5 h-8" onClick={save} disabled={saving || invalid} tabIndex={dirty ? 0 : -1}>
-        {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}{tr("settings.common.save")} <kbd className="hidden text-[10px] opacity-60 sm:inline">Ctrl S</kbd>
-      </Button>
+      </Action>
+      <Action onClick={save} disabled={saving || invalid} tabIndex={dirty ? 0 : -1}>
+        {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}{tr(studyOnly ? "settings.page.saveStudy" : "settings.common.save")}
+      </Action>
     </div>
   );
+
+  const openSignIn = () => goHit({ g: "account", label: "Sign in or create an account", words: "", fold: "signin" });
 
   if (mode === "phone") {
     return (
       <div ref={rootRef} data-settings-mode="phone">
-        {!active && <ProfileHeader acct={acct} inner="max-w-xl px-5" />}
-        <div className={cn("mx-auto w-full max-w-xl px-5 pb-6", active ? "pt-[calc(1.25rem+env(safe-area-inset-top))]" : "pt-7")}>
+        {!active && <ProfileHeader acct={acct} inner="max-w-xl px-5" onSignIn={openSignIn} />}
+        <div className={cn("mx-auto w-full max-w-xl px-5 pb-6", active ? "ui-page" : "ui-page-after-cover")}>
         {active ? (
           <>
             <button
@@ -1112,17 +1183,14 @@ export function SettingsPage() {
           </>
         ) : (
           <>
-            <h1 className="score-serif score-display mb-4 text-[2rem] leading-[1.1] text-foreground">{tr("settings.page.settings_74a883")}</h1>
+            <PageTitle className="mb-4">{tr("settings.page.settings_74a883")}</PageTitle>
             {searchBox(tr("settings.page.search_settings_255b07"), "mb-3")}
             {q ? (
               <div className="et-glass-popover rounded-[20px] p-1.5">{results}</div>
             ) : (
               <nav aria-label={tr("settings.page.sections_9bae91")} className="flex flex-col gap-[18px]">
                 <PhoneList>
-                  <PhoneRow onClick={() => open("account")} icon={<MyAvatar size={32} initial={signedIn ? (acct?.me?.displayName || email || "").slice(0, 1).toUpperCase() : undefined} className="ring-1 ring-border ring-inset" />} title={signedIn ? acct?.me?.displayName || email || tr("settings.page.account") : groupLabel("account")} sub={signedIn ? (acct?.me?.sync.active ? tr("settings.page.emailSyncOn", { email: email ?? "" }) : email ?? "") : tr("settings.page.notSignedIn")} />
-                </PhoneList>
-                <PhoneList>
-                  {GROUPS.filter((g) => g.id !== "account").map((g) => (
+                  {GROUPS.map((g) => (
                     <PhoneRow key={g.id} onClick={() => open(g.id)} Icon={g.icon} title={groupLabel(g.id)} sub={summary[g.id]} />
                   ))}
                 </PhoneList>
@@ -1140,10 +1208,10 @@ export function SettingsPage() {
     const cur = active ?? spy;
     return (
       <div ref={rootRef} data-settings-mode="split">
-        <ProfileHeader acct={acct} inner="max-w-[1040px] px-8" />
+        <ProfileHeader acct={acct} inner="max-w-[1040px] px-8 max-sm:px-5" onSignIn={openSignIn} />
         {/* A narrow desktop window: the sections become a row of chips above the section, still the desktop layout. */}
-        <div className="@container mx-auto w-full max-w-[1040px] px-8 pt-9 pb-10 max-sm:px-5">
-        <h1 className="score-serif score-display mb-6 text-[2rem] leading-[1.1] text-foreground">{tr("settings.page.settings_74a883")}</h1>
+        <div className="@container mx-auto w-full max-w-[1040px] px-8 ui-page-after-cover pb-10 max-sm:px-5">
+        <PageTitle className="mb-6">{tr("settings.page.settings_74a883")}</PageTitle>
         <div className="grid grid-cols-[200px_minmax(0,1fr)] items-start gap-8 @max-[500px]:grid-cols-1 @max-[500px]:gap-5">
           <nav aria-label={tr("settings.page.sections_9bae91")} className="sticky top-6 flex flex-col gap-0.5 @max-[500px]:static @max-[500px]:flex-row @max-[500px]:flex-wrap @max-[500px]:gap-1">
             {searchBox(tr("settings.page.search"), "mb-3 @max-[500px]:w-full")}
@@ -1178,12 +1246,12 @@ export function SettingsPage() {
 
   return (
     <div ref={rootRef} data-settings-mode="page">
-      <ProfileHeader acct={acct} inner="max-w-[1140px] px-12" />
-      <div className="mx-auto w-full max-w-[1140px] px-12 pt-10 pb-10">
+      <ProfileHeader acct={acct} inner="max-w-[1140px] px-12" onSignIn={openSignIn} />
+      <div className="mx-auto w-full max-w-[1140px] px-12 ui-page-after-cover pb-10">
       <div className="grid grid-cols-[minmax(0,1fr)_180px] items-start gap-x-14">
         <div className="relative mb-11">
-          <h1 className="score-serif score-display mb-5 text-[2rem] leading-[1.1] text-foreground">{tr("settings.page.settings_74a883")}</h1>
-          {searchBox(tr("settings.page.search_settings_255b07"), undefined, true)}
+          <PageTitle className="mb-5">{tr("settings.page.settings_74a883")}</PageTitle>
+          {searchBox(tr("settings.page.search_settings_255b07"), undefined, "roomy")}
           {q && <div className="et-glass-popover absolute top-full right-0 left-0 z-30 mt-2 rounded-[20px] p-1.5">{results}</div>}
         </div>
         <div className="col-start-1 row-start-2 flex min-w-0 flex-col gap-[54px]">
@@ -1215,7 +1283,7 @@ export function SettingsPage() {
 }
 
 function PhoneList({ children }: { children: React.ReactNode }) {
-  return <div className="settings-card overflow-hidden rounded-[24px] border border-[var(--et-tile-border)] bg-[var(--et-tile-bg)]">{children}</div>;
+  return <Card>{children}</Card>;
 }
 
 function PhoneRow({ title, sub, Icon, icon, onClick }: { title: string; sub: string; Icon?: React.ComponentType<{ className?: string; strokeWidth?: number }>; icon?: React.ReactNode; onClick(): void }) {

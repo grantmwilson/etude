@@ -2,10 +2,12 @@
 // the Sync subscription, and the paid Market (catalog, library, selling, review).
 // The device token is kept per install in $ETUDE_HOME/account.json (0600); the collection never holds it.
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EtudeError, type Etude } from "./engine.ts";
 import { DEFAULT_MARKET, installedEntries, installedItemIds, installedItems, installFile, installGone, patchInstall, removeInstalledDeck, type InstalledEntry } from "./market.ts";
+import { telemetryFor } from "./telemetry.ts";
+import { trafficHeaders } from "./traffic.ts";
 import { retryTransient } from "./net-retry.ts";
 
 export const DEFAULT_CLOUD = "https://sync.etude.study";
@@ -115,27 +117,59 @@ export class AccountClient {
     this.e = e;
   }
 
+  private cached: { path: string; mtimeMs: number; size: number; ino: number; value: Saved } | null = null;
   private get file() {
     return join(this.e.home, "account.json");
   }
+  private cloneSaved(s: Saved): Saved {
+    return s.pendingSecond ? { ...s, pendingSecond: { ...s.pendingSecond, methods: [...s.pendingSecond.methods] } } : { ...s };
+  }
+  /** Drops the in-memory file cache (used after out-of-band removal). */
+  clearCache() {
+    this.cached = null;
+  }
   private load(): Saved {
+    const path = this.file;
+    let st: { mtimeMs: number; size: number; ino?: number };
     try {
-      return existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : {};
+      st = statSync(path);
     } catch {
+      this.cached = null;
+      return {};
+    }
+    const ino = st.ino ?? 0;
+    if (this.cached && this.cached.path === path && this.cached.mtimeMs === st.mtimeMs && this.cached.size === st.size && this.cached.ino === ino) {
+      return this.cloneSaved(this.cached.value);
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as Saved;
+      const value = parsed && typeof parsed === "object" ? parsed : {};
+      this.cached = { path, mtimeMs: st.mtimeMs, size: st.size, ino, value };
+      return this.cloneSaved(value);
+    } catch {
+      this.cached = null;
       return {};
     }
   }
   private save(s: Saved) {
     // A sign-in, a sign-out or a new server: an answer already on its way describes the account before it.
     this.statusing = null;
+    this.cached = null;
     mkdirSync(this.e.home, { recursive: true, mode: 0o700 });
+    const serialized = JSON.stringify(s);
     const tmp = `${this.file}.${randomBytes(6).toString("hex")}.tmp`;
     try {
-      writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
+      writeFileSync(tmp, serialized, { mode: 0o600 });
       try {
         chmodSync(tmp, 0o600);
       } catch {}
       renameSync(tmp, this.file);
+      try {
+        const st = statSync(this.file);
+        this.cached = { path: this.file, mtimeMs: st.mtimeMs, size: st.size, ino: st.ino ?? 0, value: JSON.parse(serialized) as Saved };
+      } catch {
+        this.cached = null;
+      }
     } catch (e) {
       rmSync(tmp, { force: true });
       throw e;
@@ -161,7 +195,8 @@ export class AccountClient {
   /** The device token when this install is signed in to `server`. Sync uses it so one sign-in covers both. */
   tokenFor(server: string | undefined): string | undefined {
     const s = this.load();
-    return s.token && server && server.replace(/\/$/, "") === this.server() ? s.token : undefined;
+    const current = s.server || process.env?.ETUDE_CLOUD_URL || DEFAULT_CLOUD;
+    return s.token && server && server.replace(/\/$/, "") === current ? s.token : undefined;
   }
   email(): string | undefined {
     return this.load().email;
@@ -202,7 +237,7 @@ export class AccountClient {
 
   /** `auth: "optional"` sends the token when signed in (public routes that add `myVote` or hide blocked authors). */
   async request(method: string, path: string, opts: { body?: unknown; raw?: Uint8Array; type?: string; auth?: boolean | "optional"; headers?: Record<string, string> } = {}): Promise<Response> {
-    const headers: Record<string, string> = { ...opts.headers };
+    const headers: Record<string, string> = { ...opts.headers, ...trafficHeaders(telemetryFor(this.e).traffic) };
     const auth = opts.auth ?? true;
     const token = this.token();
     if (auth === true) {
@@ -558,12 +593,12 @@ export class AccountClient {
   unblock = (authorId: string) => this.json("DELETE", `/v1/market/blocks/${encodeURIComponent(authorId)}`);
 
   /**
-   * The anonymous "installed" ping: only the entry key goes to the server, no token, no device id. It never throws
+   * The anonymous "installed" ping: the entry key and traffic class, no token or device id. It never throws
    * and gives up after `timeoutMs`; the answer is `{ counted }`, or null when the server couldn't be reached.
    */
   async marketDownload(key: string, timeoutMs = 4000): Promise<{ counted: boolean } | null> {
     try {
-      const res = await fetch(this.server() + "/v1/market/downloads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: marketKey(key) }), signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetch(this.server() + "/v1/market/downloads", { method: "POST", headers: { "Content-Type": "application/json", ...trafficHeaders(telemetryFor(this.e).traffic) }, body: JSON.stringify({ key: marketKey(key) }), signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) return null;
       return (await res.json()) as { counted: boolean };
     } catch {
@@ -637,7 +672,7 @@ export class AccountClient {
 
   private packOf(deck: string, name?: string) {
     if (!deck?.trim()) throw new AccountError("choose a deck", 400, "invalid");
-    const pack: Json = this.e.exportPack({ deck: deck.trim(), name: name?.trim() || deck.trim() });
+    const pack: Json = this.e.exportPack({ includeMedia: false, deck: deck.trim(), name: name?.trim() || deck.trim() });
     delete pack.exported;
     if (!pack.items.length) throw new AccountError(`the deck "${deck}" has no items`, 400, "invalid");
     return pack;
@@ -687,4 +722,5 @@ function defaultDeviceName() {
 /** Removes this install's saved account (used by tests and `account forget`). */
 export function forgetAccountFile(e: Etude) {
   rmSync(join(e.home, "account.json"), { force: true });
+  clients.get(e)?.clearCache();
 }

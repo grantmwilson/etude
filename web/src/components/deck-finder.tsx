@@ -1,12 +1,13 @@
-// Ctrl/⌘K anywhere outside a study session: a unified command palette over a blurred page that searches decks,
+// Ctrl/⌘K: a unified command palette over a blurred page that searches decks,
 // Notebook pages, app commands, and plugin commands together — with scope filters (All / Decks / Pages / Commands)
 // and ">" as a quick shorthand for Commands-only. Enter opens or runs, ⌘/Ctrl+Enter studies a deck, and Tab on a
 // page (or a placeable command) lets you pick which pane it opens in.
+import { useTerminal } from "@/components/terminal-host";
 import { NoteIcon } from "@/editor/note-icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import {
-  BarChart3,
+  BarChart3, Database,
   BookOpen,
   Calendar,
   ChevronRight,
@@ -32,16 +33,17 @@ import { isNativeApp } from "@/lib/platform";
 import { navigate } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { DeckBadge } from "@/components/deck-icon";
-import { HomeIcon } from "@/components/nav-icons";
+import { AgentsIcon, HomeIcon, TypesIcon } from "@/components/nav-icons";
 import { toast } from "sonner";
 import { WEB_HOME, canWebTabs, isWebTab, webTabs, webTitle } from "@/lib/web-tabs";
 import { applyView, viewNow } from "@/lib/view-remote";
-import { chatTabId, dock } from "@/lib/agent-dock";
-import { chatToPanel } from "@/components/agent-panel";
+import { openScreen } from "@/lib/screen-tabs";
+import { chatToPanel } from "@/lib/agent-events";
 import { PlacePicker, canPlaceLive, type Place } from "@/components/place-picker";
 import { EXIT_MS, prefersReducedMotion, usePresence, useRetainedValue } from "@/lib/motion-presence";
 import { usePluginCommands, type PluginCommand } from "@/lib/plugins";
-import { t, useI18n } from "@/lib/i18n";
+import { currentLocale, t, useI18n } from "@/lib/i18n";
+import { studyRemainingCounts } from "@/lib/study-counts";
 
 /** Other parts of the app (a search button, a menu) can open it with this event. */
 export const DECK_FINDER_EVENT = "etude:deck-finder";
@@ -51,7 +53,7 @@ export const openDeckFinder = (q?: string) => window.dispatchEvent(new CustomEve
 const enc = encodeURIComponent;
 const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const FINDER_KEY = mac ? "⌘K" : "Ctrl+K";
-const todo = (d: DeckNode) => d.new + d.learning + d.review;
+const todo = (d: DeckNode) => studyRemainingCounts(d).total;
 const leaf = (name: string) => name.split("::").pop()!;
 const parentPath = (name: string) => name.split("::").slice(0, -1).join(" › ");
 
@@ -155,15 +157,17 @@ function formatShortcutParts(shortcut: string): string[] {
 export function DeckFinder({ enabled }: { enabled: boolean }) {
   const [open, setOpen] = useState(false);
   const [first, setFirst] = useState("");
+  const terminal = useTerminal();
+  const capture = !!terminal && !enabled;
   const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
+  enabledRef.current = enabled || capture;
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (!((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k")) return;
       // In a canvas Ctrl/⌘+K adds a link to a shape.
       if ((e.target as HTMLElement | null)?.closest?.(".excalidraw")) return;
-      // Browse and a deck's page use ⌘K for their own search; they run first and claim the key.
-      if (e.defaultPrevented || !enabledRef.current) return;
+      // On terminal-capable desktops the palette also works in Study, Browse and Deck.
+      if (!enabledRef.current || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (document.querySelector("[role=dialog]:not([data-deck-finder]), [role=alertdialog]")) return;
       e.preventDefault();
       setFirst("");
@@ -174,16 +178,16 @@ export function DeckFinder({ enabled }: { enabled: boolean }) {
       setFirst(((e as CustomEvent).detail as string | undefined) ?? "");
       setOpen(true);
     };
-    window.addEventListener("keydown", h);
+    window.addEventListener("keydown", h, capture);
     window.addEventListener(DECK_FINDER_EVENT, ev);
     return () => {
-      window.removeEventListener("keydown", h);
+      window.removeEventListener("keydown", h, capture);
       window.removeEventListener(DECK_FINDER_EVENT, ev);
     };
-  }, []);
+  }, [capture]);
   useEffect(() => {
-    if (!enabled) setOpen(false);
-  }, [enabled]);
+    if (!enabled && !capture) setOpen(false);
+  }, [enabled, capture]);
   return open ? <FinderPanel first={first} onClose={() => setOpen(false)} /> : null;
 }
 
@@ -214,7 +218,29 @@ interface CommandHit {
 const fail = (e: unknown) => toast.error((e as Error)?.message || t("decks.finder.commandFailed"));
 const where = (p: Extract<Place, { pane: number }>) => ({ where: p.zone, beside: { pane: p.pane }, ...(p.zone === "tab" && p.before !== undefined ? { before: p.before } : {}) }) as const;
 
+// Search-only: keep the former translated commands and inflected screen names discoverable after the rename.
+const formerNames: Record<string, [string, string]> = {
+  de: ["Zur Bibliothek", "Zum Notizbuch"],
+  es: ["Ir a Biblioteca", "Ir a Cuaderno"],
+  fr: ["Aller à la Bibliothèque", "Aller au Carnet"],
+  hi: ["लाइब्रेरी पर जाएँ", "नोटबुक पर जाएँ"],
+  id: ["Buka Perpustakaan", "Buka Notebook"],
+  it: ["Vai a Libreria", "Vai a Taccuino"],
+  ja: ["ライブラリへ移動", "ノートブックへ移動"],
+  ko: ["라이브러리로 이동", "노트로 이동"],
+  nl: ["Naar Bibliotheek gaan", "Naar Notitieboek gaan"],
+  pl: ["Biblioteka Przejdź do Biblioteki", "Przejdź do Notatnika"],
+  "pt-BR": ["Ir para Biblioteca", "Ir para Caderno"],
+  ru: ["Библиотека Перейти в Библиотеку", "Перейти в Блокнот"],
+  tr: ["Kitaplık'a git", "Not Defteri'ne git"],
+  uk: ["Бібліотека Перейти до бібліотеки", "Перейти до нотатника"],
+  vi: ["Đi tới Thư viện", "Đi tới Sổ tay"],
+  "zh-CN": ["资料库 前往资料库", "笔记本 前往笔记本"],
+  "zh-TW": ["牌組庫 前往牌組庫", "筆記本 前往筆記本"],
+};
+
 function buildCommands(pluginCommands: PluginCommand[] = []): Command[] {
+  const [oldDecks, oldNotes] = formerNames[currentLocale()] ?? ["", ""];
   const shell = viewNow().shell;
   const go = (route: string) => () => void applyView({ action: "go", route }).catch(fail);
   const screenHint = t("decks.finder.hintScreen");
@@ -243,19 +269,12 @@ function buildCommands(pluginCommands: PluginCommand[] = []): Command[] {
     {
       id: "chat",
       label: t("decks.finder.cmdNewChat"),
-      also: "new chat ask agent minimi conversation conversa",
+      also: "new chat ask agent etudex minimi conversation conversa",
       icon: MessageSquarePlus,
       quick: true,
-      place: {
-        what: t("decks.finder.cmdNewChat"),
-        panel: true,
-        initial: "right",
-        open: async (p) => {
-          const chat = { key: Math.random().toString(36).slice(2, 9), conv: null };
-          if ("panel" in p) return chatToPanel(chat);
-          dock.add(chat);
-          await applyView({ action: "open", note: chatTabId(chat.key), ...where(p) });
-        },
+      run: () => {
+        if (isPhone()) chatToPanel({ key: Math.random().toString(36).slice(2, 9), conv: null });
+        else if (!openScreen("/agents", "new")) navigate("/agents", { top: true });
       },
     },
     {
@@ -292,7 +311,7 @@ function buildCommands(pluginCommands: PluginCommand[] = []): Command[] {
         ]
       : []),
     { id: "panel", label: shell?.panel ? t("decks.finder.cmdCloseAskPanel") : t("decks.finder.cmdOpenAskPanel"), also: "ask panel chat side toggle painel", icon: PanelRight, run: () => void applyView({ action: "panel", open: !shell?.panel }).catch(fail) },
-    { id: "sidebar", label: shell?.sidebar === "open" ? t("decks.finder.cmdCollapseSidebar") : t("decks.finder.cmdOpenSidebar"), also: "sidebar toggle rail barra lateral", icon: PanelLeft, run: () => void applyView({ action: "sidebar", mode: shell?.sidebar === "open" ? "rail" : "open" }).catch(fail) },
+    { id: "sidebar", label: shell?.sidebar === "none" ? t("decks.finder.cmdOpenSidebar") : t("decks.finder.cmdCollapseSidebar"), also: "sidebar toggle rail barra lateral", icon: PanelLeft, run: () => void applyView({ action: "sidebar", mode: shell?.sidebar === "none" ? "rail" : "none" }).catch(fail) },
     ...(!isNativeApp()
       ? [
           {
@@ -307,10 +326,12 @@ function buildCommands(pluginCommands: PluginCommand[] = []): Command[] {
         ]
       : []),
     { id: "go-settings", label: t("decks.finder.cmdGoSettings"), also: "settings preferences options configuracoes", hint: screenHint, icon: Settings, quick: true, run: go("/settings") },
-    { id: "go-library", label: t("decks.finder.cmdGoLibrary"), also: "library decks home biblioteca", hint: screenHint, icon: Layers, run: go("/") },
-    { id: "go-notes", label: t("decks.finder.cmdGoNotebook"), also: "notebook notes pages caderno notas", hint: screenHint, icon: BookOpen, run: go("/notes") },
+    { id: "go-library", label: t("decks.finder.cmdGoLibrary"), also: `library decks home biblioteca ${oldDecks} ${t("shell.nav.library")}`, hint: screenHint, icon: Layers, run: go("/?library=1") },
+    { id: "go-notes", label: t("decks.finder.cmdGoNotebook"), also: `notebook notes pages caderno notas ${oldNotes} ${t("shell.nav.notebook")}`, hint: screenHint, icon: BookOpen, run: go("/notes") },
+    { id: "go-etudex", label: "Go to Etudex", also: "etudex agents chat ai assistant agentes conversa", hint: screenHint, icon: AgentsIcon, run: go("/agents") },
     { id: "go-browse", label: t("decks.finder.cmdGoBrowse"), also: "browse cards search explorar", hint: screenHint, icon: Search, run: go("/browse") },
     { id: "go-stats", label: t("decks.finder.cmdGoStats"), also: "stats statistics charts estatisticas", hint: screenHint, icon: BarChart3, run: go("/stats") },
+    { id: "go-types", label: t("shell.nav.cardTypes"), also: "types card types templates modelos tipos", hint: screenHint, icon: TypesIcon, run: go("/types") },
     { id: "go-agenda", label: t("decks.finder.cmdGoAgenda"), also: "agenda calendar exams deadlines due tasks calendario", hint: screenHint, icon: Calendar, run: go("/agenda") },
     { id: "go-market", label: t("decks.finder.cmdGoMarket"), also: "market shop store loja", hint: screenHint, icon: Store, run: go("/market") },
   ];
@@ -451,19 +472,19 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
           () => {},
         );
     }
-    const prev = document.activeElement as HTMLElement | null;
-    const html = document.documentElement;
-    const overflow = html.style.overflow;
-    html.style.overflow = "hidden";
     return () => {
       alive = false;
       window.clearTimeout(timeout);
       ctl.abort();
-      html.style.overflow = overflow;
-      prev?.focus?.({ preventScroll: true });
     };
   }, [phone]);
-  useLayoutEffect(() => input.current?.focus(), []);
+  useLayoutEffect(() => {
+    const prev = document.activeElement;
+    input.current?.focus({ preventScroll: true });
+    return () => {
+      if (prev instanceof HTMLElement && prev.isConnected) prev.focus({ preventScroll: true });
+    };
+  }, []);
 
   const pluginCommands = usePluginCommands();
   const hasGtPrefix = q.trimStart().startsWith(">");
@@ -478,7 +499,15 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
     requestAnimationFrame(() => input.current?.focus());
   };
 
-  const allCommands = useMemo(() => buildCommands(pluginCommands), [pluginCommands, locale]);
+  const terminal = useTerminal();
+  const allCommands = useMemo(() => {
+    const commands = buildCommands(pluginCommands);
+    if (terminal) commands.push(
+      { id: "terminal", label: t("terminal.toggle"), also: "terminal shell", icon: Terminal, shortcut: "Ctrl+`", run: () => terminal.toggle("floating") },
+      { id: "new-terminal", label: t("terminal.new"), also: "terminal shell", icon: Terminal, run: () => terminal.toggle("floating", true) },
+    );
+    return commands;
+  }, [pluginCommands, locale, terminal]);
 
   // Decks
   const deckResults = useMemo(() => {
@@ -486,8 +515,18 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
     if (!query) {
       // Before you type: the decks with the most waiting today, or top-level decks when nothing is due.
       const due = all.filter((d) => d.mode !== "watch" && todo(d) > 0);
+      const hasDueDescendant = new Set<string>();
+      for (const d of due) {
+        let idx = d.name.lastIndexOf("::");
+        while (idx > 0) {
+          const anc = d.name.slice(0, idx);
+          if (hasDueDescendant.has(anc)) break;
+          hasDueDescendant.add(anc);
+          idx = anc.lastIndexOf("::");
+        }
+      }
       const picks: Hit[] = due
-        .filter((d) => !due.some((c) => c.name.startsWith(d.name + "::")))
+        .filter((d) => !hasDueDescendant.has(d.name))
         .sort((a, b) => todo(b) - todo(a) || a.name.localeCompare(b.name))
         .map((deck) => ({ deck, score: 0, marks: [] }));
       if (picks.length) return { title: tr("decks.finder.sectionWaitingToday"), hits: picks };
@@ -717,7 +756,7 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
     }
     closeTimerRef.current = window.setTimeout(finishClose, EXIT_MS.modal + 32);
   };
-  const goPage = (n: NoteSummary) => close(() => navigate(`/notes?id=${enc(n.id)}`));
+  const goPage = (n: NoteSummary) => close(() => navigate(`/notes?id=${enc(n.id)}`, { top: true }));
   /** Tab on a page: pick where it opens. */
   const placePage = (n: NoteSummary) =>
     setPlacing({ what: n.title.trim() || tr("decks.finder.untitled"), open: async (p) => void ("pane" in p && (await applyView({ action: "open", note: n.id, ...where(p) }))) });
@@ -744,7 +783,7 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
       : d.mode === "watch"
         ? `/watch?deck=${enc(d.name)}`
         : `/study?deck=${enc(d.name)}${todo(d) ? "" : "&ahead=1"}`;
-    close(() => navigate(to));
+    close(() => navigate(to, { top: true }));
   };
 
   const scopeTabs = useMemo<{ id: Scope; label: string; count?: number }[]>(() => {
@@ -760,6 +799,7 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
   }, [tr, phone, query, deckResults.hits.length, pageResults.length, commandResults.length]);
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -857,7 +897,7 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
             ? tr("decks.finder.kindCanvas")
             : h.n.kind === "web"
               ? tr("decks.finder.kindWeb")
-              : h.n.kind === "kanban"
+              : h.n.kind === "database" ? tr("notes.kind.database") : h.n.kind === "kanban"
                 ? tr("decks.finder.kindKanban")
                 : h.n.kind === "pdf"
                   ? tr("decks.finder.kindPdf")
@@ -877,7 +917,7 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
           onClick={() => goPage(h.n)}
         >
           <span className="flex size-8 shrink-0 items-center justify-center" aria-hidden>
-            <NoteIcon icon={h.n.icon} size={22} fallback={h.n.kind === "folder" ? "📁" : "📄"} />
+            {h.n.kind === "database" && !h.n.icon ? <Database size={20} /> : <NoteIcon icon={h.n.icon} size={22} fallback={h.n.kind === "folder" ? "📁" : "📄"} />}
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[15px] text-foreground/85">
@@ -945,7 +985,8 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
       data-placing-live={live || undefined}
       aria-hidden={closing || undefined}
       inert={closing || undefined}
-      className="deck-finder fixed inset-0 z-[60] flex justify-center px-4"
+      // Contain scrolling here: hiding the root scrollbar shifts the page in WebKit.
+      className="deck-finder fixed inset-0 z-[60] flex justify-center overflow-auto overscroll-none px-4"
       onMouseDown={(e) => !live && !(e.target as HTMLElement).closest(".deck-finder-box") && close()}
       onKeyDown={onKey}
       onMouseMove={() => (pointerMoved.current = true)}
@@ -1129,7 +1170,6 @@ function FinderPanel({ first, onClose }: { first: string; onClose(): void }) {
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => selectScope(effectiveScope === "commands" ? "all" : "commands")}
               >
-                <kbd className="deck-finder-kbd">&gt;</kbd>
                 <span>{effectiveScope === "commands" ? tr("decks.common.all") : tr("decks.finder.footerCommands")}</span>
               </button>
             </>

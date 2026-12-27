@@ -1,6 +1,7 @@
 // The top of Settings: your banner across the whole page, your picture over its bottom edge, your name (edit it
 // in place) and how this collection syncs; the settings start under it. The picture opens the picture dialog; Change banner opens "Your banner".
 // Nothing here remounts the page: banners cross-fade in place, dialogs fade over it.
+import { useVisibleInterval } from "@/lib/use-visible-interval";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Camera, Check, Image as ImageIcon, Pencil, X } from "lucide-react";
 import { toast } from "sonner";
@@ -13,6 +14,7 @@ import { BANNER_PRESETS, readBannerImage, sameBanner, saveBanner, uploadBannerIm
 import { useEtudeSrc } from "@/lib/local-url";
 import { useNarrow } from "@/lib/device";
 import { STATUS_EVENT, syncStatus, type SyncSeen } from "@/lib/sync";
+import { REVEAL_EVENT } from "@/components/settings-ui";
 import type { AccountStatus } from "@/lib/account";
 import { cn } from "@/lib/utils";
 
@@ -179,18 +181,24 @@ function syncedAgo(iso: string, now: number, t: TranslateFn) {
 
 /** Scrolls to the account's sign-in form and puts the cursor in its email field. */
 function goToSignIn() {
-  const form = document.querySelector<HTMLElement>("[data-account-signin]");
-  if (!form) return;
-  form.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
-  const row = form.closest("[data-settings-row]") ?? form;
-  row.classList.remove("settings-flash");
-  void (row as HTMLElement).offsetWidth;
-  row.classList.add("settings-flash");
-  form.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+  window.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: "signin" }));
+  const focusForm = () => {
+    const form = document.querySelector<HTMLElement>("[data-account-signin]");
+    const target = form ?? document.querySelector<HTMLElement>('[data-group="account"]');
+    if (!target) return;
+    target.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
+    const row = target.closest("[data-settings-row]") ?? target;
+    row.classList.remove("settings-flash");
+    void (row as HTMLElement).offsetWidth;
+    row.classList.add("settings-flash");
+    form?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+  };
+  if (document.querySelector("[data-account-signin]")) focusForm();
+  else window.setTimeout(focusForm, 60);
 }
 
 /** `inner` lines the picture and name up with the page below (its max width and side padding). */
-export function ProfileHeader({ acct, inner }: { acct: AccountStatus | null; inner?: string }) {
+export function ProfileHeader({ acct, inner, onSignIn }: { acct: AccountStatus | null; inner?: string; onSignIn?: () => void }) {
   const { t } = useI18n();
   const avatar = useAvatar();
   const banner = useBanner();
@@ -205,6 +213,7 @@ export function ProfileHeader({ acct, inner }: { acct: AccountStatus | null; inn
   // Sync's last run, kept current by the app's automatic syncs.
   const [lastSync, setLastSync] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  useVisibleInterval(() => setNow(Date.now()), 30_000);
   useEffect(() => {
     let live = true;
     void syncStatus().then((s) => live && setLastSync(s?.lastSync ?? null));
@@ -213,8 +222,7 @@ export function ProfileHeader({ acct, inner }: { acct: AccountStatus | null; inn
       if (s?.lastSync) setLastSync(s.lastSync);
     };
     window.addEventListener(STATUS_EVENT, h);
-    const t = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => ((live = false), window.removeEventListener(STATUS_EVENT, h), window.clearInterval(t));
+    return () => ((live = false), window.removeEventListener(STATUS_EVENT, h));
   }, []);
 
   // A small pop on the picture whenever the picture or the banner is saved (not on first paint).
@@ -291,6 +299,7 @@ export function ProfileHeader({ acct, inner }: { acct: AccountStatus | null; inn
                       onChange={(e) => setName(e.target.value)}
                       onBlur={() => void commit()}
                       onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         if (e.key === "Enter") (e.preventDefault(), input.current?.blur());
                         else if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), (cancelled.current = true), input.current?.blur());
                       }}
@@ -335,7 +344,7 @@ export function ProfileHeader({ acct, inner }: { acct: AccountStatus | null; inn
                 <>
                   <span>{t("settings.profile.onlyOnThisDevice")}</span>
                   <span aria-hidden data-dot className="text-muted-foreground/50 @max-[22rem]/ph:hidden">·</span>
-                  <button type="button" onClick={goToSignIn} className="font-semibold text-primary underline-offset-2 hover:underline" data-profile-signin>{t("settings.profile.signInToSync")}</button>
+                  <button type="button" onClick={onSignIn ?? goToSignIn} className="font-semibold text-primary underline-offset-2 hover:underline" data-profile-signin>{t("settings.profile.signInToSync")}</button>
                 </>
               )}
             </div>
@@ -367,29 +376,38 @@ export function BannerDialog({ open, onOpenChange, avatar, saved, letter }: { op
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const blobs = useRef<string[]>([]);
+  const pickVersion = useRef(0);
   useEffect(() => {
     if (!open) return;
     setDraftState(saved);
     setImage(saved?.kind === "image" ? saved : null);
+    return () => { ++pickVersion.current; };
   }, [open]);
   // Draft image URLs live until the dialog closes.
+  const releaseImages = () => {
+    for (const url of blobs.current.splice(0)) URL.revokeObjectURL(url);
+  };
+  useEffect(() => releaseImages, []);
   useEffect(() => {
     if (open) return;
-    const t = window.setTimeout(() => (blobs.current.forEach((u) => URL.revokeObjectURL(u)), (blobs.current = [])), 400);
+    const t = window.setTimeout(releaseImages, 400);
     return () => window.clearTimeout(t);
   }, [open]);
   const setDraft = (d: Draft) => {
+    ++pickVersion.current;
     setDraftState(d);
     if (d?.kind === "image") setImage(d);
   };
   const pick = async (f: File | undefined) => {
     if (!f) return;
+    const version = ++pickVersion.current;
     try {
       const { blob, src } = await readBannerImage(f);
+      if (version !== pickVersion.current) return URL.revokeObjectURL(src);
       blobs.current.push(src);
       setDraft({ kind: "image", src, blob, y: 50 });
     } catch (e) {
-      toast.error((e as Error).message);
+      if (version === pickVersion.current) toast.error((e as Error).message);
     }
   };
   const unchanged = draft?.kind === "image" && "blob" in draft ? false : sameBanner(draft as Banner | null, saved);

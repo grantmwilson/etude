@@ -1,15 +1,18 @@
 // 6-row Month view with multi-day spanning horizontal bars, timed event dot rows,
 // FSRS due-card count badges, "+N more" day overflow popover, and drag-to-move between days.
-import { useEffect, useMemo, useState } from "react";
+import { useVisibleInterval } from "@/lib/use-visible-interval";
+import { memo, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, MapPin, Plus, Repeat, X } from "lucide-react";
 import type { AgendaItem, CalendarInfo, CalendarOccurrence } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { EXIT_MS, usePresence, useRetainedValue } from "@/lib/motion-presence";
 import {
   EXAM_COLOR,
   TASK_COLOR,
   addDaysKey,
   dayKey,
-  diffDaysKey,
+  dueBadgeTitle,
   eventColor,
   eventDaySpan,
   formatShortTime,
@@ -19,15 +22,19 @@ import {
   monthGridDays,
   packSpanBars,
   safeTag,
+  spanDaysInWindow,
   type OverlayPrefs,
   type SpanBarItem,
 } from "./calendar-utils";
 
 interface MonthViewProps {
   anchor: Date;
+  onHighlightDay: (d: Date) => void;
   compact?: boolean;
   locale: string;
   todayKey: string;
+  studyTodayKey?: string;
+  rolloverHourLabel?: string | null;
   events: CalendarOccurrence[];
   agendaItems: AgendaItem[];
   forecast: Record<string, number>;
@@ -35,7 +42,7 @@ interface MonthViewProps {
   calMap: Map<string, CalendarInfo>;
   onSelectDay: (d: Date) => void;
   onCreateAllDay: (dateKey: string) => void;
-  onOpenStudy: () => void;
+  onOpenStudy: (dayKey: string) => void;
   onOpenAgendaItem: (item: AgendaItem) => void;
   onClickEvent: (ev: CalendarOccurrence, anchorRect: DOMRect) => void;
   onMoveEventToDay: (ev: CalendarOccurrence, targetDayKey: string) => void;
@@ -44,11 +51,14 @@ interface MonthViewProps {
 const MAX_ROWS_PER_CELL = 3;
 const BAR_H = 22;
 
-export function MonthView({
+export const MonthView = memo(function MonthView({
   anchor,
+  onHighlightDay,
   compact = false,
   locale,
   todayKey,
+  studyTodayKey = todayKey,
+  rolloverHourLabel = null,
   events,
   agendaItems,
   forecast,
@@ -62,25 +72,15 @@ export function MonthView({
   onMoveEventToDay,
 }: MonthViewProps) {
   const tag = safeTag(locale);
+  const { t } = useI18n();
   const year = anchor.getFullYear();
   const month = anchor.getMonth();
   const [dropDay, setDropDay] = useState<string | null>(null);
   const [draggingEv, setDraggingEv] = useState<CalendarOccurrence | null>(null);
   const [overflow, setOverflow] = useState<{ day: string; rect: DOMRect } | null>(null);
-  const [selectedDay, setSelectedDay] = useState<string>(() => dayKey(anchor));
-  const nowMs = Date.now();
-
-  useEffect(() => {
-    const nextKey = dayKey(anchor);
-    setSelectedDay((prev) => {
-      // Keep user's tapped day if it belongs to the same visible month; otherwise snap to anchor/today.
-      const [py, pm] = prev.split("-").map(Number);
-      if (py === year && pm - 1 === month) return prev;
-      const [ty, tm] = todayKey.split("-").map(Number);
-      if (ty === year && tm - 1 === month) return todayKey;
-      return nextKey;
-    });
-  }, [anchor, year, month, todayKey]);
+  const selectedDay = dayKey(anchor);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useVisibleInterval(() => setNowMs(Date.now()), 60_000);
 
   const weeks = useMemo(() => {
     const all = monthGridDays(year, month, 0);
@@ -103,6 +103,8 @@ export function MonthView({
       else all.set(dk, [entry]);
     };
 
+    const startDay = dayKey(weeks[0][0]);
+    const grid = { startDay, endDay: addDaysKey(startDay, 42) };
     for (const ev of events) {
       const color = eventColor(ev, calMap);
       if (isMultiDaySpan(ev)) {
@@ -117,8 +119,7 @@ export function MonthView({
           event: ev,
         };
         spans.push(bar);
-        const spanDays = Math.min(45, Math.max(1, diffDaysKey(startDay, endDay)));
-        for (let i = 0; i < spanDays; i++) pushAll(addDaysKey(startDay, i), bar);
+        for (const dk of spanDaysInWindow(bar, grid)) pushAll(dk, bar);
       } else {
         const dk = dayKey(new Date(ev.startAt));
         const list = timed.get(dk);
@@ -133,7 +134,7 @@ export function MonthView({
       if (item.kind === "task" && !overlays.tasks) continue;
       const bar: SpanBarItem = {
         kind: "agenda",
-        key: item.kind === "exam" ? `exam:${item.deck}` : `task:${item.noteId}:${item.cardId}`,
+        key: item.kind === "exam" ? `exam:${item.deck}` : `task:${item.noteId}:${item.cardId}:${item.propertyId ?? ""}`,
         title: item.kind === "exam" ? `Exam: ${item.title}` : item.title,
         color: item.kind === "exam" ? EXAM_COLOR : TASK_COLOR,
         startDay: item.date,
@@ -145,16 +146,76 @@ export function MonthView({
     }
 
     return { spanItems: spans, timedByDay: timed, allByDay: all };
-  }, [events, agendaItems, overlays.exams, overlays.tasks, calMap]);
+  }, [events, agendaItems, overlays.exams, overlays.tasks, calMap, weeks]);
+
+  // Pre-pack multi-day spanning bars for all 6 week rows once per data/month change.
+  const packedWeeks = useMemo(
+    () =>
+      weeks.map((week) => {
+        const rowKeys = week.map(dayKey);
+        const placed = packSpanBars(spanItems, rowKeys);
+        const visibleBars = placed.filter((b) => b.lane < MAX_ROWS_PER_CELL);
+        const laneDepthByCol = new Array<number>(7).fill(0);
+        const hiddenBarsByCol = new Array<number>(7).fill(0);
+        for (const b of placed) {
+          for (let c = b.startCol; c < b.startCol + b.span; c++) {
+            if (b.lane < MAX_ROWS_PER_CELL) {
+              laneDepthByCol[c] = Math.max(laneDepthByCol[c], b.lane + 1);
+            } else {
+              hiddenBarsByCol[c]++;
+            }
+          }
+        }
+        return { week, rowKeys, visibleBars, laneDepthByCol, hiddenBarsByCol };
+      }),
+    [weeks, spanItems],
+  );
 
   const overflowPresence = usePresence(Boolean(overflow), EXIT_MS.pop);
   const shownOverflow = useRetainedValue(overflow, overflowPresence.mounted);
+  useEffect(() => {
+    if (compact) setOverflow(null);
+  }, [compact]);
+  useEffect(() => {
+    if (!overflow || compact) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOverflow(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [overflow, compact]);
   const overflowItems = shownOverflow ? allByDay.get(shownOverflow.day) ?? [] : [];
   const overflowPos = shownOverflow
-    ? {
-        left: Math.max(12, Math.min(window.innerWidth - 280, shownOverflow.rect.left)),
-        top: Math.max(12, Math.min(window.innerHeight - 280, shownOverflow.rect.bottom + 4)),
-      }
+    ? (() => {
+        const w = 268;
+        const estH = Math.min(288, 60 + overflowItems.length * 36);
+        const pad = 12;
+        const gap = 6;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        let left = shownOverflow.rect.left;
+        let originX: "left" | "right" = "left";
+        if (left + w > vw - pad) {
+          left = shownOverflow.rect.right - w;
+          originX = "right";
+        }
+        left = Math.max(pad, Math.min(vw - w - pad, Math.round(left)));
+        const spaceBelow = vh - shownOverflow.rect.bottom - pad;
+        const spaceAbove = shownOverflow.rect.top - pad;
+        let top: number;
+        let originY: "top" | "bottom" = "top";
+        if (estH + gap <= spaceBelow || spaceBelow >= spaceAbove) {
+          top = Math.max(pad, Math.min(vh - estH - pad, Math.round(shownOverflow.rect.bottom + gap)));
+          originY = "top";
+        } else {
+          top = Math.max(pad, Math.round(shownOverflow.rect.top - estH - gap));
+          originY = "bottom";
+        }
+        return { left, top, origin: `${originY} ${originX}` };
+      })()
     : null;
 
   // Compact Month layout (Apple Calendar / Fantastical pattern) for narrow panes:
@@ -200,7 +261,9 @@ export function MonthView({
                       data-outside={outside}
                       data-today={isToday}
                       data-selected={isSelected}
-                      onClick={() => setSelectedDay(dk)}
+                      aria-pressed={isSelected}
+                      aria-current={isToday ? "date" : undefined}
+                      onClick={() => onHighlightDay(d)}
                       onDoubleClick={() => onSelectDay(d)}
                       title={
                         entries.length > 0
@@ -243,8 +306,8 @@ export function MonthView({
                 <button
                   type="button"
                   className="cal-due-badge cal-tabular !h-4 !px-1.5 !text-[9.5px]"
-                  onClick={onOpenStudy}
-                  title={`${selDue} FSRS cards due`}
+                  onClick={() => onOpenStudy(selectedDay)}
+                  title={dueBadgeTitle(selDue, selectedDay, studyTodayKey, rolloverHourLabel, t)}
                 >
                   {selDue} due
                 </button>
@@ -260,7 +323,7 @@ export function MonthView({
               </button>
               <button
                 type="button"
-                className="cal-icon-btn !h-7 !w-7"
+                className="cal-icon-btn"
                 onClick={() => onCreateAllDay(selectedDay)}
                 aria-label={`Add event on ${selHeading}`}
                 title="Add event on this day"
@@ -376,23 +439,7 @@ export function MonthView({
       </div>
 
       <div className="cal-month-rows">
-        {weeks.map((week, wIdx) => {
-          const rowKeys = week.map(dayKey);
-          const placed = packSpanBars(spanItems, rowKeys);
-          const visibleBars = placed.filter((b) => b.lane < MAX_ROWS_PER_CELL);
-          // Per-column occupied spanning lane depth (so timed rows start cleanly underneath).
-          const laneDepthByCol = new Array<number>(7).fill(0);
-          const hiddenBarsByCol = new Array<number>(7).fill(0);
-          for (const b of placed) {
-            for (let c = b.startCol; c < b.startCol + b.span; c++) {
-              if (b.lane < MAX_ROWS_PER_CELL) {
-                laneDepthByCol[c] = Math.max(laneDepthByCol[c], b.lane + 1);
-              } else {
-                hiddenBarsByCol[c]++;
-              }
-            }
-          }
-
+        {packedWeeks.map(({ week, rowKeys, visibleBars, laneDepthByCol, hiddenBarsByCol }, wIdx) => {
           return (
             <div key={wIdx} className="cal-month-week">
               {week.map((d, cIdx) => {
@@ -440,6 +487,7 @@ export function MonthView({
                         className="cal-month-day-btn cal-tabular"
                         data-outside={outside}
                         data-today={isToday}
+                        aria-current={isToday ? "date" : undefined}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectDay(d);
@@ -456,9 +504,9 @@ export function MonthView({
                           className="cal-due-badge cal-tabular !h-4 !px-1.5 !text-[9.5px]"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onOpenStudy();
+                            onOpenStudy(dk);
                           }}
-                          title={`${dueCount} FSRS cards due`}
+                          title={dueBadgeTitle(dueCount, dk, studyTodayKey, rolloverHourLabel, t)}
                         >
                           {dueCount}
                         </button>
@@ -571,22 +619,24 @@ export function MonthView({
       </div>
 
       {/* Overflow popover for "+N more" */}
-      {overflowPresence.mounted && shownOverflow && overflowPos && (
-        <>
-          <div
-            className="et-modal-scrim fixed inset-0 z-[65]"
-            data-state={overflowPresence.state}
-            data-closing={overflowPresence.closing ? "" : undefined}
-            onClick={() => setOverflow(null)}
-            aria-hidden="true"
-          />
-          <div
-            className="cal-popover-card !w-[268px] !p-3"
-            style={{ left: overflowPos.left, top: overflowPos.top }}
-            role="dialog"
-            aria-label={`Events on ${shownOverflow.day}`}
-            {...overflowPresence.props}
-          >
+      {overflowPresence.mounted && shownOverflow && overflowPos &&
+        createPortal(
+          <>
+            <div
+              className="et-modal-scrim fixed inset-0 z-[65]"
+              data-state={overflowPresence.state}
+              data-closing={overflowPresence.closing ? "" : undefined}
+              onClick={() => setOverflow(null)}
+              aria-hidden="true"
+            />
+            <div
+              className="cal-popover-card et-glass-popover !w-[268px] !p-3"
+              style={{ left: overflowPos.left, top: overflowPos.top, transformOrigin: overflowPos.origin }}
+              role="dialog"
+              aria-label={`Events on ${shownOverflow.day}`}
+              {...overflowPresence.props}
+              data-state={overflow ? "open" : overflowPresence.state}
+            >
             <div className="mb-2 flex items-center justify-between">
               <button
                 type="button"
@@ -599,7 +649,7 @@ export function MonthView({
               >
                 {new Intl.DateTimeFormat(tag, { weekday: "short", month: "short", day: "numeric" }).format(fromDayKey(shownOverflow.day))}
               </button>
-              <button type="button" className="cal-icon-btn !h-6 !w-6" onClick={() => setOverflow(null)} aria-label="Close">
+              <button type="button" className="cal-icon-btn" onClick={() => setOverflow(null)} aria-label="Close">
                 <X className="size-3.5" />
               </button>
             </div>
@@ -610,7 +660,7 @@ export function MonthView({
                     <button
                       key={entry.key}
                       type="button"
-                      className="cal-month-timed-item !h-7 !px-2"
+                      className="cal-month-timed-item !h-8 !px-2"
                       style={{ "--ev-color": entry.color } as React.CSSProperties}
                       onClick={(e) => {
                         const r = e.currentTarget.getBoundingClientRect();
@@ -630,11 +680,8 @@ export function MonthView({
                   <button
                     key={entry.key}
                     type="button"
-                    className="flex h-7 w-full items-center gap-2 rounded-md border px-2 text-left text-[11.5px] font-medium"
-                    style={{
-                      borderColor: `color-mix(in oklab, ${entry.color} 36%, transparent)`,
-                      background: `color-mix(in oklab, ${entry.color} 15%, var(--card))`,
-                    }}
+                    className="cal-month-timed-item !h-8 !px-2 font-medium"
+                    style={{ "--ev-color": entry.color } as React.CSSProperties}
                     onClick={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();
                       setOverflow(null);
@@ -642,15 +689,16 @@ export function MonthView({
                       else onOpenAgendaItem(entry.item);
                     }}
                   >
-                    <span className="cal-event-dot" style={{ "--ev-color": entry.color } as React.CSSProperties} />
+                    <span className="cal-event-dot" />
                     <span className="truncate">{entry.title}</span>
                   </button>
                 );
               })}
             </div>
           </div>
-        </>
-      )}
+          </>,
+          document.body,
+        )}
     </div>
   );
-}
+});

@@ -5,7 +5,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CommandSpec } from "../cli/registry.ts";
+import type { CommandDescriptor } from "./command-contract.ts";
 
 /** Settings keys the agent may set or reset. Everything else (provider URLs, key env names, the Market catalog, raw themes array — use `etude theme` commands for custom themes) is the user's to change. */
 export const AGENT_SETTINGS = [
@@ -34,6 +34,14 @@ export const AGENT_SETTINGS = [
   "minimalReviewChrome",
   "reduceMotion",
   "theme",
+  "accent",
+  "vim",
+  "sounds",
+  "fun",
+  "minimiFace",
+  "holiday",
+  "holidayDecor",
+  "holidaySnow",
   "ai.autoFeedback",
   "ai.language",
   "ai.agent.model",
@@ -55,6 +63,8 @@ export function agentsSettingRefusal(key: string): string | null {
   if (PROFILE_KEYS.some((p) => k === p || k.startsWith(`${p}.`) || k.startsWith(`${p}[`)))
     return `the assistant can't change "${k}": who you talk to in Ask (agent profiles, their personality and pictures) can only be changed by the user, in Settings → AI → Agents or with \`etude agents\`.`;
   // Whether cards may go to an AI provider is the user's OK to give (App Store 5.1.2(i)).
+  if (/^ai\.(assistantEnabled|gradingEnabled|floatingAsk)(?:$|[.\[])/.test(k))
+    return `the assistant can't change "${k}": only the user can choose AI capabilities in Settings or with the etude CLI.`;
   if (k === "aiConsent" || k.startsWith("aiConsent.") || k.startsWith("aiConsent["))
     return `the assistant can't change "${k}": only the user agrees to send cards to an AI provider, in Settings → AI grading or with \`etude settings consent\`.`;
   return null;
@@ -71,21 +81,32 @@ export const profileCommandRefusal = (name: string): string | null =>
 
 /** Why the agent may not change this settings key, or null when it may. */
 export function agentSettingRefusal(key: string): string | null {
-  const agents = agentsSettingRefusal(key);
+  const k = key.trim();
+  const agents = agentsSettingRefusal(k);
   if (agents) return agents;
-  if (AGENT_SETTINGS.includes(key)) return null;
-  return `the assistant can't change "${key}". Provider URLs, API key names, the Market catalog and theme definitions can only be changed by the user, in Settings or with the etude CLI.`;
+  if (AGENT_SETTINGS.includes(k)) return null;
+  return `the assistant can't change "${k || key}". Provider URLs, API key names, the Market catalog and theme definitions can only be changed by the user, in Settings or with the etude CLI.`;
 }
 
 /** Account commands the assistant may run: read-only views. */
 const AGENT_ACCOUNT_READS = new Set(["account status", "account library", "account market", "account listings", "account sales", "account devices", "account passkeys", "account creator"]);
 /** Open-window shell layout commands safe for Ask Etude and MCP (non-destructive local preferences, no disk/network/credential access). */
-export const AGENT_VIEW_LAYOUT_WRITES = new Set(["view sidebar-items", "view workspace"]);
+export const AGENT_VIEW_LAYOUT_WRITES = new Set(["view sidebar-items", "view workspace", "view home"]);
 /** Market commands that speak for the user in public; reading stats and comments stays open. */
 const AGENT_MARKET_SOCIAL_WRITES = new Set(["market vote", "market comment", "market comment-edit", "market comment-delete", "market report", "market block", "market unblock"]);
 
+/** Notebook databases are collection operations. Import and export may also name files. */
+export const DATABASE_READS = ["show", "schema", "query", "row-show", "export"];
+export const DATABASE_WRITES = [
+  "create", "edit", "row-add", "row-edit", "row-rm", "prop-add", "prop-edit", "prop-rm",
+  "view-add", "view-edit", "view-rm", "template-add", "template-edit", "template-rm", "import-csv",
+];
+const DATABASE_COMMANDS = new Set([...DATABASE_READS, ...DATABASE_WRITES].map((verb) => "note db " + verb));
+
 /** Opening and closing a folder from this computer, and what it shows (dot-names, its trash): only the user. */
 const FOLDER_USER_ONLY = new Set(["folder open", "folder close", "folder edit"]);
+
+const NOTIFY_COMMANDS = new Set(["notify send", "notify list", "notify read", "notify dismiss", "notify clear"]);
 
 /** Activity (src/core/activity.ts) records what the person does in the app: only they turn it on, keep or delete it. */
 export const ACTIVITY_USER_ONLY = new Set(["activity on", "activity off", "activity keep", "activity clear"]);
@@ -98,13 +119,17 @@ export const PLUGIN_USER_ONLY = new Set(["plugin install", "plugin enable", "plu
 export const SHARE_USER_ONLY = new Set(["share create", "share invite", "share role", "share remove", "share accept", "share decline", "share leave", "share stop"]);
 
 /** Sync configuration and credentials belong to the user alone (`sync status` and `sync now` stay allowed). */
-export const SYNC_USER_ONLY = new Set(["sync setup", "sync signin", "sync verify", "sync second-factor", "sync unlock", "sync protect", "sync unprotect", "sync off"]);
+export const SYNC_READ_OR_RUN = new Set(["sync status", "sync now"]);
+export const SYNC_USER_ONLY = new Set(["sync setup", "sync signin", "sync verify", "sync second-factor", "sync unlock", "sync protect", "sync unprotect", "sync password", "sync off"]);
 
 /** AI provider consent belongs to the user alone (`settings consent list` stays allowed). */
 export const CONSENT_USER_ONLY = new Set(["settings consent agree", "settings consent withdraw"]);
 
 /** External calendar subscriptions perform outbound network fetches to user-supplied URLs. */
 export const CALENDAR_NET_USER_ONLY = new Set(["calendar subscribe", "calendar sync"]);
+
+/** Installing skills writes files into agent skill directories on this computer: user-only. */
+export const SKILL_USER_ONLY = new Set(["skill install"]);
 
 /** Commands that write files somewhere even without an output flag. */
 const DEFAULT_WRITERS: Record<string, (values: Record<string, any>) => boolean> = {
@@ -146,13 +171,31 @@ function pathLike(v: string): boolean {
   if (v === "-" || v === "") return false;
   if (isSafeMediaUrl(v)) return false;
   if (/^\s*[[{]/.test(v)) return false;
-  if (v.startsWith("file:")) return true;
+  if (/^file:/i.test(v)) return true;
   if (/^[a-z]+:\/\//i.test(v)) return false;
   return isAbsolute(v) || /[/\\~]/.test(v) || v.startsWith(".") || existsSync(resolve(v));
 }
 
-function real(p: string): string {
-  const abs = resolve(p.startsWith("file:") ? fileURLToPath(p) : p);
+/** True when a `--script` value looks like a disk path rather than inline JS code. */
+function scriptPathLike(v: string): boolean {
+  const s = v.trim();
+  if (!s || s === "-" || s.includes("\n")) return false;
+  if (existsSync(resolve(s))) return true;
+  if (/^file:/i.test(s) || isAbsolute(s)) return true;
+  return /^(?:~|\.\.?)[\\/][^"'<>;=(){}]+$/.test(s);
+}
+
+function real(p: string): string | null {
+  if (p.includes("\0")) return null;
+  let target = p;
+  if (/^file:/i.test(p)) {
+    try {
+      target = fileURLToPath(p);
+    } catch {
+      return null;
+    }
+  }
+  const abs = resolve(target);
   try {
     return realpathSync(abs);
   } catch {
@@ -165,11 +208,14 @@ const inside = (p: string, root: string) => p === root || p.startsWith(root.ends
 /** True when `p` resolves inside the agent's attachment directory (after following symlinks). */
 export function isInsideAttachmentDir(p: string, attachmentDir: string | undefined): boolean {
   if (!attachmentDir) return false;
-  return inside(real(p), real(attachmentDir));
+  const rp = real(p);
+  const rr = real(attachmentDir);
+  if (!rp || !rr) return false;
+  return inside(rp, rr);
 }
 
 export interface GuardInput {
-  cmd: CommandSpec;
+  cmd: CommandDescriptor;
   values: Record<string, any>;
   named: Record<string, any>;
   /** Dynamic `--<field>-file` flags parsed alongside known flags. */
@@ -180,34 +226,72 @@ export interface GuardInput {
 
 /** Shared user-only command refusal enforced for both Ask Etude and `etude mcp`. */
 function sharedUserOnlyRefusal(name: string): string | null {
+  if (/^(?:terminal(?: |$)|\/api\/terminal(?:\/|$))/.test(name)) return "Only the user can control a terminal.";
+  if (name === "note lecture") return "Only the user can send a lecture transcript to an AI provider.";
   const user = `Ask the user to run it themselves if they want it.`;
   const profile = profileCommandRefusal(name);
   if (profile) return profile;
+  if (name.startsWith("notify ") && !NOTIFY_COMMANDS.has(name)) return "unknown notification operation";
+  if (name.startsWith("note db ") && !DATABASE_COMMANDS.has(name)) return "unknown Notebook database operation";
   if (FOLDER_USER_ONLY.has(name)) return `the assistant can't choose which folders on this computer are open in the Notebook (\`etude ${name}\`). ${user}`;
   if (name === "agent cwd") return `the assistant can't change a chat's working folder on this computer (\`etude ${name}\`). ${user}`;
   if (ACTIVITY_USER_ONLY.has(name)) return `the assistant can't turn Activity on or off, change how long it's kept or delete it (\`etude ${name}\`): that's the user's choice, in Settings → Privacy or with the etude CLI.`;
   if (PLUGIN_USER_ONLY.has(name) || (name.startsWith("plugin ") && !PLUGIN_READ_ONLY.has(name))) return `the assistant can't install, enable, disable, uninstall or change permissions for plugins (\`etude ${name}\`): that's the user's choice, in Settings → Plugins or with the etude CLI.`;
   if (SHARE_USER_ONLY.has(name)) return `the assistant can't share notes, invite people or change share membership (\`etude ${name}\`). ${user}`;
-  if (SYNC_USER_ONLY.has(name)) return `the assistant can't change Sync settings or credentials (\`etude ${name}\`). ${user}`;
+  if (SYNC_USER_ONLY.has(name) || (name.startsWith("sync ") && !SYNC_READ_OR_RUN.has(name))) return `the assistant can't change Sync settings or credentials (\`etude ${name}\`). ${user}`;
   if (CONSENT_USER_ONLY.has(name)) return `the assistant can't agree to or withdraw AI provider consent (\`etude ${name}\`): only the user can, in Settings → AI grading or with the etude CLI.`;
   if (CALENDAR_NET_USER_ONLY.has(name)) return `the assistant can't subscribe to or fetch external calendar URLs (\`etude ${name}\`). ${user}`;
+  if (SKILL_USER_ONLY.has(name)) return `the assistant can't install skills on this computer (\`etude ${name}\`). ${user}`;
   if (name.startsWith("folder sync ") && name !== "folder sync list") return `the assistant can't choose which folders Sync carries to other devices (\`etude ${name}\`). ${user}`;
   if (name.startsWith("account ") && !AGENT_ACCOUNT_READS.has(name)) return `the assistant can't change the Etude account, buy, sell or sign in. ${user}`;
   if (AGENT_MARKET_SOCIAL_WRITES.has(name)) return `the assistant can't vote, comment, report or block on the Market in your name. ${user}`;
   return null;
 }
 
+/** Shared `market install` plugin/file guard enforced for both Ask Etude and `etude mcp`. */
+function marketInstallRefusal(name: string, values: Record<string, any>): string | null {
+  if (name !== "market install") return null;
+  const kind = Object.hasOwn(values, "kind") ? values.kind : undefined;
+  if (typeof kind === "string" && kind.trim().toLowerCase() === "plugin") {
+    return "the assistant can't install plugins from the Market (`etude market install --kind plugin`): that's the user's choice, in Settings → Plugins or with the etude CLI.";
+  }
+  const file = Object.hasOwn(values, "file") ? values.file : undefined;
+  if (typeof file === "string" && file.trim() !== "") {
+    return "the assistant can't install raw Market entry files (`etude market install --file`): ask the user to run it themselves, or use `pack import` / `theme import` for decks and themes.";
+  }
+  return null;
+}
+
 /** Why `etude mcp` may not run this invocation, or null when it may. */
-export function mcpRefusal(cmd: CommandSpec, values: Record<string, any> = {}, named: Record<string, any> = {}): string | null {
+export function mcpRefusal(cmd: CommandDescriptor, values: Record<string, any> = {}, named: Record<string, any> = {}): string | null {
   const name = cmd.name;
   const shared = sharedUserOnlyRefusal(name);
   if (shared) return shared;
+  if (name === "note db export" && values.output !== undefined) return "export over MCP returns text only, omit --output";
+  if (name === "note db import-csv" && values["csv-file"] !== undefined && values["csv-file"] !== "-") return "import over MCP takes inline --csv or stdin";
+  if (name === "note import-notion" && named.file !== "-") return "import a Notion ZIP over MCP with - and base64 stdin";
   if (name === "settings chatgpt import" || name === "media prune") return `\`etude ${name}\` isn't available over MCP. Ask the user to run it themselves.`;
+  if (name === "etudim render") {
+    if (Object.hasOwn(values, "out") && values.out !== undefined) {
+      return "the assistant can't write files on disk over MCP (`etude etudim render --out`): use `--note <title>` or the `etudim` tool's `save_note` to save into the Notebook instead.";
+    }
+    if (Object.hasOwn(values, "script-file") && values["script-file"] !== undefined && String(values["script-file"]).trim() !== "-") {
+      return "the assistant can't read local files from disk over MCP (`etude etudim render --script-file`): pass inline JS via `--script` or `-` with stdin instead.";
+    }
+    if (typeof values.script === "string" && scriptPathLike(values.script)) {
+      return "the assistant can't read local files from disk over MCP (`etude etudim render --script`): pass inline JS or `-` with stdin instead.";
+    }
+  }
+  if ((name === "etudim render" || name === "etudim validate") && named.source !== undefined && pathLike(String(named.source))) {
+    return `the assistant can't read local files from disk over MCP (\`etude ${name}\`): pass inline JSON or \`-\` with stdin instead.`;
+  }
   if (typeof values.url === "string" && values.url && name.startsWith("market ")) return `the assistant can't point the Market at another catalog (--url).`;
+  const market = marketInstallRefusal(name, values);
+  if (market) return market;
   if (name === "settings set" || name === "settings unset") {
     const keys: string[] = name === "settings set" ? (named.pairs ?? []).map((p: string) => String(p).split("=")[0].trim()) : (named.keys ?? []).map(String);
     for (const k of keys) {
-      const why = agentsSettingRefusal(k);
+      const why = agentSettingRefusal(k);
       if (why) return why;
     }
   }
@@ -222,10 +306,16 @@ export function agentRefusal({ cmd, values, named, extra = [], attachmentDir }: 
   const shared = sharedUserOnlyRefusal(name);
   if (shared) return shared;
 
+  if (name === "note db export" && values.output !== undefined) return "database export returns text only, omit --output";
+  if (name === "note db import-csv" && values["csv-file"] !== undefined && values["csv-file"] !== "-" && !isInsideAttachmentDir(values["csv-file"], attachmentDir)) return "import only an attached CSV or use inline --csv";
+  if (name === "note import-notion" && named.file !== "-" && (typeof named.file !== "string" || !isInsideAttachmentDir(resolve(named.file), attachmentDir)))
+    return "the assistant can only import a Notion ZIP attached to this chat or supplied as base64 on stdin";
   const folder = name === "folder" || name.startsWith("folder ");
 
   // Another catalog or feed: the configured Market is the only one the agent reads.
   if (typeof values.url === "string" && values.url && name.startsWith("market ")) return `the assistant can't point the Market at another catalog (--url). ${user}`;
+  const market = marketInstallRefusal(name, values);
+  if (market) return market;
 
   if (name === "settings set" || name === "settings unset") {
     const keys: string[] = name === "settings set" ? (named.pairs ?? []).map((p: string) => String(p).split("=")[0].trim()) : (named.keys ?? []).map(String);
@@ -265,6 +355,14 @@ export function agentRefusal({ cmd, values, named, extra = [], attachmentDir }: 
     if (WRITE_ARGS.has(k) || (k === "file" && WRITE_FILE_ARG.has(name))) writes.push(...list);
     else if (READ_ARGS.has(k) && !(k === "path" && NON_DISK_PATH_ARG.has(name))) reads.push(...list);
   }
+  // `etudim render --out` is always refused for Ask Etude (even `--out -` or empty) so no disk write occurs.
+  if (name === "etudim render" && Object.hasOwn(values, "out") && values.out !== undefined) {
+    return `the assistant can't write files on this computer (\`etude ${name}\` with an output path). ${user}`;
+  }
+  // `etudim render --script` may receive a file path instead of inline JS; check attachment-dir containment pre-flight.
+  if (name === "etudim render" && typeof values.script === "string" && scriptPathLike(values.script)) {
+    reads.push(values.script);
+  }
   // `settings avatar set photo:<path>` and `settings banner set image:<path>` import local image files.
   if (name === "settings avatar set" && typeof named.value === "string") {
     const raw = named.value.trim();
@@ -280,7 +378,8 @@ export function agentRefusal({ cmd, values, named, extra = [], attachmentDir }: 
   const root = real(attachmentDir);
   for (const r of reads) {
     if (!pathLike(r)) continue;
-    if (!inside(real(r), root)) return `the assistant can only read files the user attached to this chat; "${r}" isn't one. ${user}`;
+    const resolved = real(r);
+    if (!root || !resolved || !inside(resolved, root)) return `the assistant can only read files the user attached to this chat; "${r}" isn't one. ${user}`;
   }
   return null;
 }

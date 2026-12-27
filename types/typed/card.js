@@ -13,7 +13,7 @@ if (!input.placeholder) {
 }
 etude.getAnswer(() => input.value);
 input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { e.preventDefault(); etude.submit(); }
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); etude.submit(); }
 });
 let refreshAccepted = () => {};
 etude.onLocale(() => refreshAccepted());
@@ -28,7 +28,7 @@ etude.onResult(({ grade, key, answer }) => {
   const yours = etude.$(".ex-yours");
   if (yours) {
     yours.innerHTML = given
-      ? `<span data-i18n-slots="card.typed.youWrote" data-i18n-fallback="You wrote {answer}">${etude.escape(etude.t("card.typed.youWrote", "You wrote {answer}", { answer: "\u0000" })).replace("\u0000", `<b data-i18n-slot="answer" class="${ok ? "ok" : "no"}">${etude.escape(given)}</b>`)}</span>`
+      ? `<span data-i18n-slots="card.typed.youWrote" data-i18n-fallback="You wrote {answer}">${etude.escape(etude.t("card.typed.youWrote", "You wrote {answer}", { answer: "\u0000" })).replace("\u0000", () => `<b data-i18n-slot="answer" class="${ok ? "ok" : "no"}">${etude.escape(given)}</b>`)}</span>`
       : document.body.dataset.preview
         ? ""
         : `<span data-i18n="card.typed.leftBlank">${etude.escape(etude.t("card.typed.leftBlank", "You left it blank"))}</span>`;
@@ -43,7 +43,7 @@ etude.onResult(({ grade, key, answer }) => {
         ? items.join(", ")
         : new Intl.ListFormat(etude.locale, { type: "unit" }).formatToParts(items.map((_, i) => String(i)))
           .map((part) => part.type === "element" ? items[Number(part.value)] : etude.escape(part.value)).join("");
-      also.innerHTML = `<span data-i18n-slots="card.typed.alsoAccepted" data-i18n-fallback="Also accepted: {answers}">${etude.escape(etude.t("card.typed.alsoAccepted", "Also accepted: {answers}", { answers: "\u0000" })).replace("\u0000", `<span data-i18n-slot="answers">${list}</span>`)}</span>`;
+      also.innerHTML = `<span data-i18n-slots="card.typed.alsoAccepted" data-i18n-fallback="Also accepted: {answers}">${etude.escape(etude.t("card.typed.alsoAccepted", "Also accepted: {answers}", { answers: "\u0000" })).replace("\u0000", () => `<span data-i18n-slot="answers">${list}</span>`)}</span>`;
     };
     refreshAccepted();
   }
