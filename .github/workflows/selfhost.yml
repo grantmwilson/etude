@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: [newest, v3.9.7]
+        release: [newest, v3.12.1]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
