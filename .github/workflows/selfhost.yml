@@ -69,7 +69,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
         working-directory: ${{ runner.temp }}/app
       - name: Tests of the fixes
-        run: node --test test/undo-ctrl-z.test.ts test/sweep-ui-shell.test.ts test/tests-mode.test.ts
+        run: node --test test/math-root-sign.test.ts test/undo-ctrl-z.test.ts test/sweep-ui-shell.test.ts test/tests-mode.test.ts
         working-directory: ${{ runner.temp }}/app
       - run: npm run typecheck
         working-directory: ${{ runner.temp }}/app
