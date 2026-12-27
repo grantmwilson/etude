@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Weekly: update to the newest release and report to healthchecks.io.
+# Weekly: update to the newest release (or pin.env's branch) and report to healthchecks.io.
 # Run by cron (setup.sh installs it).
 set -uo pipefail
 cd "$(dirname "$0")" || exit 1

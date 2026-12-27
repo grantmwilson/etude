@@ -4,6 +4,8 @@
 # already running with this folder's new files, wait until it is healthy, then
 # put the new site live. If any step fails, the previous commit is put back and
 # deployed again. It never changes the Etude release; the weekly update does.
+# The exception is pin.env: while it names a branch, each deploy builds that
+# branch's newest commit, and the deploy that deletes it goes back to releases.
 #
 # GitHub Actions runs it over SSH when selfhost/ changes on main and its checks
 # pass, with a key that can run nothing else (README.md, "Automatic deploys").
@@ -29,11 +31,7 @@ main() {
   flock 9
   export ETUDE_UPDATE_LOCKED=1 ETUDE_RECREATE=1
 
-  local release
-  if ! release=$(git -C app describe --tags --exact-match 2>/dev/null); then
-    echo "error: no Etude release is checked out in selfhost/app; run selfhost/setup.sh first" >&2
-    exit 2
-  fi
+  [ -d app/.git ] || { echo "error: no Etude checkout in selfhost/app; run selfhost/setup.sh first" >&2; exit 2; }
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "error: the checkout on the server has local changes; commit or undo them first:" >&2
     git status --short --untracked-files=no >&2
@@ -58,8 +56,8 @@ main() {
 
   echo "==> Updating the checkout to $target"
   git merge --ff-only --quiet "$target"
-  if deploy_release "$release"; then
-    echo "==> Deployed $(git log -1 --format='%h %s') with Etude $release"
+  if deploy_release; then
+    echo "==> Deployed $(git log -1 --format='%h %s') with Etude $(running)"
     return 0
   fi
 
@@ -67,7 +65,7 @@ main() {
   if [ "$previous" != "$target" ]; then
     echo "==> Putting $(git rev-parse --short "$previous") back" >&2
     git reset --quiet --keep "$previous"
-    if deploy_release "$release"; then
+    if deploy_release; then
       echo "$(git log -1 --format='%h %s') is running again." >&2
     else
       echo "error: the previous commit didn't come back either; see the messages above." >&2
@@ -76,11 +74,22 @@ main() {
   exit 1
 }
 
-# Check the site first, so a bad one stops the deploy before anything restarts.
+# What selfhost/app holds: a release's tag, or a pinned branch's commit.
+running() {
+  git -C app describe --tags --exact-match 2>/dev/null || git -C app rev-parse --short HEAD
+}
+
+# Which Etude to run with this folder's files. While pin.env names a branch,
+# update.sh builds that branch's newest commit. Otherwise the release already
+# running is rebuilt, or, right after pin.env is deleted (app is on a branch's
+# commit), the newest release.
 deploy_release() {
+  local release=""
+  if [ ! -f pin.env ]; then release=$(git -C app describe --tags --exact-match 2>/dev/null || true); fi
+  # Check the site first, so a bad one stops the deploy before anything restarts.
   echo "==> Checking Etude's Caddy site"
   ./caddy-site.sh --check || return 1
-  ./update.sh "$1" || return 1
+  ./update.sh ${release:+"$release"} || return 1
   echo "==> Caddy"
   ./caddy-site.sh || return 1
 }
