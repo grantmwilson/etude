@@ -25,7 +25,7 @@ const GROUPS: { id: string; titleKey: string; descriptionKey?: string; rows: Row
       { keys: ["-"], whatKey: "settings.shortcuts.study.buryCard" },
       { keys: ["!"], whatKey: "settings.shortcuts.study.suspendNote" },
       { keys: ["@"], whatKey: "settings.shortcuts.study.suspendCard" },
-      { keys: ["U", `${mod}+Z`], whatKey: "settings.shortcuts.study.undoRating" },
+      { keys: [`${mod}+Z`], whatKey: "settings.shortcuts.study.undoRating" },
       { keys: ["Esc"], whatKey: "settings.shortcuts.study.backToDecks" },
     ],
   },

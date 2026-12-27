@@ -760,7 +760,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
       if (key === "-" || key === "=") return void setAside("bury", key === "=");
       if (key === "@" || key === "!") return void setAside("suspend", key === "!");
     }
-    if ((key === "Undo" || key.toLowerCase() === "u") && (phase === "answer" || phase === "result" || phase === "done")) return void undo();
+    if (key === "Undo" && (phase === "answer" || phase === "result" || phase === "done")) return void undo();
     if (key.toLowerCase() === "r" && (phase === "answer" || (phase === "result" && card?.scheduler.ratings !== false))) {
       const target = phase === "result" && flip?.key === currentKey && flip.side === "back" ? backFrame.current : frame.current;
       target?.playAudio({ scope: "all" });

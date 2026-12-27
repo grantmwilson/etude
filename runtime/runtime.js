@@ -588,6 +588,9 @@ function isEmptyField(el) {
 }
 
 function forwardKeys() {
+  // Ctrl+Z in a field takes back typing, so it only undoes the last rating before anything was typed on the card.
+  let typed = false;
+  window.addEventListener("input", () => (typed = true), true);
   window.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     const typing = e.target instanceof HTMLElement && (e.target.matches("input, textarea, select, [contenteditable]") || e.target.isContentEditable);
@@ -596,7 +599,7 @@ function forwardKeys() {
       if (!e.repeat) send("key", { key: "Mod+Enter" });
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && (document.body.dataset.mode === "result" || !typing)) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && (document.body.dataset.mode === "result" || !typing || (!typed && isEmptyField(e.target)))) {
       if (document.body.dataset.mode === "result") {
         e.preventDefault();
         if (!e.repeat) send("key", { key: "Undo" });
@@ -634,7 +637,7 @@ function forwardKeys() {
       if (e.key === " ") e.preventDefault();
       return;
     }
-    const keys = result ? ["1", "2", "3", "4", " ", "Enter", "u", "U", "r", "R", "=", "-", "@", "!"] : [" ", "Enter", "u", "U", "r", "R", "=", "-", "@", "!"];
+    const keys = result ? ["1", "2", "3", "4", " ", "Enter", "r", "R", "=", "-", "@", "!"] : [" ", "Enter", "r", "R", "=", "-", "@", "!"];
     if (!keys.includes(e.key)) return;
     // Let the card's own handlers run first; forward only keys the card didn't use.
     setTimeout(() => {
