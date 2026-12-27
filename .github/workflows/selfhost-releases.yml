@@ -1,0 +1,94 @@
+# The patch check: every day, adds this fork's patches (selfhost/patches) to
+# Etude's newest release and runs Etude's type check, tests and build. A pass
+# is marked with a tag, tested/<release>-<patches>, where <patches> is the start
+# of the git tree id of selfhost/patches. The server's weekly update installs a
+# new release only once it has that tag (selfhost/update.sh), so it needs no
+# secret: the fork is public and the server reads its tags with git.
+name: Self-host releases
+
+on:
+  schedule:
+    - cron: "15 4 * * *" # 04:15 UTC daily, before the Sunday 07:30 UTC update
+  # When the patches change on main, so the new set is checked the same day.
+  push:
+    branches: [main]
+    paths: ["selfhost/patches/**", ".github/workflows/selfhost-releases.yml"]
+  # A pull request that changes this file runs the check without marking a pass.
+  pull_request:
+    paths: [".github/workflows/selfhost-releases.yml"]
+  # By hand from the Actions tab, for example right after a security release.
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release to check, like v3.12.2 (blank: the newest)"
+        required: false
+
+permissions:
+  contents: write # to push the tested/* tag
+
+concurrency:
+  group: selfhost-releases
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Release and patches
+        id: pick
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          source=https://github.com/Zibhelina/etude.git
+          if [ -z "$RELEASE" ]; then
+            RELEASE=$(git ls-remote --tags --refs --sort=-v:refname "$source" 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          fi
+          [[ $RELEASE =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no release called '$RELEASE'"; exit 1; }
+          patches=$(git rev-parse --verify --quiet HEAD:selfhost/patches || echo none)
+          tag="tested/$RELEASE-${patches:0:12}"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "done=1" >> "$GITHUB_OUTPUT"
+            echo "Etude $RELEASE already passed with these patches ($tag)."
+          fi
+          echo "Etude $RELEASE, patches ${patches:0:12}"
+      - name: Add the patches to the release
+        if: steps.pick.outputs.done != '1'
+        env:
+          RELEASE: ${{ steps.pick.outputs.release }}
+        run: |
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$RELEASE" https://github.com/Zibhelina/etude.git "$RUNNER_TEMP/app"
+          for patch in "$PWD"/selfhost/patches/*.patch; do
+            [ -e "$patch" ] || continue
+            echo "Applying ${patch##*/}"
+            git -C "$RUNNER_TEMP/app" apply --index "$patch" || { echo "::error::selfhost/patches/${patch##*/} doesn't fit Etude $RELEASE"; exit 1; }
+          done
+          for f in selfhost/patches/tests/*.test.ts; do [ -e "$f" ] && cp "$f" "$RUNNER_TEMP/app/test/"; done
+          for f in selfhost/patches/tests/*.study.ts; do [ -e "$f" ] && cat "$f" >> "$RUNNER_TEMP/app/test/sweep-ui-shell.test.ts"; done
+          true
+      - if: steps.pick.outputs.done != '1'
+        run: npm ci --no-audit --no-fund
+        working-directory: ${{ runner.temp }}/app
+      - if: steps.pick.outputs.done != '1'
+        run: npm run typecheck
+        working-directory: ${{ runner.temp }}/app
+      - if: steps.pick.outputs.done != '1'
+        run: npm test
+        working-directory: ${{ runner.temp }}/app
+      - if: steps.pick.outputs.done != '1'
+        run: npm run build
+        working-directory: ${{ runner.temp }}/app
+      - name: Mark the pass
+        if: steps.pick.outputs.done != '1' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          echo "Marked $TAG"
