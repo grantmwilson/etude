@@ -18,6 +18,7 @@ import { collectionRoutes } from "./routes-collection.ts";
 import { notificationRoutes } from "./routes-notifications.ts";
 import { calendarRoutes } from "./routes-calendar.ts";
 import { studyRoutes } from "./routes-study.ts";
+import { testRoutes } from "./routes-tests.ts";
 import { settingsRoutes } from "./routes-settings.ts";
 import { agentRoutes } from "./routes-agent.ts";
 import { agentHubGuard, desktopClusterGraphOrigin } from "./routes-agent-hub.ts";
@@ -417,6 +418,7 @@ export function createApp(etude: Etude, opts: AppOptions = {}) {
   notificationRoutes(app, etude);
   calendarRoutes(app, etude);
   studyRoutes(app, etude);
+  testRoutes(app, etude);
   settingsRoutes(app, etude);
   agentRoutes(app, etude, opts);
   marketRoutes(app, etude, opts);

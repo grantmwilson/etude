@@ -67,7 +67,8 @@ test("browser boot keeps storage recovery separate and the application graph sma
   t.diagnostic(`${initial.length} initial chunks, ${bytes} bytes, ${bootstrap.length} bootstrap chunks`);
   assert.ok(initial.length <= 15, String(initial.length));
   // Shell budget: about 4% over what it takes now (1_539_481). Something heavier belongs in a lazy chunk.
-  assert.ok(bytes < 1_600_000, String(bytes));
+  // Tests (its sidebar entry and English strings) adds about 4 KB.
+  assert.ok(bytes < 1_605_000, String(bytes));
   for (const id of modules(initial)) {
     assert.doesNotMatch(id, /\/(?:@excalidraw|pdfjs-dist|@?codemirror|@tiptap|manim-web|@?shiki)\/|\/manim-runtime\.js|\/(?:lecture|lecture-capture|note-audio)\.tsx?$/);
   }

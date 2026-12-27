@@ -199,7 +199,7 @@ export function App() {
     if (!sum || !sum.screens.some((s) => s.id === screenId)) return;
     navigate(`/plugin/${encodeURIComponent(pluginId)}/${encodeURIComponent(screenId)}`, { replace: true, top: true });
   }, [pendingHome, awaitingDesktopMigration, bareRoot, pluginUi.safeMode, pluginUi.homeScreen, pluginUi.summaries]);
-  const studying = path === "/study" || path === "/watch";
+  const studying = path === "/study" || path === "/watch" || path === "/test";
   const inActiveGame = path.startsWith("/games/");
   const fullStudy = studying && phone;
   const notesId = useRef<string | null>(null);

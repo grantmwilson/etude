@@ -16,6 +16,6 @@ export function sidebarShortcut(e: KeyboardEvent): "rail" | "open" | "toggle" | 
   // Clearing notifications remains available while typing.
   if (comma && e.code === "Comma" && !e.shiftKey && document.querySelector("[data-sonner-toast]")) return "dismiss";
   if (shortcutBlocked(e) || !document.querySelector("[data-shell-sidebar]")) return null;
-  if (!mod && document.querySelector('[data-app-room="/study"], [data-app-room="/watch"]')) return null;
+  if (!mod && document.querySelector('[data-app-room="/study"], [data-app-room="/watch"], [data-app-room="/test"]')) return null;
   return comma ? "toggle" : bracket === "[" ? "rail" : "open";
 }

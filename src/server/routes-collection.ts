@@ -10,6 +10,7 @@ import { isFsId } from "../core/folders.ts";
 import { DB_PARTS } from "../core/database-store.ts";
 import { NOTION_MAX_UPLOAD } from "../core/notion-types.ts";
 import { body, checkOptionalText, integerField, MAX_IMPORT_JSON_BYTES, mimeEssence, optionalFlag, optionalIndex, positiveId, readBody, requiredText } from "./http.ts";
+import { withoutTests } from "./routes-tests.ts";
 
 type NoteInput = NonNullable<Parameters<Etude["notes"]["create"]>[0]>;
 
@@ -241,7 +242,7 @@ export function collectionRoutes(app: Hono, etude: Etude) {
   app.delete("/api/notes/:id", (c) => c.json(etude.notes.delete(c.req.param("id"))));
 
   // --------------------------------------------------------------- decks
-  app.get("/api/decks", (c) => c.json(etude.deckTree({ archived: c.req.query("archived") === "1" })));
+  app.get("/api/decks", (c) => c.json(withoutTests(etude, etude.deckTree({ archived: c.req.query("archived") === "1" }))));
   app.get("/api/decks/archive-count", (c) => c.json({ count: archiveCount(etude.db) }));
   app.get("/api/decks/archive", (c) => c.json(etude.archiveSummary()));
   app.post("/api/decks", async (c) => {
