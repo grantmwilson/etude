@@ -7,6 +7,7 @@ export const SIDEBAR_ROUTES = [
   "/start",
   "/",
   "/courses",
+  "/tests",
   "/notes",
   "/agents",
   "/agenda",
@@ -32,6 +33,7 @@ export const SIDEBAR_ITEMS: readonly SidebarItemMeta[] = [
   { route: "/start", label: "Home", labelKey: "shell.nav.home", group: "study" },
   { route: "/", label: "Decks", labelKey: "shell.nav.library", group: "study" },
   { route: "/courses", label: "Courses", labelKey: "shell.nav.courses", group: "study" },
+  { route: "/tests", label: "Tests", labelKey: "shell.nav.tests", group: "study" },
   { route: "/notes", label: "Notes", labelKey: "shell.nav.notebook", group: "study" },
   { route: "/agents", label: "Etudex", labelKey: "shell.nav.agents", group: "study" },
   { route: "/agenda", label: "Agenda", labelKey: "shell.nav.agenda", group: "study" },
@@ -335,7 +337,7 @@ function samePrefs(a: SidebarPrefs, b: SidebarPrefs): boolean {
 // opting into the compact defaults rewrites the user's preset, home or layout.
 // After an explicit edit, keep the compact sidebar but use
 // the edited workspace instead of projecting the compact primary routes.
-export const COMPACT_SIDEBAR_ROUTES: readonly SidebarRoute[] = ["/start", "/", "/courses", "/notes", "/agenda", "/games", "/market"];
+export const COMPACT_SIDEBAR_ROUTES: readonly SidebarRoute[] = ["/start", "/", "/courses", "/tests", "/notes", "/agenda", "/games", "/market"];
 
 type Navigation = "classic" | "compact" | "customized";
 function readNavigation(): Navigation {

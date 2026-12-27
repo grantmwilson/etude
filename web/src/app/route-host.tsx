@@ -8,6 +8,8 @@ import {
   LazyAgentGraphPage,
   LazyBrowsePage,
   LazyCoursesPage,
+  LazyTestsPage,
+  LazyTestRunPage,
   LazyCoursePage,
   LazyGamesPage,
   LazyDeckHomePage,
@@ -95,6 +97,8 @@ export const RouteHost = memo(function RouteHost({
     if (path === "/settings") return <LazySettingsPage />;
     if (path === "/market") return <LazyMarketPage />;
     if (path === "/courses") return <LazyCoursesPage />;
+    if (path === "/tests") return <LazyTestsPage key={params.get("test") ?? "__all"} test={params.get("test") ?? undefined} />;
+    if (path === "/test") return <LazyTestRunPage key={params.get("sitting")} sitting={Number(params.get("sitting"))} />;
     if (path === "/course") return <LazyCoursePage key={params.get("id")} id={params.get("id") ?? ""} lesson={params.get("lesson")} />;
     if (path === "/games" || path.startsWith("/games/")) {
       const seg = path.startsWith("/games/") ? safeDecodeURIComponent(path.slice("/games/".length).split("/")[0] ?? "") : null;

@@ -8,6 +8,7 @@ import { hashString, interleave, parse } from "./util.ts";
 import type { QueueCapabilities, QueueResult, StudyScope, StudyCard } from "./engine-contracts.ts";
 import { queueRows, sessionProgress, dailyAnswers, type Candidate, type QueueScope, type QueueSource, type QueueRow } from "./queue-source.ts";
 import { optionalType } from "./engine-types.ts";
+import { testDeckIds, testDeckNames } from "./tests-store.ts";
 
 export interface QueueHost {
   engine: QueueCapabilities & DeckReadAccess;
@@ -100,9 +101,10 @@ export function scheduledQueue(host: QueueHost, scope: StudyScope, src?: QueueSo
   const rows = src ? src.cards(deck!) : queueRows(host.engine.db, selection, t, watchIds(host, deck));
   if (src) {
     const watching = new Map<string, boolean>();
+    const tests = testDeckNames(host.engine.db);
     let kept = 0;
     for (const row of rows) {
-      if (!watching.has(row.deck)) watching.set(row.deck, host.engine.configFor(row.deck).mode === "watch");
+      if (!watching.has(row.deck)) watching.set(row.deck, host.engine.configFor(row.deck).mode === "watch" || tests.has(row.deck));
       if (!watching.get(row.deck)) rows[kept++] = row;
     }
     rows.length = kept;
@@ -115,10 +117,11 @@ function watchIds(host: QueueHost, deck?: string) {
   // Under binary collation ":;" is the exclusive upper bound for the literal "::" prefix.
   const within = deck ? " AND (name = ? OR (name >= ? AND name < ?))" : "";
   const ids: number[] = [];
+  const tests = testDeckIds(host.engine.db); // Tests are never studied either.
   for (const d of host.engine.db.all<{ id: number; name: string }>(
     `SELECT id, name FROM decks WHERE archived = 0${within}`, ...(deck ? [deck, deck + "::", deck + ":;"] : []),
   )) {
-    if (host.engine.configFor(d.name).mode === "watch") ids.push(d.id);
+    if (host.engine.configFor(d.name).mode === "watch" || tests.has(d.id)) ids.push(d.id);
   }
   return ids;
 }

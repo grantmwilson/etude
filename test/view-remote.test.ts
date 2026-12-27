@@ -184,7 +184,7 @@ test("view sidebar-items: reversible navigation controls reach the sidebar store
     const compact = await items("--compact-navigation=on");
     assert.equal(compact.code, 0, compact.err);
     assert.equal(compact.json.compactNavigation, true);
-    assert.deepEqual(compact.json.visible, ["/start", "/", "/courses", "/notes", "/agenda", "/games", "/market"]);
+    assert.deepEqual(compact.json.visible, ["/start", "/", "/courses", "/tests", "/notes", "/agenda", "/games", "/market"]);
     const all = await items("--show-all=on");
     assert.equal(all.code, 0, all.err);
     assert.equal(all.json.showAllTools, true);
@@ -201,7 +201,7 @@ test("view sidebar-items: reversible navigation controls reach the sidebar store
 });
 
 test("etude view sidebar-items, workspace, home, show snapshot, and go aliases", async () => {
-  assert.equal(SIDEBAR_ROUTES.length, 8);
+  assert.equal(SIDEBAR_ROUTES.length, 9);
   assert.equal(SIDEBAR_ROUTES[0], "/start");
   assert.deepEqual([...WORKSPACE_HOME_CHOICES], ["/start", "/", "/courses", "/notes", "/agents", "/agenda"]);
   const s = scratch();
@@ -304,11 +304,11 @@ test("etude view sidebar-items, workspace, home, show snapshot, and go aliases",
       const emptyOnly = await cli(s.home, s.db, ["view", "sidebar-items", "--only="]);
       assert.notEqual(emptyOnly.code, 0);
 
-      // --reset restores all 8 items and /start home.
+      // --reset restores all 9 items and /start home.
       const resetRes = await cli(s.home, s.db, ["view", "sidebar-items", "--reset"]);
       assert.equal(resetRes.code, 0, resetRes.err);
       assert.deepEqual(resetRes.json.hidden, []);
-      assert.equal(resetRes.json.visible.length, 8);
+      assert.equal(resetRes.json.visible.length, 9);
       assert.equal(resetRes.json.visible[0], "/start");
       assert.equal(resetRes.json.mode, "study");
       assert.equal(resetRes.json.home, "/start");
@@ -379,7 +379,7 @@ test("MCP notes_view exposes sidebar-items, workspace, and home in schema and ex
         sidebar: "open",
         pages: true,
         panel: false,
-        sidebarHidden: ["/start", "/", "/courses", "/agenda", "/games", "/market"],
+        sidebarHidden: ["/start", "/", "/courses", "/tests", "/agenda", "/games", "/market"],
         workspaceMode: "agents",
         workspaceHome: "/agents",
       },

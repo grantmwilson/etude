@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { BigSwitch, Block } from "@/components/settings-ui";
-import { AgendaIcon, AgentsIcon, CoursesIcon, GamesIcon, HomeIcon, LibraryIcon, MarketIcon, NotesIcon } from "@/components/nav-icons";
+import { AgendaIcon, AgentsIcon, CoursesIcon, GamesIcon, HomeIcon, LibraryIcon, MarketIcon, NotesIcon, TestsIcon } from "@/components/nav-icons";
 import {
   SIDEBAR_ITEMS,
   SIDEBAR_ITEM_BY_ROUTE,
@@ -31,6 +31,7 @@ const SIDEBAR_ROUTE_ICON: Record<SidebarRoute, React.ComponentType<{ className?:
   "/start": HomeIcon,
   "/": LibraryIcon,
   "/courses": CoursesIcon,
+  "/tests": TestsIcon,
   "/notes": NotesIcon,
   "/agents": AgentsIcon,
   "/agenda": AgendaIcon,

@@ -38,6 +38,8 @@ const SIDEBAR_ROUTE_ALIASES: Record<string, SidebarRoute> = {
   decks: "/",
   "/courses": "/courses",
   courses: "/courses",
+  "/tests": "/tests",
+  tests: "/tests",
   "/notes": "/notes",
   notes: "/notes",
   notebook: "/notes",

@@ -5,6 +5,7 @@ import { recallAt } from "./engine-stats.ts";
 import * as sched from "./scheduler.ts";
 import { deckParts, parse } from "./util.ts";
 import type { HomeDeckRow, HomeSummary } from "./home.ts";
+import { testDeckIds } from "./tests-store.ts";
 
 export type RootAgg = {
   id: string;
@@ -43,7 +44,7 @@ export function readHomeDecks(etude: Etude, window: DeckWindow) {
   const db = etude.db;
   const deckRows = db.all<{ id: number; name: string; icon: string | null; config: string; preset_id: string | null }>(
     "SELECT id, name, icon, config, preset_id FROM decks WHERE archived = 0 ORDER BY position IS NULL, position, name COLLATE NOCASE",
-  );
+  ).filter(((tests) => (d: { id: number }) => !tests.has(d.id))(testDeckIds(db))); // Tests have their own page.
   const deckById = new Map<number, (typeof deckRows)[number]>();
   const deckByName = new Map<string, (typeof deckRows)[number]>();
   const deckMode = new Map<string, "study" | "watch">();
