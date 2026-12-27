@@ -15,6 +15,12 @@ services:
     volumes:
       - ./data:/data
       - ./backups:/backups
+      # Home-screen icons that fill Android's circle or squircle (pwa/), and an
+      # install file that names them. Mounted over the release's own files, so
+      # they survive every weekly rebuild.
+      - ./pwa/manifest.webmanifest:/app/web/dist/manifest.webmanifest:ro
+      - ./pwa/icon-maskable-192.png:/app/web/dist/icon-maskable-192.png:ro
+      - ./pwa/icon-maskable-512.png:/app/web/dist/icon-maskable-512.png:ro
     # No published ports: only Caddy, on the shared "edge" network, can reach it.
     networks:
       - edge

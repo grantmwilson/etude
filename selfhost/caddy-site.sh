@@ -51,7 +51,7 @@ $ETUDE_DOMAIN {
 	# login with the token). Etude checks the token as well.
 	handle {
 		@locked {
-			not path /runtime/* /type-assets/* /media/files/* /manifest.webmanifest /apple-touch-icon.png /icon-512.png
+			not path /runtime/* /type-assets/* /media/files/* /manifest.webmanifest /apple-touch-icon.png /icon-512.png /icon-maskable-192.png /icon-maskable-512.png
 			not header Authorization "Bearer $ETUDE_TOKEN"
 			not query token=$ETUDE_TOKEN
 		}
