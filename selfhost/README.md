@@ -66,6 +66,7 @@ Paste each check's ping URL when `setup.sh` asks. To change one later, edit `sel
 
 - **`undo-ctrl-z.patch`:** in Study, Ctrl+Z (⌘Z) undoes the last rating and U no longer does. In an answer box, Ctrl+Z undoes the last rating only until something is typed on that card; after that it takes back typing.
 - **`tests.patch`:** Tests, a sidebar section beside Decks for tests you take once and get scored on, like a diagnostic or a practice exam. It is made from the `feature-tests` branch, which is Etude's release with one commit on top: `git diff --binary --full-index <release> feature-tests > selfhost/patches/tests.patch`. Tests keep to their own tables and change no deck setting, so without the patch a test is an ordinary deck under Tests, and nothing else changes.
+- **`math-root-sign.patch`:** on Math answer cards, the "reads as" line under the answer box shows root signs, arrows and other drawn symbols. Etude's style for the card's icons also hid them there. One line of CSS; delete the patch once a release has its own fix.
 
 **If a patch stops fitting a release**, the update stops before it builds anything, the release you have keeps running, and the weekly check fails so healthchecks.io emails you. Fix the patch or delete it in a pull request, and run `./selfhost/update.sh` once that is deployed. To drop a fix, delete its patch the same way.
 

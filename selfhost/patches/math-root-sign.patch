@@ -1,0 +1,13 @@
+diff --git a/types/math/style.css b/types/math/style.css
+index 99c07e0..a8bbe4a 100644
+--- a/types/math/style.css
++++ b/types/math/style.css
+@@ -15,7 +15,7 @@
+ .mx-t { all: unset; cursor: pointer; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: var(--muted-foreground); }
+ .mx-t:hover { color: var(--foreground); }
+ .mx-t.is-on { background: var(--accent); color: var(--foreground); }
+-.mx svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
++.mx-tools svg, .mx-link svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+ .mx-ph { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: var(--muted-foreground); font-size: 0.94rem; pointer-events: none; opacity: 0.8; }
+ 
+ .mx-field { display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 16px; border-radius: 14px; background: var(--muted); box-shadow: inset 0 0 0 1.5px transparent; transition: box-shadow 0.15s; cursor: text; }
