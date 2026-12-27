@@ -3,7 +3,7 @@
 Etude runs on the same server as the checklist app, behind its Caddy, at `https://etude.grantmwilson.com`. Everything for that lives in this folder, so Etude's own releases never conflict with it.
 
 - **Login:** Caddy asks for a login name and password before anything loads. Two kinds of request pass without them: Etude's public code (`/runtime/`, `/type-assets/`) and media named by content hash (`/media/files/`), which card frames load without the login, and requests that carry Etude's token, which the web app sends with every API call in place of the login. Etude checks the token too.
-- **Code:** the app is built from upstream's newest release tag, checked out in `selfhost/app` (not committed). This folder holds only the Dockerfile, Compose file and scripts.
+- **Code:** the app is built from upstream's newest release tag, checked out in `selfhost/app` (not committed), plus this fork's own fixes in `selfhost/patches` (see "Our own fixes" below). Apart from those, this folder holds only the Dockerfile, Compose file and scripts.
 - **AI apps:** Claude connects at `/mcp`, through its own sign-in (see "AI apps (MCP)" below).
 - **Data:** `selfhost/data` on the server (database, media, and API keys in `data/.env`). Backups go to `selfhost/backups` and, nightly, to the checklist app's S3 bucket under `etude/`.
 
@@ -57,6 +57,16 @@ Paste each check's ping URL when `setup.sh` asks. To change one later, edit `sel
 - **The server itself:** Ubuntu's automatic security updates cover the system. `setup.sh` offers automatic reboots at 08:30 UTC when an update needs one. Docker comes from Docker's own package source, which those updates skip, so run `sudo apt update && sudo apt upgrade` about monthly.
 - **Don't** use the in-app Update button on the server; updates come from these scripts.
 - **This folder:** changes to it on `main` reach the server by themselves (next section). The weekly update doesn't pull them, and a deploy never changes the Etude release.
+
+## Our own fixes
+
+`patches/*.patch` are this fork's changes to Etude itself. `update.sh` adds them to every release it builds, so they survive the weekly update and every deploy.
+
+- **`undo-ctrl-z.patch`:** in Study, Ctrl+Z (⌘Z) undoes the last rating and U no longer does. In an answer box, Ctrl+Z undoes the last rating only until something is typed on that card; after that it takes back typing.
+
+**If a patch stops fitting a release**, the update stops before it builds anything, the release you have keeps running, and the weekly check fails so healthchecks.io emails you. Fix the patch or delete it in a pull request, and run `./selfhost/update.sh` once that is deployed. To drop a fix, delete its patch the same way.
+
+The **Self-host** workflow adds the patches to upstream's newest release and runs its tests and the ones in `patches/tests/`.
 
 ## Automatic deploys
 

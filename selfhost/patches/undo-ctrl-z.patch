@@ -1,0 +1,58 @@
+diff --git a/runtime/runtime.js b/runtime/runtime.js
+index a0bf077..746b234 100644
+--- a/runtime/runtime.js
++++ b/runtime/runtime.js
+@@ -581,6 +581,9 @@ function isEmptyField(el) {
+ }
+ 
+ function forwardKeys() {
++  // Ctrl+Z in a field takes back typing, so it only undoes the last rating before anything was typed on the card.
++  let typed = false;
++  window.addEventListener("input", () => (typed = true), true);
+   window.addEventListener("keydown", (e) => {
+     if (e.isComposing || e.keyCode === 229) return;
+     const typing = e.target instanceof HTMLElement && (e.target.matches("input, textarea, select, [contenteditable]") || e.target.isContentEditable);
+@@ -589,7 +592,7 @@ function forwardKeys() {
+       if (!e.repeat) send("key", { key: "Mod+Enter" });
+       return;
+     }
+-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && (document.body.dataset.mode === "result" || !typing)) {
++    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && (document.body.dataset.mode === "result" || !typing || (!typed && isEmptyField(e.target)))) {
+       if (document.body.dataset.mode === "result") {
+         e.preventDefault();
+         if (!e.repeat) send("key", { key: "Undo" });
+@@ -627,7 +630,7 @@ function forwardKeys() {
+       if (e.key === " ") e.preventDefault();
+       return;
+     }
+-    const keys = result ? ["1", "2", "3", "4", " ", "Enter", "u", "U", "r", "R", "=", "-", "@", "!"] : [" ", "Enter", "u", "U", "r", "R", "=", "-", "@", "!"];
++    const keys = result ? ["1", "2", "3", "4", " ", "Enter", "r", "R", "=", "-", "@", "!"] : [" ", "Enter", "r", "R", "=", "-", "@", "!"];
+     if (!keys.includes(e.key)) return;
+     // Let the card's own handlers run first; forward only keys the card didn't use.
+     setTimeout(() => {
+diff --git a/web/src/components/settings-shortcuts.tsx b/web/src/components/settings-shortcuts.tsx
+index 7207190..e4ba397 100644
+--- a/web/src/components/settings-shortcuts.tsx
++++ b/web/src/components/settings-shortcuts.tsx
+@@ -25,7 +25,7 @@ const GROUPS: { id: string; titleKey: string; descriptionKey?: string; rows: Row
+       { keys: ["-"], whatKey: "settings.shortcuts.study.buryCard" },
+       { keys: ["!"], whatKey: "settings.shortcuts.study.suspendNote" },
+       { keys: ["@"], whatKey: "settings.shortcuts.study.suspendCard" },
+-      { keys: ["U", `${mod}+Z`], whatKey: "settings.shortcuts.study.undoRating" },
++      { keys: [`${mod}+Z`], whatKey: "settings.shortcuts.study.undoRating" },
+       { keys: ["Esc"], whatKey: "settings.shortcuts.study.backToDecks" },
+     ],
+   },
+diff --git a/web/src/pages/study.tsx b/web/src/pages/study.tsx
+index f21ee41..0372942 100644
+--- a/web/src/pages/study.tsx
++++ b/web/src/pages/study.tsx
+@@ -685,7 +685,7 @@ function StudySession({ scope, title, startCard, batch }: StudyProps & { batch?:
+       if (key === "-" || key === "=") return void setAside("bury", key === "=");
+       if (key === "@" || key === "!") return void setAside("suspend", key === "!");
+     }
+-    if ((key === "Undo" || key.toLowerCase() === "u") && (phase === "answer" || phase === "result" || phase === "done")) return void undo();
++    if (key === "Undo" && (phase === "answer" || phase === "result" || phase === "done")) return void undo();
+     if (key.toLowerCase() === "r" && (phase === "answer" || (phase === "result" && card?.scheduler.ratings !== false))) {
+       const target = phase === "result" && flip?.key === currentKey && flip.side === "back" ? backFrame.current : frame.current;
+       target?.playAudio({ scope: "all" });
