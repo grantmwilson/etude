@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Update Etude to the newest upstream release, or to the release given.
-#   ./update.sh            # the newest release (a vX.Y.Z tag)
-#   ./update.sh v3.8.13    # a specific release
+#   ./update.sh            # the newest release that passed the patch check
+#   ./update.sh v3.8.13    # a specific release, checked or not
 # It backs up first, checks the release out in selfhost/app, rebuilds the image
 # with fresh base images (Node security fixes), restarts, and waits until Etude
 # is healthy. If it doesn't come up healthy, the previous image and release are
@@ -36,16 +36,16 @@ main() {
   git -C app remote set-url origin "$source"
   git -C app fetch --quiet --tags --force --prune origin
 
-  local want=${1:-}
+  local current want=${1:-} held=""
+  current=$(git -C app describe --tags --exact-match 2>/dev/null || echo none)
   if [ -z "$want" ]; then
     want=$(git -C app tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+    if [ "$current" != none ] && [ "$want" != "$current" ]; then pick_checked; fi
   fi
   if ! [[ $want =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! git -C app rev-parse --verify --quiet "refs/tags/$want" >/dev/null; then
     echo "error: no release called '$want'" >&2
     exit 2
   fi
-  local current
-  current=$(git -C app describe --tags --exact-match 2>/dev/null || echo none)
   echo "==> Running $current; updating to $want"
 
   if [ -n "$(docker compose ps -q --status running etude 2>/dev/null)" ]; then
@@ -69,6 +69,8 @@ main() {
   if wait_healthy; then
     docker image prune -f >/dev/null
     echo "==> Etude $want is running"
+    # A newer release has waited too long for its check: weekly-update.sh reports this as a failure.
+    if [ -n "$held" ]; then echo "error: $held" >&2; exit 3; fi
     return 0
   fi
 
@@ -82,6 +84,33 @@ main() {
     wait_healthy && echo "$current is running again. If $want changed the database, restore the backup taken just before (see README.md)." >&2
   fi
   exit 1
+}
+
+# The newest release that the Self-host releases workflow marked as passing with
+# these patches, from the newest down to the one running. It marks a pass with a
+# tag on this fork, tested/<release>-<patches>, where <patches> is the start of
+# the git tree id of selfhost/patches, so a pass counts only for the patches it
+# tested. With no pass (or GitHub out of reach) it keeps the running release.
+# Sets want (and held, once the newest release has waited 2 days or more).
+pick_checked() {
+  local newest=$want patches passes r days
+  patches=$(git -C .. rev-parse --verify --quiet HEAD:selfhost/patches || echo none)
+  patches=${patches:0:12}
+  if ! passes=$(git -C .. ls-remote --tags origin 'refs/tags/tested/*'); then
+    echo "warning: couldn't read the patch check's results from GitHub" >&2
+    passes=""
+  fi
+  want=$current
+  for r in $(git -C app tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'); do
+    [ "$r" = "$current" ] && break
+    if grep -q "refs/tags/tested/$r-$patches\$" <<<"$passes"; then want=$r; break; fi
+  done
+  [ "$want" = "$newest" ] && return 0
+  days=$(( ($(date +%s) - $(git -C app for-each-ref --format='%(creatordate:unix)' "refs/tags/$newest")) / 86400 ))
+  echo "==> Etude $newest hasn't passed the patch check with these patches yet (released $days days ago), so the update stays on $want"
+  if [ "$days" -ge 2 ]; then
+    held="Etude $newest came out $days days ago and hasn't passed the patch check with this fork's patches, so the server is still on $want. See the Self-host releases workflow in GitHub's Actions tab: a failed run means a patch needs fixing, and no recent runs means GitHub paused the schedule (re-enable it there). A warning above about reading results means GitHub couldn't be reached. To install it anyway: ./selfhost/update.sh $newest"
+  fi
 }
 
 # This fork's fixes to Etude itself. --index lets the next forced checkout drop

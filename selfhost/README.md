@@ -46,12 +46,14 @@ Paste each check's ping URL when `setup.sh` asks. To change one later, edit `sel
 
 ## Updates
 
-- **Automatic:** every Sunday at 07:30 UTC, `weekly-update.sh` backs up, checks out upstream's newest release, rebuilds with fresh base images (Node security fixes), restarts, and waits until Etude is healthy. If it isn't, the previous image and release are put back and the check fails.
-- **Security fixes:** in GitHub, on `Zibhelina/etude`, choose **Watch → Custom → Releases** and **Security alerts**. When a fix is released, update the same day:
+- **Automatic:** every Sunday at 07:30 UTC, `weekly-update.sh` backs up, checks out upstream's newest release that passed the patch check (next section), rebuilds with fresh base images (Node security fixes), restarts, and waits until Etude is healthy. If it isn't, the previous image and release are put back and the check fails.
+- **Security fixes:** in GitHub, on `Zibhelina/etude`, choose **Watch → Custom → Releases** and **Security alerts**. When a fix is released, update the same day. Run the **Self-host releases** workflow from the Actions tab (Run workflow) so the release is checked now rather than at 04:15 UTC, then once it passes:
 
   ```bash
   cd ~/etude && ./selfhost/update.sh
   ```
+
+  If the check can't pass soon (a patch needs fixing, or GitHub is down), name the release to install it unchecked: `./selfhost/update.sh v3.12.2`. The patches are still added, and the update still stops if one doesn't fit.
 
 - **Pin or go back:** `./selfhost/update.sh v3.8.13` runs that release. If a new release changed the database and you go back, restore the backup taken just before the update.
 - **The server itself:** Ubuntu's automatic security updates cover the system. `setup.sh` offers automatic reboots at 08:30 UTC when an update needs one. Docker comes from Docker's own package source, which those updates skip, so run `sudo apt update && sudo apt upgrade` about monthly.
@@ -67,6 +69,17 @@ Paste each check's ping URL when `setup.sh` asks. To change one later, edit `sel
 **If a patch stops fitting a release**, the update stops before it builds anything, the release you have keeps running, and the weekly check fails so healthchecks.io emails you. Fix the patch or delete it in a pull request, and run `./selfhost/update.sh` once that is deployed. To drop a fix, delete its patch the same way.
 
 The **Self-host** workflow adds the patches to upstream's newest release and runs its tests and the ones in `patches/tests/`.
+
+### The patch check
+
+The **Self-host releases** workflow (`.github/workflows/selfhost-releases.yml`) runs every day at 04:15 UTC, when the patches change on `main`, and by hand from the Actions tab. It adds the patches to Etude's newest release and runs Etude's type check, full test suite and build. A pass is marked with a tag on this fork, `tested/<release>-<patches>`, where `<patches>` is the start of the git tree id of `selfhost/patches`, so it counts only for the patches that were checked.
+
+`update.sh` with no release named installs the newest release with such a tag for the patches on the server's `main`, and otherwise keeps the one running (still rebuilt with fresh base images). It reads the tags with plain git from this public fork, so no secret is involved. If GitHub can't be reached, it keeps the running release too.
+
+- **A failed check:** GitHub emails you, the server stays where it is, and the release isn't installed until a fix to the patches passes.
+- **A newer release waiting 2 days or more** without a pass (a failing check, or no check at all) makes the weekly update fail, so healthchecks.io emails you, with the release, how long it has waited and the command to install it anyway.
+- **GitHub pauses scheduled workflows** in a repository with no activity for 60 days. The 2-day alert above catches that; turn the workflow back on in the Actions tab.
+- **Naming a release** (`./selfhost/update.sh v3.12.2`) and `deploy.sh`, which rebuilds the release already running, skip the check.
 
 ## Automatic deploys
 
